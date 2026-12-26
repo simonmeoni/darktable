@@ -46,8 +46,8 @@
  * the data packs, the manifest the download button reads, and the exporter
  * (tools/spektrafilm_export_data.py) that turns a spektrafilm release into a
  * pack. The module reads a pack from one of two places, the first winning:
- *   <user data>/darktable/spektrafilm/            (installed by hand)
- *   <user data>/darktable/spektrafilm/packs/<hash>/ (downloaded, one per table)
+ *   <user data>/darktable-retouche/spektrafilm/            (installed by hand)
+ *   <user data>/darktable-retouche/spektrafilm/packs/<hash>/ (downloaded, one per table)
  * Either directory holds pack.json + spectra_lut.f32 and a profiles/
  * subdirectory of film and paper *.json profiles.
  *
@@ -983,7 +983,7 @@ static uint32_t _name_hash(const char *s)
   return h32 ? h32 : 1; /* 0 is reserved for "first available" */
 }
 
-/* <user data>/darktable/spektrafilm -- the folder a user can put a pack in by
+/* <user data>/darktable-retouche/spektrafilm -- the folder a user can put a pack in by
    hand, safe from the fetcher, which only ever writes to the `packs`
    subdirectory below it (see spektra_fetch.c). A pack here wins over every
    downloaded one, so it is also the answer to "how do I pin a specific
@@ -991,7 +991,7 @@ static uint32_t _name_hash(const char *s)
 static void _pack_dir(char *dst,
                       size_t dstsz)
 {
-  char *dir = g_build_filename(g_get_user_data_dir(), "darktable", "spektrafilm", NULL);
+  char *dir = g_build_filename(g_get_user_data_dir(), DT_USER_DIR_NAME, "spektrafilm", NULL);
   g_strlcpy(dst, dir, dstsz);
   g_free(dir);
 }

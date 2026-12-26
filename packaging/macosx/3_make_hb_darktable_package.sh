@@ -21,7 +21,8 @@ cd "$scriptDir"/
 # Define base variables
 buildDir="../../build/macosx"
 dtPackageDir="$buildDir"/package
-dtAppName="darktable"
+# not "darktable": dragged to Applications, it would replace an installed darktable
+dtAppName="Retouche"
 dtWorkingDir="$dtPackageDir"/"$dtAppName".app
 dtResourcesDir="$dtWorkingDir"/Contents/Resources
 dtExecDir="$dtWorkingDir"/Contents/MacOS
@@ -212,7 +213,7 @@ ln -s "Resources/share" "$dtWorkingDir"/Contents/share
 
 # Add basic elements
 cp Info.plist "$dtWorkingDir"/Contents/
-echo "APPL$dtAppName" >>"$dtWorkingDir"/Contents/PkgInfo
+echo "APPLdtrt" >>"$dtWorkingDir"/Contents/PkgInfo
 cp Icons.icns "$dtResourcesDir"/
 
 # Set version information
@@ -358,10 +359,10 @@ cp -L "$homebrewHome"/share/themes/Mac/gtk-3.0/gtk-keys.css "$dtResourcesDir"/sh
 # Sign app bundle
 if [ -n "$CODECERT" ]; then
     # Use certificate if one has been provided
-    find ${dtWorkingDir}/Contents/Resources/lib -type f -exec codesign --verbose --force --options runtime -i "org.darktable" -s "${CODECERT}" \{} \;
-    codesign --deep --verbose --force --options runtime -i "org.darktable" -s "${CODECERT}" ${dtWorkingDir}
+    find ${dtWorkingDir}/Contents/Resources/lib -type f -exec codesign --verbose --force --options runtime -i "app.darktable-retouche" -s "${CODECERT}" \{} \;
+    codesign --deep --verbose --force --options runtime -i "app.darktable-retouche" -s "${CODECERT}" ${dtWorkingDir}
 else
     # Use ad-hoc signing and preserve metadata
-    find ${dtWorkingDir}/Contents/Resources/lib -type f -exec codesign --verbose --force --preserve-metadata=entitlements,requirements,flags,runtime -i "org.darktable" -s - \{} \;
-    codesign --deep --verbose --force --preserve-metadata=entitlements,requirements,flags,runtime -i "org.darktable" -s - ${dtWorkingDir}
+    find ${dtWorkingDir}/Contents/Resources/lib -type f -exec codesign --verbose --force --preserve-metadata=entitlements,requirements,flags,runtime -i "app.darktable-retouche" -s - \{} \;
+    codesign --deep --verbose --force --preserve-metadata=entitlements,requirements,flags,runtime -i "app.darktable-retouche" -s - ${dtWorkingDir}
 fi

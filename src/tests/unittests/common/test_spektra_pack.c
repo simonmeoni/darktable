@@ -36,7 +36,7 @@
  * test_pack_loads_and_identifies_itself reports it.
  *
  * With neither set, the suite uses the pack darktable itself would: the one
- * installed by hand in <user data>/darktable/spektrafilm, else one the module
+ * installed by hand in <user data>/darktable-retouche/spektrafilm, else one the module
  * downloaded into its packs/ subdirectory. With none of those on disk this
  * build cannot answer the question, which is not the same as the engine being
  * wrong: the suite runs nothing and exits with SPEKTRA_SKIP_RC, which CMake
@@ -63,6 +63,7 @@
 #include "../util/assert.h"
 #include "../util/tracing.h"
 
+#include "common/file_location.h"
 #include "common/spektra_sim.c"
 
 #ifdef _WIN32
@@ -206,7 +207,7 @@ static gboolean _choose_pack_root(char *dst,
     return TRUE;
   }
 
-  char *hand = g_build_filename(g_get_user_data_dir(), "darktable", "spektrafilm", NULL);
+  char *hand = g_build_filename(g_get_user_data_dir(), DT_USER_DIR_NAME, "spektrafilm", NULL);
   char *fetched = g_build_filename(hand, "packs", NULL);
   const char *candidates[2] = { hand, fetched };
   char probe[PATH_MAX];
