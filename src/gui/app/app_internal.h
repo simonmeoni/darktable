@@ -85,6 +85,29 @@ void dt_app_redo(void);
 gboolean dt_app_can_undo(void);
 gboolean dt_app_can_redo(void);
 
+/** the whole photo is asked for, but darktable shows it to one side */
+void dt_app_center_photo(void);
+/** a darktable shape is being drawn; cancel lets it go */
+gboolean dt_app_shape_armed(void);
+gboolean dt_app_shape_cancel(void);
+/** a number for the whole history of the open photo, 0 if there is none: the
+ *  same one means the same settings, to the last bit */
+uint64_t dt_app_history_hash(void);
+
+/** app_empty.c: what an empty grid says */
+GtkWidget *dt_app_empty_new(void);
+void dt_app_empty_update(void);
+
+/** app_canvas.c */
+void dt_app_canvas_init(void);
+/** the handler of the open tool, NULL when none is: forgets the others */
+void dt_app_canvas_set_tool(const dt_app_canvas_t *c);
+gboolean dt_app_canvas_key(const guint keyval,
+                           const gboolean down);
+void dt_app_canvas_release_key(void);
+/** where the developed photo is in the view */
+gboolean dt_app_photo_shown(GdkRectangle *shown);
+
 /** app_commands.c: the commands the frame does itself */
 void dt_app_commands_init(void);
 

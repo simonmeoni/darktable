@@ -45,6 +45,12 @@ G_BEGIN_DECLS
 typedef void (*dt_app_probe_t)(const char *argument,
                                GString *answer);
 
+/** for the state: JSON whatever the language of the Mac, that writes 1,5 */
+void dt_app_probe_number(GString *json,
+                         const double value);
+void dt_app_probe_string(GString *json,
+                         const char *text);
+
 /** one more command, for the tests of a tool: prefix it with its id */
 void dt_app_probe_connect(const char *name,
                           dt_app_probe_t command);

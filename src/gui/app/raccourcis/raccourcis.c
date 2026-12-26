@@ -20,17 +20,15 @@
 #include "gui/app/app_shell.h"
 
 // "Cmd_Z Cmd_Maj_Z": a space between two keys, "_" for a space inside one
-static GtkWidget *_keys_new(const char *keys)
+static GtkWidget *_keys_new(const GList *keys)
 {
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-  gchar **words = g_strsplit(keys, " ", -1);
-  for(int i = 0; words[i]; i++)
+  for(const GList *l = keys; l; l = g_list_next(l))
   {
-    GtkWidget *key = gtk_label_new(g_strdelimit(words[i], "_", ' '));
+    GtkWidget *key = gtk_label_new(l->data);
     dt_gui_add_class(key, "app-key");
     dt_gui_box_add(box, key);
   }
-  g_strfreev(words);
   gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
   return box;
 }
@@ -40,18 +38,40 @@ static GtkWidget *_build(void)
   GtkWidget *grid = gtk_grid_new();
   gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
   gtk_grid_set_column_spacing(GTK_GRID(grid), 28);
-  const char *const(*list)[2] = dt_app_command_list();
-  for(int i = 0; list[i][0]; i++)
+  GList *rows = dt_app_command_rows();
+  int i = 0;
+  for(const GList *l = rows; l; l = g_list_next(l), i++)
   {
-    GtkWidget *name = gtk_label_new(list[i][0]);
+    const dt_app_key_row_t *r = l->data;
+    GtkWidget *name = gtk_label_new(r->label);
     gtk_widget_set_hexpand(name, TRUE);
     gtk_widget_set_halign(name, GTK_ALIGN_START);
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     dt_gui_add_class(row, "app-key-row");
-    dt_gui_box_add(row, name, _keys_new(list[i][1]));
+    dt_gui_box_add(row, name, _keys_new(r->keys));
     gtk_grid_attach(GTK_GRID(grid), row, i % 2, i / 2, 1, 1);
   }
+  dt_app_command_rows_free(rows);
   return grid;
+}
+
+static void _open_darktable(gpointer data)
+{
+  dt_app_sheet_close();
+  dt_app_set_advanced(TRUE);
+}
+
+static void _close(gpointer data)
+{
+  dt_app_sheet_close();
+}
+
+// also here: the panel "Réglages" needs a photo
+static GtkWidget *_build_footer(void)
+{
+  GtkWidget *button = dt_app_button_new("Ouvrir les modules darktable", _open_darktable, NULL);
+  gtk_widget_set_name(button, "app-sheet-advanced");
+  return dt_app_row_new(button, dt_app_button_new("Fermer", _close, NULL), NULL);
 }
 
 void dt_app_raccourcis_register(void)
@@ -69,6 +89,7 @@ void dt_app_raccourcis_register(void)
     .title = "Raccourcis",
     .wide = TRUE,
     .build = _build,
+    .build_footer = _build_footer,
   };
   dt_app_register_tool(&tool);
   dt_app_register_sheet(&sheet);

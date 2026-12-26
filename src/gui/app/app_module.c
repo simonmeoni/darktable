@@ -18,7 +18,9 @@
 
 #include "gui/app/app_module.h"
 #include "gui/app/app_internal.h"
+#include "develop/blend.h"
 #include "develop/develop.h"
+#include "develop/masks.h"
 #include "gui/gtk.h"
 
 typedef struct _slot_t
@@ -51,6 +53,21 @@ gboolean dt_app_module_enabled(const char *op)
     if(dt_iop_module_is(module, op) && module->enabled) return TRUE;
   }
   return FALSE;
+}
+
+int dt_app_module_shapes(const char *op)
+{
+  if(!dt_app_in_darkroom()) return 0;
+  int n = 0;
+  for(const GList *l = darktable.develop->iop; l; l = g_list_next(l))
+  {
+    const dt_iop_module_t *module = l->data;
+    if(!dt_iop_module_is(module, op) || !module->blend_params) continue;
+    const dt_masks_form_t *group =
+      dt_masks_get_from_id(darktable.develop, module->blend_params->mask_id);
+    if(group && (group->type & DT_MASKS_GROUP)) n += g_list_length(group->points);
+  }
+  return n;
 }
 
 void dt_app_module_focus(dt_iop_module_t *module)

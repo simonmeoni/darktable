@@ -80,6 +80,25 @@ void dt_app_probe_connect(const char *name,
   _probes = g_list_append(_probes, p);
 }
 
+void dt_app_probe_number(GString *json,
+                         const double value)
+{
+  char text[G_ASCII_DTOSTR_BUF_SIZE];
+  g_string_append(json, g_ascii_formatd(text, sizeof(text), "%.5f", value));
+}
+
+void dt_app_probe_string(GString *json,
+                         const char *text)
+{
+  g_string_append_c(json, '"');
+  for(const char *c = text; *c; c++)
+  {
+    if(*c == '"' || *c == '\\') g_string_append_c(json, '\\');
+    g_string_append_c(json, g_ascii_iscntrl(*c) ? ' ' : *c);
+  }
+  g_string_append_c(json, '"');
+}
+
 /* ---- widgets ---- */
 
 typedef struct _search_t
@@ -217,7 +236,7 @@ static void _state(const char *argument, GString *answer)
   g_string_append_printf
     (answer, "{\"view\":\"%s\",\"photo\":%d,\"photos\":%d,\"stars\":%d,\"flag\":%d,"
      "\"detail\":%s,\"undo\":%s,\"redo\":%s,\"sheet\":\"%s\",\"focus\":\"%s\","
-     "\"grid\":[%d,%d],\"count\":%d,\"zoom\":[%.4f,%.4f],\"before_after\":%s,"
+     "\"grid\":[%d,%d],\"count\":%d,\"before_after\":%s,"
      "\"columns\":%d,\"sort\":%d,\"marks\":%s,\"module\":\"%s\",\"history\":%d,",
      dt_app_view() == DT_APP_PHOTO ? "photo" : "grid", imgid, g_list_length(photos),
      dt_app_rating(imgid), dt_app_flag_of(imgid), dt_app_get_detail() ? "true" : "false",
@@ -225,12 +244,50 @@ static void _state(const char *argument, GString *answer)
      dt_app_sheet_current() ? dt_app_sheet_current() : "",
      focus ? gtk_widget_get_name(focus) : "",
      table->offset, table->thumbs_area.y, dt_collection_get_count(darktable.collection),
-     photo ? dev->full.zoom_x : 0.0f, photo ? dev->full.zoom_y : 0.0f,
      dt_app_comparing() ? "true" : "false",
      table->thumbs_per_row, dt_app_sort_get(),
      photo && dev->form_visible && dev->form_visible->points ? "true" : "false",
      photo && dev->gui_module ? dev->gui_module->op : "", photo ? dev->history_end : 0);
   g_list_free(photos);
+  g_string_append(answer, "\"zoom\":[");
+  dt_app_probe_number(answer, photo ? dev->full.zoom_x : 0.0f);
+  g_string_append_c(answer, ',');
+  dt_app_probe_number(answer, photo ? dev->full.zoom_y : 0.0f);
+  g_string_append_printf(answer, "],\"history_hash\":\"%" G_GINT64_MODIFIER "x\",\"armed\":%s,",
+                         dt_app_history_hash(), dt_app_shape_armed() ? "true" : "false");
+
+  GdkRectangle shown = { 0 };
+  dt_app_photo_shown(&shown);
+  const GdkRectangle center = _place_of(dt_ui_center(darktable.gui->ui));
+  g_string_append_printf(answer, "\"shown\":[%d,%d,%d,%d],\"names\":[", center.x + shown.x,
+                         center.y + shown.y, shown.width, shown.height);
+  for(const GList *l = photo ? NULL : table->list; l; l = g_list_next(l))
+  {
+    const dt_thumbnail_t *thumb = l->data;
+    if(!thumb->w_ext || !gtk_widget_get_mapped(thumb->w_ext)) continue;
+    const GdkRectangle name = _place_of(thumb->w_ext), cell = _place_of(thumb->w_main);
+    g_string_append_printf
+      (answer, "%s{\"cut\":%s,\"fits\":%s}", l == table->list ? "" : ",",
+       pango_layout_is_ellipsized(gtk_label_get_layout(GTK_LABEL(thumb->w_ext))) ? "true" : "false",
+       name.x >= cell.x && name.x + name.width <= cell.x + cell.width ? "true" : "false");
+  }
+  g_string_append(answer, "],\"keys\":[");
+  GList *rows = dt_app_command_rows();
+  for(const GList *l = rows; l; l = g_list_next(l))
+  {
+    const dt_app_key_row_t *row = l->data;
+    g_string_append(answer, l == rows ? "{\"label\":" : ",{\"label\":");
+    dt_app_probe_string(answer, row->label);
+    g_string_append(answer, ",\"keys\":[");
+    for(const GList *k = row->keys; k; k = g_list_next(k))
+    {
+      if(k != row->keys) g_string_append_c(answer, ',');
+      dt_app_probe_string(answer, k->data);
+    }
+    g_string_append(answer, "]}");
+  }
+  dt_app_command_rows_free(rows);
+  g_string_append(answer, "],");
   dt_app_shell_describe(answer);
   g_string_append_c(answer, '}');
 }

@@ -34,6 +34,9 @@ dt_iop_module_t *dt_app_module(const char *op);
  *  Exact only for modules darktable does not turn on by itself. */
 gboolean dt_app_module_enabled(const char *op);
 
+/** how many shapes its instances have on this photo */
+int dt_app_module_shapes(const char *op);
+
 /** a place for the module's own controls, as advanced mode shows them */
 GtkWidget *dt_app_module_slot_new(const char *op);
 

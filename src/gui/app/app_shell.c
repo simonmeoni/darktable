@@ -17,6 +17,7 @@
 */
 
 #include "gui/app/app_internal.h"
+#include "common/undo.h"
 #include "gui/app/app_commands.h"
 #include "gui/app/app_probe.h"
 #include "bauhaus/bauhaus.h"
@@ -62,6 +63,7 @@ static struct
   int drag_x;             // from the pointer to the left edge of the right panel
   guint update_id;
   gboolean photo_changed;
+  uint64_t history;       // the one the tools know of
   dt_imgid_t shown_photo;
   dt_app_view_t shown_view;
 } _s;
@@ -85,6 +87,14 @@ gboolean dt_app_shell_ready(void)
 
 /* ---- tools ---- */
 
+// kept for the next start; "" for a closed panel
+static void _keep_open(void)
+{
+  dt_conf_set_string("app/open_right", _s.right ? _s.right : "");
+  // folded for want of room is not closed
+  dt_conf_set_string("app/open_left", _s.left ? _s.left : _s.left_folded ? "albums" : "");
+}
+
 // under 1400 px a photo tool takes the room of the albums; they come back by
 // themselves with that room, or with their icon
 static void _make_room(void)
@@ -94,6 +104,7 @@ static void _make_room(void)
   {
     dt_app_tool_close(_s.left);
     _s.left_folded = TRUE;
+    _keep_open();
   }
   else if(!wanted && _s.left_folded)
   {
@@ -136,11 +147,21 @@ static void _set_open(char **slot,
   *slot = g_strdup(id);
 }
 
+static void _open_as_before(char **slot,
+                            const char *conf,
+                            const char *first_time)
+{
+  const char *id = dt_conf_key_exists(conf) ? dt_conf_get_string_const(conf) : first_time;
+  const _tool_t *t = _tool(id);
+  _set_open(slot, t && _open_slot(t) == slot ? id : NULL);
+}
+
 void dt_app_register_tool(const dt_app_tool_t *def)
 {
   _tool_t *t = g_new0(_tool_t, 1);
   t->def = *def;
   _s.tools = g_list_append(_s.tools, t);
+  dt_app_command_register(t->def.keys, t->def.id);
 }
 
 GtkWidget *dt_app_pad_new(void)
@@ -207,6 +228,7 @@ void dt_app_tool_open(const char *id)
   if(!slot) return;
 
   _set_open(slot, id);
+  _keep_open();
   if(slot == &_s.right)
   {
     _s.full = FALSE;
@@ -225,6 +247,7 @@ void dt_app_tool_close(const char *id)
   if(!slot || g_strcmp0(*slot, id)) return;
   _set_open(slot, NULL);
   if(slot == &_s.left) _s.left_folded = FALSE;
+  _keep_open();
   dt_app_shell_queue();
 }
 
@@ -256,7 +279,10 @@ static void _switch_live(_tool_t **live,
   if(*live == next) return;
   _tool_t *old = *live;
   *live = next;
+  // the modes of the tool end before it does
+  if(live == &_s.live) dt_app_canvas_set_tool(NULL);
   if(old && old->def.closed) old->def.closed();
+  if(live == &_s.live && next) dt_app_canvas_set_tool(next->def.canvas);
   if(next && next->def.opened) next->def.opened();
 }
 
@@ -292,6 +318,20 @@ static void _update_photo(const dt_imgid_t imgid)
     if(!t->content || !t->def.photo_changed) continue;
     if(t->def.place == DT_APP_GRID_PANEL ? !photo : !_is_right(t) || photo)
       t->def.photo_changed(imgid);
+  }
+}
+
+// after the photo itself was looked at
+static void _update_history(const gboolean same_photo)
+{
+  const uint64_t history = dt_app_history_hash();
+  if(history == _s.history) return;
+  _s.history = history;
+  if(!same_photo || !history) return;
+  for(const GList *l = _s.tools; l; l = g_list_next(l))
+  {
+    const _tool_t *t = l->data;
+    if(t->content && _is_right(t) && t->def.history_changed) t->def.history_changed();
   }
 }
 
@@ -345,6 +385,7 @@ static gboolean _update(gpointer data)
   gtk_widget_set_margin_bottom(_s.messages, film_height + 12);
 
   const dt_imgid_t imgid = dt_app_photo();
+  const gboolean same_photo = imgid == _s.shown_photo && _s.shown_view == DT_APP_PHOTO;
   if(_s.photo_changed || imgid != _s.shown_photo || dt_app_view() != _s.shown_view)
   {
     _s.photo_changed = FALSE;
@@ -357,6 +398,8 @@ static gboolean _update(gpointer data)
   _switch_live(&_s.live_left, left);
   _switch_live(&_s.live_bar, bar);
   _switch_live(&_s.live, photo ? _tool(_s.right) : NULL);
+  _update_history(photo && same_photo);
+  dt_app_empty_update();
 
   for(const GList *l = _s.tools; l; l = g_list_next(l))
   {
@@ -412,9 +455,22 @@ gboolean dt_app_shell_get_film(void)
   return _s.film;
 }
 
+static gboolean _escapes(const _tool_t *t)
+{
+  return t && t->content && t->def.escape && t->def.escape();
+}
+
 gboolean dt_app_shell_escape(void)
 {
-  if(_s.live && _s.live->def.escape && _s.live->def.escape()) return TRUE;
+  if(dt_app_shape_cancel() || _escapes(_s.live) || _escapes(_s.live_bar)
+     || _escapes(_s.live_left))
+    return TRUE;
+  if(dt_app_view() == DT_APP_GRID)
+    for(const GList *l = _s.tools; l; l = g_list_next(l))
+    {
+      const _tool_t *t = l->data;
+      if(t->def.place == DT_APP_GRID_PANEL && _escapes(t)) return TRUE;
+    }
   if(_s.full)
   {
     dt_app_shell_set_full(FALSE);
@@ -435,6 +491,9 @@ static void _view_changed(gpointer instance,
                           dt_view_t *new_view,
                           gpointer data)
 {
+  // the modules are gone with the photo view: this one would be drawn at the
+  // next visit, and crash, before the photo is computed (views/darkroom.c)
+  if(darktable.develop && dt_app_view() == DT_APP_GRID) darktable.develop->cropping.exposer = NULL;
   if(dt_app_shell_active() && dt_app_view() == DT_APP_GRID) dt_app_grid_restore();
   _make_room();
   dt_app_photo_changed();
@@ -445,7 +504,16 @@ static void _image_changed(gpointer instance,
 {
   // the modules of the photo are not the same ones any more
   _switch_live(&_s.live, NULL);
+  // darktable records the settings it gives to a photo it opens as a step:
+  // nobody asked for it, and undoing it would change the photo for no reason
+  if(dt_app_shell_active()) dt_undo_clear(darktable.undo, DT_UNDO_HISTORY);
   dt_app_photo_changed();
+}
+
+static void _photo_computed(gpointer instance,
+                            gpointer data)
+{
+  dt_app_center_photo();
 }
 
 static void _something_changed(gpointer instance,
@@ -538,7 +606,11 @@ gboolean dt_app_shell_key(GtkWidget *window,
   if(!_s.ready || window != _s.window || !dt_app_shell_active()) return FALSE;
 
   const GdkEventType type = gdk_event_get_event_type(event);
-  if(type == GDK_FOCUS_CHANGE && !event->focus_change.in) dt_app_command_release_all();
+  if(type == GDK_FOCUS_CHANGE && !event->focus_change.in)
+  {
+    dt_app_canvas_release_key();
+    dt_app_command_release_all();
+  }
   if(type != GDK_KEY_PRESS && type != GDK_KEY_RELEASE) return FALSE;
 
   // from here on darktable's shortcuts are out of the way
@@ -561,6 +633,11 @@ gboolean dt_app_shell_key(GtkWidget *window,
     return TRUE;
   }
   GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
+
+  // the end of what was begun, wherever the focus went since
+  if(type == GDK_KEY_RELEASE
+     && (dt_app_canvas_key(keyval, FALSE) || dt_app_command_key(&event->key)))
+    return TRUE;
 
   if(keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab || keyval == GDK_KEY_KP_Tab)
   {
@@ -593,7 +670,8 @@ gboolean dt_app_shell_key(GtkWidget *window,
     return TRUE;
   }
 
-  if(dt_app_command_key(&event->key)) return TRUE;
+  if(type == GDK_KEY_PRESS && dt_app_canvas_key(keyval, TRUE)) return TRUE;
+  if(type == GDK_KEY_PRESS && dt_app_command_key(&event->key)) return TRUE;
   if(type == GDK_KEY_PRESS && keyval == GDK_KEY_Escape) dt_app_shell_escape();
   return TRUE;
 }
@@ -776,8 +854,9 @@ void dt_app_shell_init(void)
   dt_app_register_all();
   // the search field starts empty: so must the filters
   if(!_advanced()) dt_app_filter_set(NULL, 0, NULL);
-  _set_open(&_s.left, "albums");
-  _set_open(&_s.right, "retouche");
+  dt_app_canvas_init();
+  _open_as_before(&_s.left, "app/open_left", "albums");
+  _open_as_before(&_s.right, "app/open_right", "retouche");
 
   GtkWidget *darktable_box = gtk_bin_get_child(GTK_BIN(_s.window));
   g_object_ref(darktable_box);
@@ -804,6 +883,7 @@ void dt_app_shell_init(void)
   // the messages sit over the photo, not over the panels
   GtkWidget *stage = gtk_overlay_new();
   gtk_container_add(GTK_CONTAINER(stage), darktable_box);
+  gtk_overlay_add_overlay(GTK_OVERLAY(stage), dt_app_empty_new());
   _s.messages = dt_app_message_layer_new();
   gtk_overlay_add_overlay(GTK_OVERLAY(stage), _s.messages);
   gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(stage), _s.messages, TRUE);
@@ -839,6 +919,11 @@ void dt_app_shell_init(void)
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_VIEWMANAGER_VIEW_CHANGED, _view_changed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_IMAGE_CHANGED, _image_changed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_HISTORY_CHANGE, _something_changed, NULL);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_UI_PIPE_FINISHED, _photo_computed, NULL);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_PREVIEW_PIPE_FINISHED, _photo_computed, NULL);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_MODULE_REMOVE, _something_changed, NULL);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_MODULE_MOVED, _something_changed, NULL);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_HISTORY_INVALIDATED, _something_changed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_CONTROL_NAVIGATION_REDRAW, _something_changed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_SELECTION_CHANGED, _selection_changed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_COLLECTION_CHANGED, _collection_changed, NULL);

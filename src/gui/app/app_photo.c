@@ -17,6 +17,7 @@
 */
 
 #include "gui/app/app_internal.h"
+#include "gui/app/app_module.h"
 #include "common/collection.h"
 #include "common/colorlabels.h"
 #include "common/database.h"
@@ -26,7 +27,9 @@
 #include "common/undo.h"
 #include "control/conf.h"
 #include "control/control.h"
+#include "develop/blend.h"
 #include "develop/develop.h"
+#include "develop/masks.h"
 #include "dtgtk/thumbtable.h"
 #include "gui/gtk.h"
 #include "views/view.h"
@@ -61,11 +64,20 @@ gboolean dt_app_in_darkroom(void)
          && dt_is_valid_imgid(dev->image_storage.id);
 }
 
+// an arrow only asks for the next photo: darktable reads it a little later
+static dt_imgid_t _asked_photo(void)
+{
+  const dt_develop_t *dev = darktable.develop;
+  if(dt_app_view() == DT_APP_PHOTO && dev && dt_is_valid_imgid(dev->requested_id))
+    return dev->requested_id;
+  return dt_app_photo();
+}
+
 GList *dt_app_photos(void)
 {
   if(dt_app_view() == DT_APP_PHOTO)
   {
-    const dt_imgid_t imgid = dt_app_photo();
+    const dt_imgid_t imgid = _asked_photo();
     return dt_is_valid_imgid(imgid) ? g_list_prepend(NULL, GINT_TO_POINTER(imgid)) : NULL;
   }
   return dt_selection_get_list(darktable.selection, FALSE, TRUE);
@@ -156,7 +168,7 @@ void dt_app_open_photo(const dt_imgid_t imgid)
   if(!dt_is_valid_imgid(imgid)) return;
   if(dt_app_view() == DT_APP_PHOTO)
   {
-    if(imgid != dt_app_photo())
+    if(imgid != _asked_photo())
       DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_VIEWMANAGER_THUMBTABLE_ACTIVATE, imgid);
     return;
   }
@@ -181,13 +193,13 @@ void dt_app_show(const dt_app_view_t view)
   }
   dt_app_shell_set_full(FALSE);
   dt_app_shell_leave_photo();
-  _p.opened = dt_app_photo();
+  _p.opened = _asked_photo();
   dt_ctl_switch_mode_to("lighttable");
 }
 
 void dt_app_step_photo(const int step)
 {
-  const int row = _row_of(dt_app_photo());
+  const int row = _row_of(_asked_photo());
   // a photo the filter has just hidden has no row: start again at the first
   const dt_imgid_t next = _photo_at(row ? row + step : 1);
   if(!dt_is_valid_imgid(next)) return;
@@ -206,6 +218,22 @@ void dt_app_set_detail(const gboolean detail)
   dt_dev_zoom_move(&darktable.develop->full, detail ? DT_ZOOM_1 : DT_ZOOM_FIT,
                    0.0f, 0, -1.0f, -1.0f, TRUE);
   dt_app_refresh();
+}
+
+// a module that changes the crop while it is in use can leave the photo beside
+// the center of the view, with "Ajuster" still on (develop.c, _dev_zoom_move)
+void dt_app_center_photo(void)
+{
+  static int tried_x = 0, tried_y = 0;
+  GdkRectangle shown;
+  if(!dt_app_shell_active() || dt_app_get_detail() || !dt_app_photo_shown(&shown)) return;
+  const dt_dev_viewport_t *port = &darktable.develop->full;
+  const int x = shown.x + shown.width / 2 - port->border_size - port->width / 2;
+  const int y = shown.y + shown.height / 2 - port->border_size - port->height / 2;
+  // once for the same shift: if it does not help, it never will
+  if((abs(x) > 2 || abs(y) > 2) && (x != tried_x || y != tried_y)) dt_app_set_detail(FALSE);
+  tried_x = x;
+  tried_y = y;
 }
 
 gboolean dt_app_get_detail(void)
@@ -238,7 +266,13 @@ void dt_app_rate(const int stars)
   for(const GList *l = photos; l; l = g_list_next(l))
     if(dt_ratings_get(GPOINTER_TO_INT(l->data)) != stars)
       change = g_list_prepend(change, l->data);
-  if(change) dt_ratings_apply_on_list(change, stars, TRUE);
+  if(change)
+  {
+    // a group: two notes given in a hurry are two steps
+    dt_undo_start_group(darktable.undo, DT_UNDO_RATINGS);
+    dt_ratings_apply_on_list(change, stars, TRUE);
+    dt_undo_end_group(darktable.undo);
+  }
   g_list_free(change);
   if(photos) _advance();
   g_list_free(photos);
@@ -287,10 +321,44 @@ static uint32_t _undo_filter(void)
   return dt_app_view() == DT_APP_PHOTO ? DT_UNDO_DEVELOP : DT_UNDO_LIGHTTABLE;
 }
 
+// darktable switches the retouch module on as soon as a shape is chosen, one
+// step before the correction itself. That step changes nothing in the photo:
+// it goes with the one that follows it.
+static gboolean _only_switched_on(const dt_undo_action_t action)
+{
+  if(dt_undo_next_type(darktable.undo, _undo_filter(), action) != DT_UNDO_HISTORY
+     || !dt_app_in_darkroom())
+    return FALSE;
+  const dt_develop_t *dev = darktable.develop;
+  const dt_dev_history_item_t *last =
+    dev->history_end > 0 ? g_list_nth_data(dev->history, dev->history_end - 1) : NULL;
+  if(!last || !last->enabled
+     || (strcmp(last->op_name, "retouch") && strcmp(last->op_name, "spots"))
+     || dt_app_module_shapes(last->op_name))
+    return FALSE;
+  // without shapes too when the last correction was deleted: a real step
+  gboolean was_on = FALSE;
+  int i = 0;
+  for(const GList *l = dev->history; l && i < dev->history_end - 1; l = g_list_next(l), i++)
+  {
+    const dt_dev_history_item_t *item = l->data;
+    if(item->module == last->module) was_on = item->enabled;
+  }
+  return !was_on;
+}
+
 void dt_app_undo(void)
 {
+  dt_app_shape_cancel();
   if(!dt_app_can_undo()) return;
-  dt_undo_do_undo(darktable.undo, _undo_filter());
+  if(_only_switched_on(DT_ACTION_UNDO))
+    dt_undo_do_undo(darktable.undo, DT_UNDO_HISTORY);
+  if(dt_app_can_undo())
+  {
+    dt_undo_do_undo(darktable.undo, _undo_filter());
+    if(_only_switched_on(DT_ACTION_UNDO))
+      dt_undo_do_undo(darktable.undo, DT_UNDO_HISTORY);
+  }
   dt_app_toast("Annulé");
   dt_app_photo_changed();
 }
@@ -299,18 +367,57 @@ void dt_app_redo(void)
 {
   if(!dt_app_can_redo()) return;
   dt_undo_do_redo(darktable.undo, _undo_filter());
+  if(_only_switched_on(DT_ACTION_REDO))
+    dt_undo_do_redo(darktable.undo, DT_UNDO_HISTORY);
   dt_app_toast("Rétabli");
   dt_app_photo_changed();
 }
 
 gboolean dt_app_can_undo(void)
 {
-  return darktable.undo && darktable.undo->undo_list;
+  return dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_UNDO) != DT_UNDO_NONE;
 }
 
 gboolean dt_app_can_redo(void)
 {
-  return darktable.undo && darktable.undo->redo_list;
+  return dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_REDO) != DT_UNDO_NONE;
+}
+
+uint64_t dt_app_history_hash(void)
+{
+  if(!dt_app_in_darkroom()) return 0;
+  dt_develop_t *dev = darktable.develop;
+  dt_hash_t hash = DT_INITHASH;
+  GList *forms = NULL;
+  int i = 0;
+  dt_pthread_mutex_lock(&dev->history_mutex);
+  for(const GList *l = dev->history; l && i < dev->history_end; l = g_list_next(l), i++)
+  {
+    const dt_dev_history_item_t *item = l->data;
+    hash = dt_hash(hash, item->op_name, strlen(item->op_name));
+    hash = dt_hash(hash, &item->enabled, sizeof(item->enabled));
+    hash = dt_hash(hash, &item->iop_order, sizeof(item->iop_order));
+    hash = dt_hash(hash, &item->multi_priority, sizeof(item->multi_priority));
+    hash = dt_hash(hash, item->params, item->module->params_size);
+    hash = dt_hash(hash, item->blend_params, sizeof(dt_develop_blend_params_t));
+    if(item->forms) forms = item->forms;
+  }
+  // each step has a copy of all the shapes: the last one is what is used
+  for(const GList *l = forms; l; l = g_list_next(l))
+    hash = dt_masks_group_hash_ext(hash, l->data, forms);
+  dt_pthread_mutex_unlock(&dev->history_mutex);
+  return i ? hash : 0;
+}
+
+gboolean dt_app_shape_armed(void)
+{
+  return dt_app_in_darkroom() && darktable.develop->form_gui
+         && darktable.develop->form_gui->creation;
+}
+
+gboolean dt_app_shape_cancel(void)
+{
+  return dt_app_shape_armed() && dt_masks_cancel_creation();
 }
 
 /* ---- order, filters, size of the grid ---- */
@@ -380,6 +487,17 @@ void dt_app_filter_set(const char *name,
   dt_conf_set_int("plugins/lighttable/filtering/num_rules", n);
   dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_FILTER,
                              DT_COLLECTION_PROP_UNDEF, NULL);
+}
+
+void dt_app_show_all_photos(void)
+{
+  dt_conf_set_int("plugins/lighttable/collect/num_rules", 1);
+  dt_conf_set_int("plugins/lighttable/collect/item0", DT_COLLECTION_PROP_FILMROLL);
+  dt_conf_set_int("plugins/lighttable/collect/mode0", 0);
+  dt_conf_set_string("plugins/lighttable/collect/string0", "%");
+  dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_NEW_QUERY,
+                             DT_COLLECTION_PROP_UNDEF, NULL);
+  dt_app_show(DT_APP_GRID);
 }
 
 int dt_app_thumb_size_get(void)

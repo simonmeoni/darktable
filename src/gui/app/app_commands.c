@@ -27,156 +27,125 @@
 
 #include <math.h>
 
-typedef struct _handler_t
-{
-  dt_app_command_t press;
-  void (*release)(void);
-} _handler_t;
-
 typedef struct _command_t
 {
-  const char *id;
-  const char *key; // as gtk_accelerator_parse() reads it, <Primary> is Cmd on a Mac
-  gboolean repeat; // goes on while the key is down
-  // the rest is filled at run time
-  GSList *handlers;
-  void (*release)(void); // of the handler that took the key now down
-  guint16 keycode;       // of the key now down, 0 if it is up
+  const dt_app_key_t *def;
+  const char *tool;      // NULL for the frame
+  gboolean down;         // this one took the key now down
+  guint16 keycode;       // of that key
   guint keyval;
   gboolean primary, shift, alt;
 } _command_t;
 
-static _command_t _commands[] =
-{
-  { "grille", "g" },
-  { "photo", "d" },
-  { "reglages", "e" },
-  { "retouche", "t" },
-  { "masques", "m" },
-  { "recadrer", "c" },
-  { "precedente", "Left", TRUE },
-  { "suivante", "Right", TRUE },
-  { "detail", "z" },
-  { "balayer", "space" },
-  { "tache-suivante", "n" },
-  { "corriger", "Return" },
-  { "refuser", "BackSpace" },
-  { "autre-source", "slash" },
-  { "sans-correction", "v" },
-  { "original", "o" },
-  { "visualiser", "a" },
-  { "reperes", "h" },
-  { "avant-apres", "y" },
-  { "note-0", "0" },
-  { "note-1", "1" },
-  { "note-2", "2" },
-  { "note-3", "3" },
-  { "note-4", "4" },
-  { "note-5", "5" },
-  { "retenir", "p" },
-  { "rejeter", "x" },
-  { "enlever", "u" },
-  { "plein-ecran", "f" },
-  { "annuler", "<Primary>z", TRUE },
-  { "retablir", "<Primary><Shift>z", TRUE },
-  { "copier-reglages", "<Primary><Shift>c" },
-  { "coller-reglages", "<Primary><Shift>v" },
-  { "masque-objet", "s" },
-  { "masque-pinceau", "b" },
-  { "masque-degrade", "l" },
-  { "masque-degrade-rond", "r" },
-};
-
-// word for word the table of DESIGN.md
-static const char *const _list[][2] =
-{
-  { "Grille / photo", "G D" },
-  { "Réglages", "E" },
-  { "Retouche", "T" },
-  { "Masques", "M" },
-  { "Recadrer", "C" },
-  { "Photo précédente / suivante", "← →" },
-  { "Zoom sur le détail", "Z" },
-  { "Se déplacer dans la photo", "Espace_+_glisser" },
-  { "Balayer la photo zoomée", "Espace" },
-  { "Tache suivante", "N" },
-  { "Corriger / refuser la tache", "Entrée Retour_arrière" },
-  { "Autre source", "/" },
-  { "Voir sans cette correction", "V_maintenu" },
-  { "Voir l’original", "O_maintenu" },
-  { "Visualiser les taches", "A" },
-  { "Cacher les repères", "H" },
-  { "Taille du pinceau", "Option_+_molette" },
-  { "Avant / après", "Y" },
-  { "Note", "0 à 5" },
-  { "Retenir / rejeter / enlever", "P X U" },
-  { "Photo seule à l’écran", "F" },
-  { "Annuler / rétablir", "Cmd_Z Cmd_Maj_Z" },
-  { "Copier / coller les réglages", "Cmd_Maj_C Cmd_Maj_V" },
-  { "Masques : objet, pinceau, dégradés", "S B L R" },
-  { NULL, NULL }
-};
-
-const char *const (*dt_app_command_list(void))[2]
-{
-  return _list;
-}
+static GList *_commands = NULL; // those of the frame first
 
 /* ---- registry ---- */
 
-static _command_t *_command(const char *id)
-{
-  for(int i = 0; i < G_N_ELEMENTS(_commands); i++)
-    if(!g_strcmp0(_commands[i].id, id)) return &_commands[i];
-  g_warning("[app] unknown command '%s'", id);
-  return NULL;
-}
+static void _read_key(_command_t *c);
 
-void dt_app_command_connect(const char *id,
-                            dt_app_command_t press,
-                            void (*release)(void))
+void dt_app_command_register(const dt_app_key_t *keys,
+                             const char *tool)
 {
-  _command_t *c = _command(id);
-  if(!c) return;
-  _handler_t *h = g_new0(_handler_t, 1);
-  h->press = press;
-  h->release = release;
-  c->handlers = g_slist_prepend(c->handlers, h);
-}
-
-gboolean dt_app_command_exists(const char *id)
-{
-  const _command_t *c = _command(id);
-  return c && c->handlers;
-}
-
-static gboolean _press(_command_t *c)
-{
-  c->release = NULL;
-  for(const GSList *l = c->handlers; l; l = g_slist_next(l))
+  for(const dt_app_key_t *k = keys; k && (k->id || k->label); k++)
   {
-    const _handler_t *h = l->data;
-    if(h->press())
-    {
-      c->release = h->release;
-      return TRUE;
-    }
+    _command_t *c = g_new0(_command_t, 1);
+    c->def = k;
+    c->tool = tool;
+    if(k->key) _read_key(c);
+    _commands = g_list_append(_commands, c);
   }
-  return FALSE;
+}
+
+// a key of a tool is for the time it is open
+static gboolean _listens(const _command_t *c)
+{
+  return c->def->press && (!c->tool || c->def->everywhere || dt_app_tool_is_open(c->tool));
 }
 
 gboolean dt_app_command_run(const char *id)
 {
-  _command_t *c = _command(id);
-  return c && _press(c);
+  for(const GList *l = _commands; l; l = g_list_next(l))
+  {
+    const _command_t *c = l->data;
+    if(!g_strcmp0(c->def->id, id)) return _listens(c) && c->def->press();
+  }
+  g_warning("[app] unknown command '%s'", id);
+  return FALSE;
+}
+
+/* ---- the list of shortcuts ---- */
+
+// as written on the keys of a French Mac
+static gchar *_key_text(const _command_t *c)
+{
+  if(c->def->shown) return g_strdup(c->def->shown);
+  static const struct { guint keyval; const char *text; } names[] =
+    { { GDK_KEY_Left, "←" }, { GDK_KEY_Right, "→" }, { GDK_KEY_Up, "↑" }, { GDK_KEY_Down, "↓" },
+      { GDK_KEY_Return, "Entrée" }, { GDK_KEY_BackSpace, "Retour arrière" },
+      { GDK_KEY_Delete, "Suppr" }, { GDK_KEY_space, "Espace" }, { GDK_KEY_Escape, "Échap" } };
+  gchar *key = NULL;
+  for(int i = 0; i < G_N_ELEMENTS(names) && !key; i++)
+    if(names[i].keyval == c->keyval) key = g_strdup(names[i].text);
+  if(!key)
+  {
+    char text[8] = { 0 };
+    const gunichar letter = gdk_keyval_to_unicode(c->keyval);
+    if(letter) g_unichar_to_utf8(g_unichar_toupper(letter), text);
+    key = g_strdup(letter ? text : gdk_keyval_name(c->keyval));
+  }
+  gchar *all = g_strconcat(c->primary ? "Cmd " : "", c->alt ? "Option " : "",
+                           c->shift ? "Maj " : "", key, c->def->release ? " maintenu" : "", NULL);
+  g_free(key);
+  return all;
+}
+
+void dt_app_command_rows_free(GList *rows)
+{
+  for(const GList *l = rows; l; l = g_list_next(l))
+  {
+    dt_app_key_row_t *row = l->data;
+    g_list_free_full(row->keys, g_free);
+    g_free(row);
+  }
+  g_list_free(rows);
+}
+
+static gint _find_row(gconstpointer row,
+                      gconstpointer key)
+{
+  const dt_app_key_row_t *r = row;
+  const dt_app_key_t *k = key;
+  return g_strcmp0(r->label, k->label) || g_strcmp0(r->group, k->group);
+}
+
+GList *dt_app_command_rows(void)
+{
+  GList *rows = NULL;
+  for(const GList *l = _commands; l; l = g_list_next(l))
+  {
+    const _command_t *c = l->data;
+    if(!c->def->label) continue;
+    GList *found = g_list_find_custom(rows, c->def, _find_row);
+    dt_app_key_row_t *row = found ? found->data : g_new0(dt_app_key_row_t, 1);
+    row->keys = g_list_append(row->keys, _key_text(c));
+    if(found) continue;
+    row->label = c->def->label;
+    row->group = c->def->group;
+    // after the last one of the same group
+    GList *after = NULL;
+    for(GList *r = rows; r; r = g_list_next(r))
+      if(!g_strcmp0(((dt_app_key_row_t *)r->data)->group, row->group)) after = r;
+    rows = g_list_insert_before(rows, after ? after->next : NULL, row);
+  }
+  return rows;
 }
 
 /* ---- keys ---- */
 
 static void _read_key(_command_t *c)
 {
-  gchar *conf = g_strdup_printf("app/keys/%s", c->id);
-  const char *key = dt_conf_key_exists(conf) ? dt_conf_get_string_const(conf) : c->key;
+  gchar *conf = g_strdup_printf("app/keys/%s", c->def->id);
+  const char *key = dt_conf_key_exists(conf) ? dt_conf_get_string_const(conf) : c->def->key;
   g_free(conf);
 
   // GTK turns <Primary> into a mask that is not the one of the events on a Mac
@@ -234,45 +203,65 @@ static gboolean _matches(const _command_t *c,
 
 static void _released(_command_t *c)
 {
-  c->keycode = 0;
-  void (*release)(void) = c->release;
-  c->release = NULL;
-  if(release) release();
+  c->down = FALSE;
+  if(c->def->release) c->def->release();
+}
+
+static gboolean _released_by(const guint16 keycode)
+{
+  gboolean found = FALSE;
+  for(const GList *l = _commands; l; l = g_list_next(l))
+  {
+    _command_t *c = l->data;
+    if(!c->down || c->keycode != keycode) continue;
+    _released(c);
+    found = TRUE;
+  }
+  return found;
+}
+
+// Space held moves the photo: the frame has it, and gives it to the tools
+// when it was only pressed and released
+static gboolean _is_space(const _command_t *c)
+{
+  return c->tool && c->keyval == GDK_KEY_space && !c->primary && !c->alt;
 }
 
 gboolean dt_app_command_key(const GdkEventKey *event)
 {
-  if(event->type == GDK_KEY_RELEASE)
-  {
-    gboolean found = FALSE;
-    for(int i = 0; i < G_N_ELEMENTS(_commands); i++)
-      if(_commands[i].keycode && _commands[i].keycode == event->hardware_keycode)
-      {
-        _released(&_commands[i]);
-        found = TRUE;
-      }
-    return found;
-  }
+  if(event->type == GDK_KEY_RELEASE) return _released_by(event->hardware_keycode);
 
   const guint digit = _digit_of(event);
-  for(int i = 0; i < G_N_ELEMENTS(_commands); i++)
+  // the keyboard repeats a key that stays down
+  for(const GList *l = _commands; l; l = g_list_next(l))
   {
-    _command_t *c = &_commands[i];
-    if(!_matches(c, event, digit)) continue;
-    // the keyboard repeats a key that stays down
-    const gboolean down = c->keycode == event->hardware_keycode;
-    if(down && !c->repeat) return TRUE;
-    c->keycode = event->hardware_keycode;
-    _press(c);
+    const _command_t *c = l->data;
+    if(!c->down || c->keycode != event->hardware_keycode || !_matches(c, event, digit)) continue;
+    if(c->def->repeat && _listens(c)) c->def->press();
     return TRUE;
   }
-  return FALSE;
+
+  gboolean known = FALSE;
+  // the open tool, the keys marked everywhere, the frame
+  for(int pass = 0; pass < 3; pass++)
+    for(const GList *l = _commands; l; l = g_list_next(l))
+    {
+      _command_t *c = l->data;
+      if(pass != (!c->tool ? 2 : c->def->everywhere ? 1 : 0)) continue;
+      if(!c->def->key || !_listens(c) || _is_space(c) || !_matches(c, event, digit)) continue;
+      known = TRUE;
+      if(!c->def->press()) continue;
+      c->down = TRUE;
+      c->keycode = event->hardware_keycode;
+      return TRUE;
+    }
+  return known;
 }
 
 void dt_app_command_release_all(void)
 {
-  for(int i = 0; i < G_N_ELEMENTS(_commands); i++)
-    if(_commands[i].keycode) _released(&_commands[i]);
+  for(const GList *l = _commands; l; l = g_list_next(l))
+    if(((_command_t *)l->data)->down) _released(l->data);
 }
 
 /* ---- the commands of the frame ---- */
@@ -377,8 +366,8 @@ static gboolean _before_after(void)
   return TRUE;
 }
 
-// the shapes of the module in use. A tool that draws its own marks connects
-// its own handler, asked before this one
+// the shapes of the module in use. A tool that draws its own marks has its own
+// "h" in its table, asked before this one
 static gboolean _marks(void)
 {
   dt_iop_module_t *module = dt_app_in_darkroom() ? darktable.develop->gui_module : NULL;
@@ -391,7 +380,7 @@ static gboolean _marks(void)
 
 /* Space held down: the left button moves the photo instead of working with
    the open tool. Pressed and released without moving it, Space is the
-   command "balayer". */
+   key "space" of the open tool. */
 static float _space_x, _space_y;
 
 static gboolean _space_pressed(void)
@@ -412,28 +401,47 @@ static void _space_released(void)
   if(!dt_app_in_darkroom() || darktable.develop->full.zoom_x != _space_x
      || darktable.develop->full.zoom_y != _space_y)
     return;
-  // the oldest handler is the one above
-  for(const GSList *l = _command("balayer")->handlers; l && l->next; l = g_slist_next(l))
-    if(((_handler_t *)l->data)->press()) return;
+  for(const GList *l = _commands; l; l = g_list_next(l))
+  {
+    const _command_t *c = l->data;
+    if(c->def->key && _is_space(c) && _listens(c) && c->def->press()) return;
+  }
 }
+
+// labels and order of DESIGN.md
+static const dt_app_key_t _keys[] =
+{
+  { "grille", "g", "Grille / photo", "app", _grid },
+  { "photo", "d", "Grille / photo", "app", _photo },
+  { "reglages", "e", "Réglages", "app", _reglages },
+  { "retouche", "t", "Retouche", "app", _retouche },
+  { "masques", "m", "Masques", "app", _masques },
+  { "recadrer", "c", "Recadrer", "app", _recadrer },
+  { "precedente", "Left", "Photo précédente / suivante", "app", _previous, .repeat = TRUE },
+  { "suivante", "Right", "Photo précédente / suivante", "app", _next, .repeat = TRUE },
+  { "detail", "z", "Zoom sur le détail", "app", _detail },
+  { "deplacer", "space", "Se déplacer dans la photo", "app", _space_pressed, _space_released,
+    .shown = "Espace + glisser" },
+  { "reperes", "h", "Cacher les repères", "app", _marks },
+  { "avant-apres", "y", "Avant / après", "app", _before_after },
+  { "note-0", "0", "Note", "app", _rate_0, .shown = "0 à 5" },
+  { "note-1", "1", NULL, "app", _rate_1 },
+  { "note-2", "2", NULL, "app", _rate_2 },
+  { "note-3", "3", NULL, "app", _rate_3 },
+  { "note-4", "4", NULL, "app", _rate_4 },
+  { "note-5", "5", NULL, "app", _rate_5 },
+  { "retenir", "p", "Retenir / rejeter / enlever", "app", _keep },
+  { "rejeter", "x", "Retenir / rejeter / enlever", "app", _reject },
+  { "enlever", "u", "Retenir / rejeter / enlever", "app", _unflag },
+  { "plein-ecran", "f", "Photo seule à l’écran", "app", _full },
+  { "annuler", "<Primary>z", "Annuler / rétablir", "app", _undo, .repeat = TRUE },
+  { "retablir", "<Primary><Shift>z", "Annuler / rétablir", "app", _redo, .repeat = TRUE },
+  { NULL }
+};
 
 void dt_app_commands_init(void)
 {
-  for(int i = 0; i < G_N_ELEMENTS(_commands); i++) _read_key(&_commands[i]);
-
-  static const struct { const char *id; dt_app_command_t press; } own[] =
-  {
-    { "grille", _grid }, { "photo", _photo }, { "reglages", _reglages },
-    { "retouche", _retouche }, { "masques", _masques }, { "recadrer", _recadrer },
-    { "precedente", _previous }, { "suivante", _next }, { "detail", _detail },
-    { "avant-apres", _before_after }, { "reperes", _marks },
-    { "note-0", _rate_0 }, { "note-1", _rate_1 }, { "note-2", _rate_2 },
-    { "note-3", _rate_3 }, { "note-4", _rate_4 }, { "note-5", _rate_5 },
-    { "retenir", _keep }, { "rejeter", _reject }, { "enlever", _unflag },
-    { "plein-ecran", _full }, { "annuler", _undo }, { "retablir", _redo },
-  };
-  for(int i = 0; i < G_N_ELEMENTS(own); i++) dt_app_command_connect(own[i].id, own[i].press, NULL);
-  dt_app_command_connect("balayer", _space_pressed, _space_released);
+  dt_app_command_register(_keys, NULL);
 }
 
 // clang-format off

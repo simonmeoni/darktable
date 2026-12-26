@@ -19,7 +19,6 @@
 #include "common/collection.h"
 #include "common/database.h"
 #include "common/debug.h"
-#include "control/conf.h"
 #include "control/control.h"
 #include "gui/app/app_shell.h"
 
@@ -27,13 +26,7 @@ static GtkWidget *_count = NULL;
 
 static void _show_all(gpointer data)
 {
-  dt_conf_set_int("plugins/lighttable/collect/num_rules", 1);
-  dt_conf_set_int("plugins/lighttable/collect/item0", DT_COLLECTION_PROP_FILMROLL);
-  dt_conf_set_int("plugins/lighttable/collect/mode0", 0);
-  dt_conf_set_string("plugins/lighttable/collect/string0", "%");
-  dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_NEW_QUERY,
-                             DT_COLLECTION_PROP_UNDEF, NULL);
-  dt_app_show(DT_APP_GRID);
+  dt_app_show_all_photos();
 }
 
 static void _export(gpointer data)

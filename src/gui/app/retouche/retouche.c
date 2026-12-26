@@ -44,7 +44,8 @@ static void _closed(void)
 
 static gboolean _used(const dt_imgid_t imgid)
 {
-  return dt_app_module_enabled("retouch");
+  // choosing a shape is enough to switch the module on
+  return dt_app_module_enabled("retouch") && dt_app_module_shapes("retouch") > 0;
 }
 
 void dt_app_retouche_register(void)
