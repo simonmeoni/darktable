@@ -18,7 +18,7 @@
 
 #include "gui/app/app_shell.h"
 
-static GtkWidget *_title = NULL;
+static GtkWidget *_title = NULL, *_export_button = NULL;
 
 static void _export(gpointer data)
 {
@@ -30,10 +30,12 @@ static GtkWidget *_build(void)
   GtkWidget *pad = dt_app_pad_new();
   _title = dt_app_text_new("", DT_APP_TEXT_TITLE);
   gtk_widget_set_name(_title, "app-selection-title");
+  _export_button = dt_app_button_new("Exporter…", _export, NULL);
+  gtk_widget_set_name(_export_button, "app-selection-export");
   dt_gui_box_add(pad, _title,
                  dt_app_text_new("Cmd + clic pour en ajouter, Maj + clic pour une plage.",
                                  DT_APP_TEXT_MUTED),
-                 dt_app_row_new(dt_app_button_new("Exporter…", _export, NULL), NULL));
+                 dt_app_row_new(_export_button, NULL));
   return pad;
 }
 
@@ -46,6 +48,14 @@ static void _photo_changed(const dt_imgid_t imgid)
     : n == 1 ? g_strdup("1 photo choisie") : g_strdup_printf("%d photos choisies", n);
   gtk_label_set_text(GTK_LABEL(_title), text);
   g_free(text);
+  gtk_widget_set_sensitive(_export_button, n > 0);
+}
+
+static void _describe(GString *json)
+{
+  g_string_append_printf(json, "\"can_export\":%s",
+                         _export_button && gtk_widget_is_sensitive(_export_button)
+                         ? "true" : "false");
 }
 
 void dt_app_selection_register(void)
@@ -56,6 +66,7 @@ void dt_app_selection_register(void)
     .place = DT_APP_GRID_PANEL,
     .build = _build,
     .photo_changed = _photo_changed,
+    .describe = _describe,
   };
   dt_app_register_tool(&tool);
 }

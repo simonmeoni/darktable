@@ -20,6 +20,7 @@
 #include "common/image_cache.h"
 #include "common/utility.h"
 #include "gui/app/app_format.h"
+#include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
 
 typedef enum _line_t
@@ -83,7 +84,10 @@ static void _photo_changed(const dt_imgid_t imgid)
 
   _set(_FILE, g_strdup(image.filename));
   _set(_SIZE, width > 0 ? g_strdup_printf("%d × %d px", width, height) : NULL);
-  _set(_CAMERA, g_strdup(image.camera_makermodel));
+  // darktable writes "(null)" for a file without a camera
+  gchar *camera = g_strstrip(g_strdup(image.camera_makermodel));
+  if(strstr(camera, "(null)")) camera[0] = '\0';
+  _set(_CAMERA, camera);
   _set(_LENS, g_strdup(image.exif_lens));
   _set(_ISO, image.exif_iso > 0.0f ? g_strdup_printf("%.0f", image.exif_iso) : NULL);
 
@@ -105,6 +109,13 @@ static void _photo_changed(const dt_imgid_t imgid)
   g_time_zone_unref(utc);
 }
 
+static void _describe(GString *json)
+{
+  g_string_append(json, "\"camera\":");
+  dt_app_probe_string(json, _values[_CAMERA]
+                            ? gtk_label_get_text(GTK_LABEL(_values[_CAMERA])) : "");
+}
+
 void dt_app_infos_register(void)
 {
   static const dt_app_tool_t tool =
@@ -116,6 +127,7 @@ void dt_app_infos_register(void)
     .place = DT_APP_RIGHT_END,
     .build = _build,
     .photo_changed = _photo_changed,
+    .describe = _describe,
   };
   dt_app_register_tool(&tool);
 }
