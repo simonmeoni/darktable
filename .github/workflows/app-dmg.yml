@@ -28,10 +28,11 @@ jobs:
       SRC_DIR: ${{ github.workspace }}/src
       BUILD_DIR: ${{ github.workspace }}/src/build
       INSTALL_PREFIX: ${{ github.workspace }}/src/build/macosx
-      ECO: -DBINARY_PACKAGE_BUILD=ON -DBUILD_CURVE_TOOLS=ON -DBUILD_NOISE_TOOLS=ON -DUSE_GRAPHICSMAGICK=ON -DUSE_IMAGEMAGICK=OFF
+      ECO: -DBINARY_PACKAGE_BUILD=ON -DBUILD_CURVE_TOOLS=ON -DBUILD_NOISE_TOOLS=ON -DUSE_GRAPHICSMAGICK=ON -DUSE_IMAGEMAGICK=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       CMAKE_BUILD_TYPE: Release
       GENERATOR: Ninja
-      TARGET: skiptest
+      # builds and runs the unit tests
+      TARGET: build
     steps:
       # full history: the version in the file name comes from git describe
       - uses: actions/checkout@v7
@@ -45,6 +46,23 @@ jobs:
           git submodule init
           git config submodule.src/tests/integration.update none
           git submodule update
+          # only the images of the test suite (~95 MB), not all of it (~1 GB)
+          sparse_update='!f() { git sparse-checkout set --no-cone /images/ && git checkout -f -q "$1"; }; f'
+          git -c "submodule.src/tests/integration.update=${sparse_update}" \
+              submodule update --init --depth 1 --filter=blob:none src/tests/integration
+      # without a data pack, test_spektra_pack skips itself
+      - name: Get the film data packs for the unit tests
+        run: |
+          git clone --depth 1 https://github.com/darktable-org/darktable-spektrafilm.git \
+              "$GITHUB_WORKSPACE/spektrafilm"
+          echo "SPEKTRA_PACK_DIR=$GITHUB_WORKSPACE/spektrafilm/packs" >> "$GITHUB_ENV"
+      # GitHub only shares caches within a branch and from the default one
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: ccache-${{ github.ref_name }}-
       - name: Install dependencies
         run: |
           brew untap --force aws/tap || true
@@ -52,6 +70,7 @@ jobs:
           cd src/.ci
           export HOMEBREW_NO_INSTALL_UPGRADE=1
           brew bundle --verbose || true
+          brew install --quiet ccache
           # GraphicsMagick has to be rebuilt to be bundled
           export HOMEBREW_NO_INSTALL_FROM_API=1
           brew developer on
@@ -64,6 +83,11 @@ jobs:
           cmake -E make_directory "$BUILD_DIR"
           cmake -E make_directory "$INSTALL_PREFIX"
           ./src/.ci/ci-script.sh
+      - name: Save the compiler cache
+        uses: actions/cache/save@v5
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ github.ref_name }}-${{ github.sha }}
       - name: Package
         run: |
           ./src/packaging/macosx/3_make_hb_darktable_package.sh
@@ -76,32 +100,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Try the app from the DMG
-        run: |
-          mkdir -p "$RUNNER_TEMP/mnt" "$RUNNER_TEMP/essai"
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "$INSTALL_PREFIX"/*.dmg
-          cp -R "$RUNNER_TEMP/mnt/darktable.app" "$RUNNER_TEMP/"
-          bin="$RUNNER_TEMP/darktable.app/Contents/MacOS"
-          # a library missing from the bundle would otherwise be found in homebrew
-          sudo mv "$(brew --prefix)" /opt/homebrew-hidden
-          # darktable exits with 1 after --version, so check what it prints
-          { "$bin/darktable" --version || true; } | tee "$RUNNER_TEMP/essai/version.txt"
-          grep -q '^darktable 5' "$RUNNER_TEMP/essai/version.txt"
-          "$bin/darktable-cli" "$SRC_DIR/data/pixmaps/256x256/darktable.png" "$RUNNER_TEMP/essai/export.png" \
-            --core --disable-opencl --configdir "$RUNNER_TEMP/c1" --cachedir "$RUNNER_TEMP/k1"
-          test -s "$RUNNER_TEMP/essai/export.png"
-          # open a photo and skip the welcome screen, which waits for a click
-          cp "$SRC_DIR/data/pixmaps/256x256/darktable.png" "$RUNNER_TEMP/photo.png"
-          "$bin/darktable" "$RUNNER_TEMP/photo.png" --disable-opencl \
-            --configdir "$RUNNER_TEMP/c2" --cachedir "$RUNNER_TEMP/k2" \
-            --conf ui/show_welcome_screen=FALSE -d control \
-            > "$RUNNER_TEMP/essai/app.log" 2>&1 &
-          pid=$!
-          sleep 60
-          screencapture -x "$RUNNER_TEMP/essai/ecran.png" || true
-          kill -0 "$pid"
-          grep 'startup took' "$RUNNER_TEMP/essai/app.log"
-          # darktable ignores SIGTERM here
-          kill -9 "$pid"
+        run: ./src/.ci/essai-app-mac.sh
       - name: Upload the trial results
         if: always()
         uses: actions/upload-artifact@v7

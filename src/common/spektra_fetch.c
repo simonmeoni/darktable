@@ -210,7 +210,7 @@ void sf_fetch_cancel(void)
 /* local pack discovery                                                   */
 /* ---------------------------------------------------------------------- */
 
-/* <user data>/darktable/spektrafilm -- the folder a user can put a pack in by
+/* <user data>/darktable-retouche/spektrafilm -- the folder a user can put a pack in by
    hand, and where nothing will overwrite it: downloads go one level deeper, in
    `packs`, so installing a pack here pins it and takes it out of the fetcher's
    hands entirely. That is what makes it the right place for a pack built from a
@@ -224,12 +224,12 @@ void sf_fetch_cancel(void)
 static void _data_pack_dir(char *dst,
                            size_t dstsz)
 {
-  char *dir = g_build_filename(g_get_user_data_dir(), "darktable", "spektrafilm", NULL);
+  char *dir = g_build_filename(g_get_user_data_dir(), DT_USER_DIR_NAME, "spektrafilm", NULL);
   g_strlcpy(dst, dir, dstsz);
   g_free(dir);
 }
 
-/* <user data>/darktable/spektrafilm/packs -- everything the fetcher installs,
+/* <user data>/darktable-retouche/spektrafilm/packs -- everything the fetcher installs,
    one subdirectory per spectral table, named for its hash. Kept a level below
    the hand-install folder so the two can never collide: the fetcher owns this
    directory and nothing else writes to it, which is what lets a user drop a
@@ -245,7 +245,7 @@ static void _data_pack_dir(char *dst,
 static void _packs_dir(char *dst,
                        size_t dstsz)
 {
-  char *dir = g_build_filename(g_get_user_data_dir(), "darktable", "spektrafilm",
+  char *dir = g_build_filename(g_get_user_data_dir(), DT_USER_DIR_NAME, "spektrafilm",
                                "packs", NULL);
   g_strlcpy(dst, dir, dstsz);
   g_free(dir);

@@ -25,6 +25,11 @@
 G_BEGIN_DECLS
 
 
+// name of our directory under the user's config, cache and data directories.
+// It differs from the original so that an installed darktable keeps its own
+// library, settings, thumbnails and models
+#define DT_USER_DIR_NAME "darktable-retouche"
+
 #define CONFIGDIR_CREATION_FAILED 1
 #define CACHEDIR_CREATION_FAILED 2
 #define TMPDIR_CREATION_FAILED 3

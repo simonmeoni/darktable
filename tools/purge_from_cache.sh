@@ -33,8 +33,8 @@ if pgrep -x "darktable" > /dev/null ; then
 fi
 
 # default values
-configdir="$HOME/.config/darktable"
-cache_base="${HOME}/.cache/darktable"
+configdir="$HOME/.config/darktable-retouche"
+cache_base="${HOME}/.cache/darktable-retouche"
 library="$configdir/library.db"
 dryrun=1
 LIBDB=""

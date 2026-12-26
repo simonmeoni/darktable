@@ -89,7 +89,7 @@ if [ recursive == 1 ]; then
   INOTIFYWAIT=$INOTIFYWAIT -r
 fi
 
-HAVE_LUA=$("${DBUS_SEND}" --print-reply --type=method_call --dest=org.darktable.service /darktable org.freedesktop.DBus.Properties.Get string:org.darktable.service.Remote string:LuaEnabled 2>/dev/null)
+HAVE_LUA=$("${DBUS_SEND}" --print-reply --type=method_call --dest=app.darktable_retouche.service /darktable org.freedesktop.DBus.Properties.Get string:org.darktable.service.Remote string:LuaEnabled 2>/dev/null)
 if [ $? -ne 0 ]; then
   echo "darktable isn't running or DBUS isn't working properly"
   exit 1
@@ -99,12 +99,12 @@ echo "${HAVE_LUA}" | grep "true$" >/dev/null
 HAVE_LUA=$?
 
 cleanup() {
-  "${DBUS_SEND}" --type=method_call --dest=org.darktable.service /darktable org.darktable.service.Remote.Lua string:"require('darktable').print('stopping to watch \`${BASE_FOLDER}\'')"
+  "${DBUS_SEND}" --type=method_call --dest=app.darktable_retouche.service /darktable org.darktable.service.Remote.Lua string:"require('darktable').print('stopping to watch \`${BASE_FOLDER}\'')"
 }
 
 if [ ${HAVE_LUA} -eq 0 ]; then
   echo "Using Lua to load images, no error handling but uninterrupted workflow"
-  "${DBUS_SEND}" --type=method_call --dest=org.darktable.service /darktable org.darktable.service.Remote.Lua string:"require('darktable').print('watching \`${BASE_FOLDER}\'')"
+  "${DBUS_SEND}" --type=method_call --dest=app.darktable_retouche.service /darktable org.darktable.service.Remote.Lua string:"require('darktable').print('watching \`${BASE_FOLDER}\'')"
   trap cleanup INT
   trap "echo; echo clean up done. bye" EXIT
 else
@@ -115,9 +115,9 @@ fi
   while read -r path event file; do
     if [ ${HAVE_LUA} -eq 0 ]; then
       echo "'${file}' added"
-      "${DBUS_SEND}" --type=method_call --dest=org.darktable.service /darktable org.darktable.service.Remote.Lua string:"local dt = require('darktable') dt.database.import('${path}/${file}') dt.print('a new image was added')"
+      "${DBUS_SEND}" --type=method_call --dest=app.darktable_retouche.service /darktable org.darktable.service.Remote.Lua string:"local dt = require('darktable') dt.database.import('${path}/${file}') dt.print('a new image was added')"
     else
-      ID=$("${DBUS_SEND}" --print-reply --type=method_call --dest=org.darktable.service /darktable org.darktable.service.Remote.Open string:"${path}/${file}" | tail --lines 1 | sed 's/.* //')
+      ID=$("${DBUS_SEND}" --print-reply --type=method_call --dest=app.darktable_retouche.service /darktable org.darktable.service.Remote.Open string:"${path}/${file}" | tail --lines 1 | sed 's/.* //')
       if [ "${ID}" -eq 0 ]; then
         # TODO: maybe try to wait a few seconds and retry? Not sure if that is needed.
         echo "'${file}' couldn't be added"

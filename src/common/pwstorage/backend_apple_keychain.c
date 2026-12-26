@@ -64,7 +64,7 @@ gboolean dt_pwstorage_apple_keychain_set(const backend_apple_keychain_context_t 
   {
     dt_print(DT_DEBUG_PWSTORAGE, "[pwstorage_apple_keychain_set] storing (%s, %s)", (gchar *) key, (gchar *) value);
 
-    gchar *lbl = g_strconcat("darktable - ", slot, NULL);
+    gchar *lbl = g_strconcat("darktable-retouche - ", slot, NULL);
     const CFStringRef label = CFStringCreateWithCString(NULL, lbl, kCFStringEncodingUTF8);
     g_free(lbl);
 
@@ -170,7 +170,7 @@ GHashTable *dt_pwstorage_apple_keychain_get(const backend_apple_keychain_context
 {
   GHashTable *table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 
-  gchar *lbl = g_strconcat("darktable - ", slot, NULL);
+  gchar *lbl = g_strconcat("darktable-retouche - ", slot, NULL);
   const CFStringRef label = CFStringCreateWithCString(NULL, lbl, kCFStringEncodingUTF8);
   g_free(lbl);
 

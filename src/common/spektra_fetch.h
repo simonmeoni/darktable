@@ -27,8 +27,8 @@
  * subdirectory of per-stock JSON, which is what sf_pack_load() consumes. Two
  * places can hold one:
  *
- *   <user data>/darktable/spektrafilm/                  hand-installed, user-managed
- *   <user data>/darktable/spektrafilm/packs/<hash>/     downloaded, named for the pack's
+ *   <user data>/darktable-retouche/spektrafilm/                  hand-installed, user-managed
+ *   <user data>/darktable-retouche/spektrafilm/packs/<hash>/     downloaded, named for the pack's
  *                                                       pack_hash, or for its default
  *                                                       table's lut_hash when it declares
  *                                                       none
@@ -137,7 +137,7 @@ typedef enum sf_fetch_state_t
  * the configured repository is malformed.
  *
  * The work happens on its own thread. On success the pack lands under
- * <user data>/darktable/spektrafilm/packs/<hash>/ and the developed pixelpipe is
+ * <user data>/darktable-retouche/spektrafilm/packs/<hash>/ and the developed pixelpipe is
  * reprocessed so the new data takes effect without the user reopening the
  * image. Call from the GUI thread. */
 /* wanted_pack_hash, when non-zero, is the pack the edit was developed against
