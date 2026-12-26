@@ -5,9 +5,29 @@ if(USE_OPENCL)
 	add_subdirectory(kernels ${DARKTABLE_DATADIR}/kernels)
 endif(USE_OPENCL)
 
-FILE(GLOB THEME_FILES "themes/*.css")
-FILE(COPY ${THEME_FILES} DESTINATION "${DARKTABLE_DATADIR}/themes")
-install(FILES ${THEME_FILES} DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/darktable/themes COMPONENT DTApplication)
+FILE(GLOB THEME_FILES CONFIGURE_DEPENDS "themes/*.css")
+# copied by the build and not by the configuration: an edited theme is seen
+# after the next build
+foreach(theme ${THEME_FILES})
+  get_filename_component(name ${theme} NAME)
+  add_custom_command(OUTPUT "${DARKTABLE_DATADIR}/themes/${name}"
+    COMMAND ${CMAKE_COMMAND} -E copy "${theme}" "${DARKTABLE_DATADIR}/themes/${name}"
+    DEPENDS "${theme}")
+  list(APPEND THEME_BUILT "${DARKTABLE_DATADIR}/themes/${name}")
+endforeach()
+
+# the look of each tool of the app: src/gui/app/<tool>/<tool>.css
+set(APP_TOOLS_DIR "${CMAKE_SOURCE_DIR}/src/gui/app")
+set(APP_TOOLS_CSS "${DARKTABLE_DATADIR}/themes/app-tools.css")
+FILE(GLOB APP_TOOLS_CSS_FILES CONFIGURE_DEPENDS "${APP_TOOLS_DIR}/*/*.css")
+# a file that appears or goes away configures again: make it anew then
+file(REMOVE "${APP_TOOLS_CSS}")
+add_custom_command(OUTPUT "${APP_TOOLS_CSS}"
+  COMMAND ${CMAKE_COMMAND} "-DTOOLS=${APP_TOOLS_DIR}" "-DOUTPUT=${APP_TOOLS_CSS}"
+          -P "${CMAKE_SOURCE_DIR}/cmake/app-tools-css.cmake"
+  DEPENDS ${APP_TOOLS_CSS_FILES} "${CMAKE_SOURCE_DIR}/cmake/app-tools-css.cmake")
+add_custom_target(themes ALL DEPENDS ${THEME_BUILT} "${APP_TOOLS_CSS}")
+install(FILES ${THEME_FILES} "${APP_TOOLS_CSS}" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/darktable/themes COMPONENT DTApplication)
 
 #
 # web gallery export support files:

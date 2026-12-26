@@ -6315,6 +6315,7 @@ void dt_gui_load_theme(const char *theme)
     g_free(themecss);
     themecss = g_strdup("");
     _add_theme_import(&themecss, datadir, "themes", "app.css");
+    _add_theme_import(&themecss, datadir, "themes", "app-tools.css");
   }
 
   g_free(path_uri);
