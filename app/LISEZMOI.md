@@ -9,15 +9,35 @@ Ce fork part de darktable 5.8.0. Il garde son moteur et ajoute une interface plu
 
 ## Règles pour la session qui code
 
-Une seule session suit le graphe du début à la fin.
+Une seule session cloud pilote tout. Elle lance plusieurs agents en parallèle, relit leur travail et fusionne. Elle est la seule à écrire dans `SUIVI.md` et dans `app/socle`.
 
-1. Au démarrage, et après chaque résumé de conversation, relire `SUIVI.md`. Il fait foi, pas la mémoire de la session.
-2. Prendre un seul lot à la fois, dont tous les lots précédents dans le graphe sont validés.
-3. Créer une branche `app/lot-N-nom` depuis `app/socle`. Écrire d'abord le test qui échoue, puis le code. Chaque commit doit compiler.
-4. Attendre que le workflow « DMG Mac » soit vert, puis regarder sa capture d'écran.
-5. Faire vérifier le lot par un sous-agent neuf, qui n'a pas écrit le code. Il reçoit les deux carnets, la branche et le DMG, et cherche ce qui ne marche pas.
-6. Noter dans `SUIVI.md` une ligne par exigence : validé avec sa preuve (test, mesure ou capture), refusé, ou à juger par l'utilisateur. Une exigence sans preuve n'est pas validée.
-7. Corriger ce qui est refusé, puis fusionner la branche dans `app/socle` et passer au lot suivant.
+Au démarrage, et après chaque résumé de conversation, elle relit `SUIVI.md`. Il fait foi, pas sa mémoire.
+
+### Les vagues
+
+| Vague | Lots lancés ensemble | Condition |
+| --- | --- | --- |
+| A | 0 | aucune |
+| B | 2, et le portage en C du lot 1 | 0 validé, résultats de l'essai poussières reçus pour le portage |
+| C | 3, 5, 9 | 2 validé |
+| D | 4, 6, 7, 8, 10 | selon le graphe, dès que les lots attendus sont validés |
+| E | 11 | tout le reste validé |
+
+Un lot part dès que ses propres dépendances sont validées, sans attendre la fin de la vague. Si l'essai poussières n'est pas fini, seuls le portage en C et le lot 4 attendent. Quatre agents qui codent en même temps au plus.
+
+### Un agent par lot
+
+1. Il travaille dans son propre worktree, sur une branche `app/lot-N-nom` partie de `app/socle`.
+2. Il reçoit les fichiers qu'il a le droit de modifier. Deux agents ne touchent jamais le même fichier en même temps. Les fichiers communs (`CMakeLists.txt`, thème, `darktableconfig.xml.in`, raccourcis) sont modifiés par la session pilote.
+3. Il écrit d'abord le test qui échoue, puis le code. Chaque commit doit compiler.
+4. Il compile et teste sous Linux dans la session. Les parties indépendantes des tests tournent en même temps, sans en sauter.
+
+### Avant de fusionner
+
+1. Le workflow « DMG Mac » est vert sur la branche et sa capture d'écran a été regardée.
+2. Un agent neuf, qui n'a pas écrit le code, vérifie le lot avec les deux carnets et cherche ce qui ne marche pas.
+3. `SUIVI.md` reçoit une ligne par exigence : validé avec sa preuve (test, mesure ou capture), refusé, ou à juger par l'utilisateur. Une exigence sans preuve n'est pas validée.
+4. Les branches sont fusionnées une par une dans `app/socle`. Après chaque fusion, on recompile et on relance les tests.
 
 On n'attend pas l'utilisateur entre deux lots. Il reçoit le DMG et la liste de ce qui reste à juger, et ses retours passent avant le lot suivant.
 
