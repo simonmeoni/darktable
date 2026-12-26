@@ -43,6 +43,16 @@ void dt_app_format_value(char *out,
   g_snprintf(out, size, "%s%s%s%s", sign, number, unit ? " " : "", unit ? unit : "");
 }
 
+void dt_app_format_aperture(char *out,
+                            const size_t size,
+                            const double aperture)
+{
+  const long tenths = lround(aperture * 10.0);
+  char number[DT_APP_FORMAT_MAX];
+  dt_app_format_value(number, sizeof(number), tenths / 10.0, tenths % 10 ? 1 : 0, FALSE, NULL);
+  g_snprintf(out, size, "f/%s", number);
+}
+
 gboolean dt_app_parse_value(const char *text,
                             double *value)
 {

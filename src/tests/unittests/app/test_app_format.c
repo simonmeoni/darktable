@@ -116,6 +116,17 @@ static void _test_written_values_are_read_back(void **state)
   }
 }
 
+static void _test_aperture(void **state)
+{
+  char out[DT_APP_FORMAT_MAX];
+  dt_app_format_aperture(out, sizeof(out), 8.0f);
+  assert_string_equal(out, "f/8");
+  dt_app_format_aperture(out, sizeof(out), 2.8f);
+  assert_string_equal(out, "f/2,8");
+  dt_app_format_aperture(out, sizeof(out), 9.96f);
+  assert_string_equal(out, "f/10");
+}
+
 static void _test_snap(void **state)
 {
   assert_float_equal(dt_app_snap_value(0.26, -4, 4, 0.05), 0.25, 1e-9);
@@ -136,6 +147,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_read),
     cmocka_unit_test(_test_read_refuses),
     cmocka_unit_test(_test_written_values_are_read_back),
+    cmocka_unit_test(_test_aperture),
     cmocka_unit_test(_test_snap),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

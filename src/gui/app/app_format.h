@@ -37,6 +37,11 @@ void dt_app_format_value(char *out,
                          const gboolean signed_value,
                          const char *unit);
 
+/** "f/8", "f/2,8" */
+void dt_app_format_aperture(char *out,
+                            const size_t size,
+                            const double aperture);
+
 /** reads what a person types: comma or dot, any minus, spaces anywhere, a unit
  *  at the end. FALSE, with value untouched, when it is not one number. */
 gboolean dt_app_parse_value(const char *text,
