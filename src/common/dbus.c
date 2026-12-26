@@ -194,7 +194,7 @@ struct dt_dbus_t *dt_dbus_init()
   if(dbus->introspection_data == NULL) return dbus;
 
   dbus->owner_id = g_bus_own_name(G_BUS_TYPE_SESSION,
-                                  "org.darktable.service", // FIXME
+                                  DT_DBUS_NAME,
                                   G_BUS_NAME_OWNER_FLAGS_NONE, _on_bus_acquired, _on_name_acquired,
                                   _on_name_lost, dbus, NULL);
 

@@ -15,7 +15,7 @@ if pgrep -x "darktable" > /dev/null ; then
     exit 1
 fi
 
-configdir="$HOME/.config/darktable"
+configdir="$HOME/.config/darktable-retouche"
 LIBDB="$configdir/library.db"
 dryrun=1
 library=""

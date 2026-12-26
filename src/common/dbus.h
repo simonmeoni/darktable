@@ -21,6 +21,9 @@
 #include <glib.h>
 #include <gio/gio.h>
 
+// not org.darktable.service: photos opened here would land in a running darktable
+#define DT_DBUS_NAME "app.darktable_retouche.service"
+
 typedef struct dt_dbus_t
 {
   gboolean connected;

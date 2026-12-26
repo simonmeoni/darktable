@@ -16,7 +16,10 @@ cp -R "$RUNNER_TEMP/mnt/Retouche.app" "$RUNNER_TEMP/"
 bin="$RUNNER_TEMP/Retouche.app/Contents/MacOS"
 
 # a library missing from the bundle would otherwise be found in homebrew
-sudo mv "$(brew --prefix)" /opt/homebrew-hidden
+prefix=$(brew --prefix)
+sudo mv "$prefix" /opt/homebrew-hidden
+# the workflow steps that come next need its tools again
+trap 'sudo mv /opt/homebrew-hidden "$prefix"' EXIT
 
 # darktable exits with 1 after --version, so check what it prints
 { "$bin/darktable" --version || true; } | tee "$out/version.txt"
@@ -37,7 +40,7 @@ pid=$!
 sleep 60
 screencapture -x "$out/ecran.png" || true
 kill -0 "$pid"
-grep 'startup took' "$out/app.log"
+grep 'startup took' "$out/app.log" || { kill -9 "$pid"; exit 1; }
 # darktable ignores SIGTERM here
 kill -9 "$pid"
 
@@ -46,5 +49,6 @@ test -f "$HOME/.config/darktable-retouche/library.db"
 test -d "$HOME/.cache/darktable-retouche"
 test ! -e "$HOME/.config/darktable"
 test ! -e "$HOME/.cache/darktable"
+test ! -e "$HOME/.local/share/darktable"
 
 test "$before" = "$(shasum -a 256 "$RUNNER_TEMP/photos/photo.cr2")"

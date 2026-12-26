@@ -2226,7 +2226,7 @@ int dt_init(int argc,
         if(!connection) connection = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
         // ... and send it to the running instance of darktable
         image_loaded_elsewhere =
-          g_dbus_connection_call_sync(connection, "org.darktable.service", "/darktable",
+          g_dbus_connection_call_sync(connection, DT_DBUS_NAME, "/darktable",
                                       "org.darktable.service.Remote", "Open",
                                       g_variant_new("(s)", filename), NULL,
                                       G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL) != NULL;

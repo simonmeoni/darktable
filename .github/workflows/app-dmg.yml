@@ -56,15 +56,13 @@ jobs:
           git clone --depth 1 https://github.com/darktable-org/darktable-spektrafilm.git \
               "$GITHUB_WORKSPACE/spektrafilm"
           echo "SPEKTRA_PACK_DIR=$GITHUB_WORKSPACE/spektrafilm/packs" >> "$GITHUB_ENV"
-      - name: Compiler cache
-        uses: actions/cache@v5
+      # GitHub only shares caches within a branch and from the default one
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v5
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            ccache-${{ github.ref_name }}-
-            ccache-app/socle-
-            ccache-
+          restore-keys: ccache-${{ github.ref_name }}-
       - name: Install dependencies
         run: |
           brew untap --force aws/tap || true
@@ -85,6 +83,11 @@ jobs:
           cmake -E make_directory "$BUILD_DIR"
           cmake -E make_directory "$INSTALL_PREFIX"
           ./src/.ci/ci-script.sh
+      - name: Save the compiler cache
+        uses: actions/cache/save@v5
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ github.ref_name }}-${{ github.sha }}
       - name: Package
         run: |
           ./src/packaging/macosx/3_make_hb_darktable_package.sh
