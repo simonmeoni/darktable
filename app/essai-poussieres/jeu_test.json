@@ -1,0 +1,507 @@
+{
+ "raw": [
+  {
+   "fichier": "raw/5346.ARW",
+   "url": "https://raw.pixls.us/getfile.php/5346/nice/Sony%20-%20DSLR-A380%20-%2012bit%2012bit%20compressed%20%283%3A2%29.ARW",
+   "sha256": "1bdf11f9bcc65568b855c4ab9aa456d566ba6104a888a5567b237cf175e75a6b",
+   "boitier": "Sony DSLR-A380",
+   "ouverture": 13.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/hovercraft_DSC00319.ARW",
+   "url": "https://discuss.pixls.us/uploads/short-url/o2mv3eCQZBp7lGjb9dGFuJfiZsf.ARW",
+   "sha256": "93e4a728464868a0237831faf41eacd65499626085faabaefcaa6151feac156f",
+   "boitier": "Sony",
+   "licence": "CC-BY-SA-4.0",
+   "auteur": "ilia3101, discuss.pixls.us/t/27998",
+   "poussieres": true,
+   "note": "vrais oiseaux dans le ciel"
+  },
+  {
+   "fichier": "raw/1776.ORF",
+   "url": "https://raw.pixls.us/getfile.php/1776/nice/Olympus%20-%20E-PL5%20-%2016bit%20%284%3A3%29.ORF",
+   "sha256": "08e90f890283f4af3c05b14c67851dd2d52c5fcaf24522634d0d9ef734213427",
+   "boitier": "Olympus E-PL5",
+   "ouverture": 16.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/3479.ARW",
+   "url": "https://raw.pixls.us/getfile.php/3479/nice/Sony%20-%20ILCE-7RM4%20-%2012bit%2012bit%20compressed%20%283%3A2%29.ARW",
+   "sha256": "3421b919ee81224d59f78872ee099a021bff0e2a47ae5fbbac385b182ac7241e",
+   "boitier": "Sony ILCE-7RM4",
+   "ouverture": 22.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/2055.DNG",
+   "url": "https://raw.pixls.us/getfile.php/2055/nice/YI%20TECHNOLOGY%20-%20M1%20-%2012bit%20%284%3A3%29.DNG",
+   "sha256": "3f22a4ba373e16122e72320c4158bdf2ca2bf3d35827f26ac9a9974f375a6708",
+   "boitier": "YI TECHNOLOGY M1",
+   "ouverture": 16.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/4229.NEF",
+   "url": "https://raw.pixls.us/getfile.php/4229/nice/Nikon%20-%20D3100%20-%2012bit%2012bit%20compressed%20%28Lossy%20%28type%202%29%29%20%283%3A2%29.NEF",
+   "sha256": "e8113b6e7285155f9f2b88f81566dab63a59cf5559d6915113b74e8c3a8680f6",
+   "boitier": "Nikon D3100",
+   "ouverture": 11.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/4750.CR2",
+   "url": "https://raw.pixls.us/getfile.php/4750/nice/Canon%20-%20EOS%20Rebel%20T100%20-%20RAW%20%283%3A2%29.CR2",
+   "sha256": "b9fab78e2db2496abc2bd9aec3a3bee81ba2898c68212a468c17c47a7be1ab36",
+   "boitier": "Canon EOS Rebel T100",
+   "ouverture": 22.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/3550.iiq",
+   "url": "https://raw.pixls.us/getfile.php/3550/nice/Phase%20One%20-%20P65%2B%20-%20IIQ%20L%20%284%3A3%29.iiq",
+   "sha256": "3887d8ff8379a091bd12426f366d34de47910346446673b8e26f960a402af8dd",
+   "boitier": "Phase One P65+",
+   "ouverture": 16.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/2852.NEF",
+   "url": "https://raw.pixls.us/getfile.php/2852/nice/Nikon%20-%20D2Hs%20-%2012bit%2012bit%20uncompressed%20%283%3A2%29.NEF",
+   "sha256": "9ea1c3d5d6c8a11f33239079559f1f0c86bbdb9440a2c7d2578368647abf7ea4",
+   "boitier": "Nikon D2Hs",
+   "ouverture": 11.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/3708.NEF",
+   "url": "https://raw.pixls.us/getfile.php/3708/nice/Nikon%20-%20D3X%20-%2014bit%2014bit%20uncompressed%20%283%3A2%29.NEF",
+   "sha256": "48dc0339ef86541aabcc6bb68a6452f603e23a7d7a5597dad0d267f69e3e79d4",
+   "boitier": "Nikon D3X",
+   "ouverture": 11.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/1325.NEF",
+   "url": "https://raw.pixls.us/getfile.php/1325/nice/Nikon%20-%20D90%20-%2012bit%2012bit%20compressed%20%28Lossy%20%28type%202%29%29%20%283%3A2%29.NEF",
+   "sha256": "9eb3daa4e3d1c1614bccc4c6d136c4166960f936f17c437cc4d11a5786b2df06",
+   "boitier": "Nikon D90",
+   "ouverture": 14.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/1555.CR2",
+   "url": "https://raw.pixls.us/getfile.php/1555/nice/Canon%20-%20EOS%201300D%20-%20RAW%20%283%3A2%29.CR2",
+   "sha256": "e064327405b3a736b1cc89d499bc5a049cfb2800bcb06a5072e6d0a82cd296d7",
+   "boitier": "Canon EOS 1300D",
+   "ouverture": 14.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/1435.RAF",
+   "url": "https://raw.pixls.us/getfile.php/1435/nice/Fujifilm%20-%20GFX%2050S%20-%2014bit%2014bit%20compressed%20%283%3A2%29.RAF",
+   "sha256": "a7124d13910e0241a6b035154bc1fcdb7be4439371d043b1e1950a0251feb51e",
+   "boitier": "Fujifilm GFX 50S",
+   "ouverture": 14.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/6646.CR3",
+   "url": "https://raw.pixls.us/getfile.php/6646/nice/Canon%20-%20EOS%20R50%20-%20CRAW%20%283%3A2%29.CR3",
+   "sha256": "b79af9ffa184dd740e8af7a9f451f7150053d7e456b3435ca2e43bbbf5f65026",
+   "boitier": "Canon EOS R50",
+   "ouverture": 22.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/846.ARW",
+   "url": "https://raw.pixls.us/getfile.php/846/nice/Sony%20-%20ILCE-7R%20-%2014bit%2014bit%20compressed%20%283%3A2%29.ARW",
+   "sha256": "12240fdb6d03ef3fbfeae7898f374976ae2221418942fc28f0b2aa933ba058ba",
+   "boitier": "Sony ILCE-7R",
+   "ouverture": 16.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/1785.NEF",
+   "url": "https://raw.pixls.us/getfile.php/1785/nice/Nikon%20-%20D1X%20-%2012bit%2012bit%20compressed%20%283.0422960725076%29.NEF",
+   "sha256": "ff80b83537a909e6adabeb091a12e4d5c83993e011672705366e7de39601695b",
+   "boitier": "Nikon D1X",
+   "ouverture": 11.0,
+   "licence": "CC0-1.0",
+   "poussieres": true
+  },
+  {
+   "fichier": "raw/1474.CR2",
+   "url": "https://raw.pixls.us/getfile.php/1474/nice/Canon%20-%20EOS%20700D%20-%20RAW%20%283%3A2%29.CR2",
+   "sha256": "aaedb31e6df5372716afa5fe28ffda82826063a7c53a34f352c9424d1021b1f6",
+   "boitier": "Canon EOS 700D",
+   "ouverture": 11.0,
+   "licence": "CC0-1.0",
+   "poussieres": false
+  },
+  {
+   "fichier": "raw/4068.RAF",
+   "url": "https://raw.pixls.us/getfile.php/4068/nice/Fujifilm%20-%20FinePix%20S100FS%20-%204%3A3.RAF",
+   "sha256": "efa518d70b8122dcfe65f98c7c080f15a512d841a2a86bfe226032a327e1d25e",
+   "boitier": "Fujifilm FinePix S100FS",
+   "ouverture": 11.0,
+   "licence": "CC0-1.0",
+   "poussieres": false
+  },
+  {
+   "fichier": "raw/1982.CR2",
+   "url": "https://raw.pixls.us/getfile.php/1982/nice/Canon%20-%20EOS%20750D%20-%20RAW%20%283%3A2%29.CR2",
+   "sha256": "38cdb173fe1ea083f4d475285d3080db49d7f3c7cdcb49bf1968fceeed66c85c",
+   "boitier": "Canon EOS 750D",
+   "ouverture": 11.0,
+   "licence": "CC0-1.0",
+   "poussieres": false
+  },
+  {
+   "fichier": "raw/757.NEF",
+   "url": "https://raw.pixls.us/getfile.php/757/nice/Nikon%20-%20D800%20-%2012bit%2012bit%20compressed%20%28Lossy%20%28type%202%29%29%20%283%3A2%29.NEF",
+   "sha256": "317766527a1a9019985d6b41c4b400f89e8fb8621f468a0826b77d17263ab648",
+   "boitier": "Nikon D800",
+   "ouverture": 14.0,
+   "licence": "CC0-1.0",
+   "poussieres": false
+  }
+ ],
+ "scans": [
+  {
+   "fichier": "scans/cinestill50d_half_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38687991",
+   "md5": "796cb571bfdc12d403360a05eee34563",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/cinestill50d_half_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866917",
+   "md5": "f8404a7c03ba852b1b5727f88f610bea",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/cinestill800t_half_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38687997",
+   "md5": "1435dcb59b59f30008d580ccd31a0991",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/cinestill800t_half_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866920",
+   "md5": "b246558ba32b7cde01f5ed2258cf9634",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/cinestill800t_half_5.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688006",
+   "md5": "01cd99655f5324f932b5ab0c30dcbb3f",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/cinestill800t_half_5_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866929",
+   "md5": "3acbc989084b297fdb918a0770fa50b7",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/cinestill800t_half_9.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688024",
+   "md5": "f31665b0f304e1c8f2d2e9f775b76cbb",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/cinestill800t_half_9_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866938",
+   "md5": "87c0fa45e0ddaf9fba5cf3f8a52cd35a",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/cinestill800t_half_14.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688039",
+   "md5": "d2d2860e2d27cc0318f9a79570693019",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/cinestill800t_half_14_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866953",
+   "md5": "1110afe93d18daccbf0299d29f3a4382",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/ektachrome100_135_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688054",
+   "md5": "88f67500742aef8803e241cf0c25fcdc",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/ektachrome100_135_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866968",
+   "md5": "e9cae060e51fb877334fe4d24b27da0d",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/ektachrome100_135_3.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688060",
+   "md5": "f564158e113ebf3ad5e3bd136663fbfe",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/ektachrome100_135_3_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866974",
+   "md5": "8198ff86e8c5bda1b077b90020dc5f64",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/ektar100_135_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688063",
+   "md5": "c0dc1ae7b219fa6f457f6fc2f1c666ba",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/ektar100_135_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866977",
+   "md5": "e32dd29be95ffd4bbe2be381b5e47781",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/gold200_135_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688066",
+   "md5": "0c6a59b75b65eed24a1c382e2d75490e",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/gold200_135_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866980",
+   "md5": "3263fd5cc1028372098deaa51ce5448b",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/gold200_135_2.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688069",
+   "md5": "f0f7189b0247325dbdd36d43b9a48e43",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/gold200_135_2_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866983",
+   "md5": "eeb1f93b59eaed30302ab434ceb90ba2",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/portra160_half_0.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688072",
+   "md5": "fb88aa78460ab83c9fb5c8f4e5fce13b",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/portra160_half_0_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866986",
+   "md5": "0d0877b3db856be1cb6927ce3135b841",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/portra400_135_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688078",
+   "md5": "9612ddb4e9d77d5d2b86017a1b138d6a",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/portra400_135_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866992",
+   "md5": "2acebb119857ac171c67dbd471861e16",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/portra400_135_3.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688084",
+   "md5": "be119deb5ef8c45a99fe95171efa05e4",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/portra400_135_3_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38866998",
+   "md5": "e0ec32e1e8085e1deda552b7ca3bd273",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/provia100_135_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688090",
+   "md5": "eb121249b16bf7794a2fc221ce616eec",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/provia100_135_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38867004",
+   "md5": "6ae3b84d12345329b49f171211de86ac",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/provia100_135_3.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688096",
+   "md5": "498f3878c98d7228c80d82802993abdc",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/provia100_135_3_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38867010",
+   "md5": "8a88b28f4b35660f34d0a2d479673d29",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/provia100_half_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688099",
+   "md5": "8be953a42bea4dcba6c6b7d89396c5dd",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/provia100_half_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38867013",
+   "md5": "acd6120e4f12c31826ebd5d222eff77e",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/superia400_135_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688102",
+   "md5": "64770bc777d0c194814188a53f571d49",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/superia400_135_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38867016",
+   "md5": "83827d15e597337f2406f4a9d4dbe0cf",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/ultramax400_135_1.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688105",
+   "md5": "2f1f65eeaf77c1d9be46943f7fb8b879",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/ultramax400_135_1_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38867019",
+   "md5": "f7ecec4f2178ec96664cf7758171f18b",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/velvia50_half_0.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688108",
+   "md5": "5aa11399c1e3eb5eafc3f346b4822c00",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/velvia50_half_0_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38867022",
+   "md5": "72450e1df55baa33b8a0a43a3ab65248",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  },
+  {
+   "fichier": "scans/velvia50_half_4.jpg",
+   "url": "https://ndownloader.figshare.com/files/38688120",
+   "md5": "78ddf09c35ff0d072bd8e9e85fef4a0e",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": false
+  },
+  {
+   "fichier": "scans/velvia50_half_4_restored.jpg",
+   "url": "https://ndownloader.figshare.com/files/38867034",
+   "md5": "1f5f5574ef5557194233277a53a00068",
+   "licence": "CC-BY-4.0",
+   "auteur": "Ivanova et al. 2023, scans d@analog.cafe, doi:10.6084/m9.figshare.21803304",
+   "propre": true
+  }
+ ]
+}

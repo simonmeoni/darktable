@@ -18,12 +18,12 @@ Au démarrage, et après chaque résumé de conversation, elle relit `SUIVI.md`.
 | Vague | Lots lancés ensemble | Condition |
 | --- | --- | --- |
 | A | 0 | aucune |
-| B | 2, et le portage en C du lot 1 | 0 validé, résultats de l'essai poussières reçus pour le portage |
+| B | 2, et le portage en C du lot 1 | 0 validé |
 | C | 3, 5, 9 | 2 validé |
 | D | 4, 6, 7, 8, 10 | selon le graphe, dès que les lots attendus sont validés |
 | E | 11 | tout le reste validé |
 
-Un lot part dès que ses propres dépendances sont validées, sans attendre la fin de la vague. Si l'essai poussières n'est pas fini, seuls le portage en C et le lot 4 attendent. Quatre agents qui codent en même temps au plus.
+Un lot part dès que ses propres dépendances sont validées, sans attendre la fin de la vague. L'amélioration du détecteur, en Python dans `essai-poussieres/`, part dès la vague A. Le lot 4 peut commencer avec le meilleur détecteur disponible. Quatre agents qui codent en même temps au plus.
 
 ### Un agent par lot
 

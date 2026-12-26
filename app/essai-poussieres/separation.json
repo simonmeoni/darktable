@@ -1,0 +1,54 @@
+{
+  "reglage": {
+    "raw": [
+      "raw/1325.NEF",
+      "raw/1555.CR2",
+      "raw/1776.ORF",
+      "raw/3479.ARW",
+      "raw/3708.NEF",
+      "raw/6646.CR3",
+      "raw/846.ARW",
+      "raw/hovercraft_DSC00319.ARW",
+      "raw/1474.CR2",
+      "raw/4068.RAF"
+    ],
+    "scans": [
+      "scans/ektachrome100_135_1.jpg",
+      "scans/ektachrome100_135_3.jpg",
+      "scans/ektar100_135_1.jpg",
+      "scans/portra160_half_0.jpg",
+      "scans/provia100_135_1.jpg",
+      "scans/provia100_135_3.jpg",
+      "scans/provia100_half_1.jpg",
+      "scans/ultramax400_135_1.jpg",
+      "scans/velvia50_half_0.jpg",
+      "scans/velvia50_half_4.jpg"
+    ]
+  },
+  "controle": {
+    "raw": [
+      "raw/1435.RAF",
+      "raw/1785.NEF",
+      "raw/2055.DNG",
+      "raw/2852.NEF",
+      "raw/3550.iiq",
+      "raw/4229.NEF",
+      "raw/4750.CR2",
+      "raw/5346.ARW",
+      "raw/1982.CR2",
+      "raw/757.NEF"
+    ],
+    "scans": [
+      "scans/cinestill50d_half_1.jpg",
+      "scans/cinestill800t_half_1.jpg",
+      "scans/cinestill800t_half_14.jpg",
+      "scans/cinestill800t_half_5.jpg",
+      "scans/cinestill800t_half_9.jpg",
+      "scans/gold200_135_1.jpg",
+      "scans/gold200_135_2.jpg",
+      "scans/portra400_135_1.jpg",
+      "scans/portra400_135_3.jpg",
+      "scans/superia400_135_1.jpg"
+    ]
+  }
+}
