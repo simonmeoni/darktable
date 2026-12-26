@@ -5,7 +5,7 @@
 | Lot | État | Attend | Branche | Preuves |
 | --- | --- | --- | --- | --- |
 | 0. Socle | en cours | rien | `app/socle` | |
-| 1. Essai poussières | objectifs non atteints, à améliorer puis porter en C | rien pour l'essai, 0 pour le portage en C | | [résultats](essai-poussieres/RESULTATS.md) |
+| 1. Essai poussières | objectifs non atteints, version gardée ; portage en C après la retouche manuelle | rien pour l'essai, 0 pour le portage en C | | [résultats](essai-poussieres/RESULTATS.md) |
 | 2. Cadre de l'app | à faire | 0 | | |
 | 3. Retouche | à faire | 2 | | |
 | 4. Revue des défauts | à faire | 1, 3 | | |
@@ -41,11 +41,7 @@ Première approche : relevé des taches à plusieurs tailles, puis score par som
 | Scan propre, fausses alertes | 5 au plus | médiane 48 | refusé, mais les scans dits propres gardent de vrais points |
 | Marquage des RAW relu | oui | non | à juger par l'utilisateur |
 
-Suite, sans bloquer les autres lots :
-
-1. Compléter la vérité des scans sur quelques images, à l'œil et avant de toucher au détecteur.
-2. Essayer deux autres approches au plus. Régler seulement sur les photos de réglage. Les photos de contrôle ont déjà été vues : en prendre de nouvelles pour la mesure finale.
-3. Si les objectifs restent hors d'atteinte, garder le meilleur détecteur comme aide : il propose, l'utilisateur trie. Le lot 4 est construit dans ce sens et ne dépend pas de la réussite des objectifs.
+Décision de l'utilisateur : garder cette version pour l'instant et continuer l'app. L'outil manuel, où il sélectionne les points à enlever, doit être présent. Dans le lot 4, le détecteur propose et l'utilisateur trie.
 
 ## Fichiers de darktable modifiés
 
