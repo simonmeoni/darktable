@@ -89,13 +89,19 @@ jobs:
           "$bin/darktable-cli" "$SRC_DIR/data/pixmaps/256x256/darktable.png" "$RUNNER_TEMP/essai/export.png" \
             --core --disable-opencl --configdir "$RUNNER_TEMP/c1" --cachedir "$RUNNER_TEMP/k1"
           test -s "$RUNNER_TEMP/essai/export.png"
-          "$bin/darktable" --disable-opencl --configdir "$RUNNER_TEMP/c2" --cachedir "$RUNNER_TEMP/k2" \
+          # open a photo and skip the welcome screen, which waits for a click
+          cp "$SRC_DIR/data/pixmaps/256x256/darktable.png" "$RUNNER_TEMP/photo.png"
+          "$bin/darktable" "$RUNNER_TEMP/photo.png" --disable-opencl \
+            --configdir "$RUNNER_TEMP/c2" --cachedir "$RUNNER_TEMP/k2" \
+            --conf ui/show_welcome_screen=FALSE -d control \
             > "$RUNNER_TEMP/essai/app.log" 2>&1 &
           pid=$!
           sleep 60
           screencapture -x "$RUNNER_TEMP/essai/ecran.png" || true
           kill -0 "$pid"
-          kill "$pid"
+          grep 'startup took' "$RUNNER_TEMP/essai/app.log"
+          # darktable ignores SIGTERM here
+          kill -9 "$pid"
       - name: Upload the trial results
         if: always()
         uses: actions/upload-artifact@v7

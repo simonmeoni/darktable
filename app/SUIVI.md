@@ -21,11 +21,11 @@
 
 | Exigence | État | Preuve |
 | --- | --- | --- |
-| Le DMG se fabrique sur GitHub | à faire | |
+| Le DMG se fabrique sur GitHub | validé | [passage 51950215372](https://github.com/simonmeoni/darktable/actions/runs/51950215372) : DMG de 109 Mo. Son étape d'essai a échoué à cause du script, corrigé depuis |
 | L'app du DMG démarre sans les bibliothèques de la machine de compilation | à faire | |
 | L'app utilise son propre dossier de réglages et son propre cache | à faire | |
 | Les tests d'origine passent sur Mac | à faire | |
-| Une photo RAW s'affiche et s'exporte | à faire | |
+| Une photo RAW s'affiche et s'exporte | en cours | export vérifié sur un Mac avec le DMG du passage 51950215372 : 1982.CR2, 5346.ARW et 1435.RAF. Affichage d'un RAW à vérifier |
 | L'app s'ouvre sur le Mac de l'utilisateur | à juger par l'utilisateur | |
 
 ## Lot 1, mesures sur les photos de contrôle
