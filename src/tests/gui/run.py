@@ -15,6 +15,7 @@ import argparse
 import glob
 import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -47,10 +48,17 @@ def main():
     parser.add_argument("--darktable",
                         default=os.path.join(gui.SOURCE, "build", "bin", "darktable"))
     parser.add_argument("--out")
+    parser.add_argument("--lang", help="fr_FR.UTF-8: darktable in French")
     parser.add_argument("names", nargs="*")
     options = parser.parse_args()
     out = os.path.abspath(options.out or tempfile.mkdtemp(prefix="app-gui-out-"))
     os.makedirs(out, exist_ok=True)
+
+    if options.lang:
+        os.environ["APP_GUI_LANG"] = options.lang
+        known = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout
+        if options.lang.lower().replace("-", "") not in known.lower().replace("-", ""):
+            sys.exit("%s is missing: locale-gen %s" % (options.lang, options.lang))
 
     check = Check()
     start = time.time()

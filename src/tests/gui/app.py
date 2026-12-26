@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import queue
+import re
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,17 +44,34 @@ def _png(path, width, height, seed):
 
 
 class App:
-    def __init__(self, darktable, out, name, width=1500, height=950, pictures=40, conf=None):
+    def __init__(self, darktable, out, name, width=1500, height=950, pictures=40, conf=None,
+                 raw=True, lang=None, names=(), empty=False, sidecar=None, keep=()):
         self.out = out
         self.name = name
         self.home = tempfile.mkdtemp(prefix="app-gui-")
         self.photos = os.path.join(self.home, "photos")
         os.mkdir(self.photos)
         # the raw first in the order of the names, always a copy
-        shutil.copy(RAW, os.path.join(self.photos, "a_raw.cr2"))
+        if raw:
+            shutil.copy(RAW, os.path.join(self.photos, "a_raw.cr2"))
+        if sidecar:
+            with open(sidecar) as f:
+                text = f.read()
+            if keep:
+                text = re.sub(r"<rdf:li\b[^>]*darktable:operation=\"(\w+)\"[^>]*>",
+                              lambda m: m.group(0) if m.group(1) in keep else
+                              m.group(0).replace('darktable:enabled="1"', 'darktable:enabled="0"'),
+                              text)
+            with open(os.path.join(self.photos, "a_raw.cr2.xmp"), "w") as f:
+                f.write(text)
+        for i, other in enumerate(names):
+            _png(os.path.join(self.photos, other), 300, 200, 60 + i)
         for i in range(pictures):
             _png(os.path.join(self.photos, "photo_%02d.png" % (i + 1)), 300, 200, i + 1)
+        self.empty = empty
         self.darktable = darktable
+        # "C" for darktable in English, "fr_FR.UTF-8" for the Mac of the user
+        self.lang = lang or os.environ.get("APP_GUI_LANG", "C.UTF-8")
         self.conf = {"ui/show_welcome_screen": "FALSE", "ui_last/fullscreen": "FALSE",
                      "ui_last/maximized": "FALSE", "ui_last/window_x": "0",
                      "ui_last/window_y": "0", "ui_last/window_w": str(width),
@@ -79,13 +97,15 @@ class App:
             os.unlink(self.fifo)
         os.mkfifo(self.fifo)
         self.env = dict(os.environ, HOME=self.home, XDG_RUNTIME_DIR=run, DISPLAY=self.display,
-                        GDK_BACKEND="x11", NO_AT_BRIDGE="1")
-        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "WAYLAND_DISPLAY"):
+                        GDK_BACKEND="x11", NO_AT_BRIDGE="1", LANG=self.lang,
+                        LANGUAGE=self.lang.split("_")[0] if "_" in self.lang else "")
+        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "WAYLAND_DISPLAY", "LC_ALL"):
             self.env.pop(key, None)
         command = [self.darktable, "--disable-opencl", "--conf", "app/probe=" + self.fifo]
         for key, value in {**self.conf, **(conf or {})}.items():
             command += ["--conf", "%s=%s" % (key, value)]
-        command.append(self.photos)
+        if not self.empty:
+            command.append(self.photos)
         self.log = open(os.path.join(self.out, self.name + ".log"), "ab")
         self.process = subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE,
                                         stderr=self.log, cwd=self.home)
@@ -147,6 +167,14 @@ class App:
         self.send("capture " + path)
         return path
 
+    def pixels(self, name, x, y, width, height):
+        """(r, g, b) of a part of the window, row after row"""
+        path = self.capture(name)
+        data = subprocess.run(["convert", path, "-crop", "%dx%d+%d+%d" % (width, height, x, y),
+                               "+repage", "-alpha", "off", "-depth", "8", "rgb:-"],
+                              check=True, capture_output=True).stdout
+        return list(zip(data[::3], data[1::3], data[2::3]))
+
     def screenshot(self, name):
         """the screen itself: with the menus, that are windows of their own"""
         path = os.path.join(self.out, "%s-%s.png" % (self.name, name))
@@ -196,6 +224,45 @@ class App:
             time.sleep(0.02)
         self.xdotool("mouseup", 1)
         self.send("sleep 0.1")
+
+    def on_photo(self, u, v):
+        """from a place of the photo as shown, 0 to 1, to the window"""
+        x, y, width, height = self.state()["shown"]
+        return round(x + u * width), round(y + v * height)
+
+    def choose(self, path):
+        """answers the open dialog of GTK"""
+        time.sleep(0.7)
+        dialog = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()
+        dialog = [w for w in dialog if w != self.window][-1]
+        self.xdotool("windowfocus", "--sync", dialog)
+        self.xdotool("key", "ctrl+l")
+        self.xdotool("type", "--delay", "15", path)
+        time.sleep(0.5)
+        self.xdotool("key", "Return")
+        time.sleep(0.5)
+        # a folder is opened first, then chosen
+        if dialog in self.xdotool("search", "--onlyvisible", "--class", "darktable").split():
+            self.xdotool("key", "Return")
+            time.sleep(0.5)
+        self.xdotool("windowfocus", self.window)
+
+    def export(self, photo, xmp, name):
+        """width, height and pixels of an export by darktable-cli"""
+        path = os.path.join(self.home, name + ".ppm")
+        subprocess.run([self.darktable + "-cli", photo, xmp, path, "--width", "900",
+                        "--core", "--disable-opencl", "--library", ":memory:",
+                        # the one of the app is in use
+                        "--configdir", os.path.join(self.home, "cli"),
+                        "--cachedir", os.path.join(self.home, "cli")],
+                       env=self.env, check=True, capture_output=True)
+        with open(path, "rb") as f:
+            data = f.read()
+        kind, width, height, most = data.split(None, 4)[:4]
+        size = int(width) * int(height) * (6 if int(most) > 255 else 3)
+        assert kind == b"P6"
+        pixels = data[-size:]
+        return int(width), int(height), pixels[::2] if int(most) > 255 else pixels
 
     def resize(self, width, height):
         self.xdotool("windowsize", "--sync", self.window, width, height)

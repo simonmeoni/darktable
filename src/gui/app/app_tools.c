@@ -33,6 +33,7 @@ void dt_app_masques_register(void);
 void dt_app_infos_register(void);
 void dt_app_selection_register(void);
 void dt_app_export_register(void);
+void dt_app_essai_register(void);
 
 void dt_app_register_all(void)
 {
@@ -49,6 +50,7 @@ void dt_app_register_all(void)
   dt_app_retouche_register();
   dt_app_masques_register();
   dt_app_infos_register();
+  dt_app_essai_register();
 
   dt_app_selection_register();
   dt_app_export_register();
