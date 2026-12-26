@@ -1386,6 +1386,9 @@ static void _lighttable_expose_empty(cairo_t *cr,
   cairo_rectangle(cr, 0, 0, width, height);
   cairo_fill(cr);
 
+  // gui/app/app_empty.c says it instead
+  if(dt_app_shell_active()) return;
+
   const float offy = height * 0.2f;
   const float offx = width * 0.05f;
   PangoLayout *layout = pango_cairo_create_layout(cr);
