@@ -1,0 +1,219 @@
+"""Runs the app in a private home on a virtual screen, and drives it.
+
+Real mouse and keyboard events come from xdotool; what the app shows is read
+through its probe (src/gui/app/app_probe.h), never from the pixels. There is
+no window manager on the virtual screen.
+"""
+
+import json
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import queue
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+RAW = os.path.join(SOURCE, "src", "tests", "integration", "images", "mire1.cr2")
+
+
+def _png(path, width, height, seed):
+    """a small photo-like picture, made here so that none is kept in the tree"""
+    r, g, b = [(seed * k) % 200 + 40 for k in (37, 71, 113)]
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        shade = 0.4 + 0.6 * y / height
+        for x in range(width):
+            t = shade * (0.7 + 0.3 * x / width)
+            rows += bytes((int(r * t), int(g * t), int(b * t)))
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(bytes(rows), 1)) + chunk(b"IEND", b""))
+
+
+class App:
+    def __init__(self, darktable, out, name, width=1500, height=950, pictures=40, conf=None):
+        self.out = out
+        self.name = name
+        self.home = tempfile.mkdtemp(prefix="app-gui-")
+        self.photos = os.path.join(self.home, "photos")
+        os.mkdir(self.photos)
+        # the raw first in the order of the names, always a copy
+        shutil.copy(RAW, os.path.join(self.photos, "a_raw.cr2"))
+        for i in range(pictures):
+            _png(os.path.join(self.photos, "photo_%02d.png" % (i + 1)), 300, 200, i + 1)
+        self.darktable = darktable
+        self.conf = {"ui/show_welcome_screen": "FALSE", "ui_last/fullscreen": "FALSE",
+                     "ui_last/maximized": "FALSE", "ui_last/window_x": "0",
+                     "ui_last/window_y": "0", "ui_last/window_w": str(width),
+                     "ui_last/window_h": str(height)}
+        self.conf.update(conf or {})
+        read, write = os.pipe()
+        self.xvfb = subprocess.Popen(
+            ["Xvfb", "-displayfd", str(write), "-screen", "0", "1600x1000x24", "-nolisten", "tcp"],
+            pass_fds=[write], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(write)
+        with os.fdopen(read) as f:
+            self.display = ":" + f.readline().strip()
+        self.process = None
+        open(os.path.join(out, name + ".log"), "wb").close()
+        self.start()
+
+    def start(self, conf=None):
+        """starts darktable; again after quit(), on the same home"""
+        run = os.path.join(self.home, "run")
+        os.makedirs(run, mode=0o700, exist_ok=True)
+        self.fifo = os.path.join(run, "probe")
+        if os.path.exists(self.fifo):
+            os.unlink(self.fifo)
+        os.mkfifo(self.fifo)
+        self.env = dict(os.environ, HOME=self.home, XDG_RUNTIME_DIR=run, DISPLAY=self.display,
+                        GDK_BACKEND="x11", NO_AT_BRIDGE="1")
+        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "WAYLAND_DISPLAY"):
+            self.env.pop(key, None)
+        command = [self.darktable, "--disable-opencl", "--conf", "app/probe=" + self.fifo]
+        for key, value in {**self.conf, **(conf or {})}.items():
+            command += ["--conf", "%s=%s" % (key, value)]
+        command.append(self.photos)
+        self.log = open(os.path.join(self.out, self.name + ".log"), "ab")
+        self.process = subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE,
+                                        stderr=self.log, cwd=self.home)
+        self.answers = queue.Queue()
+        self.events = []
+        threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+        # waits for the app to open its end
+        self.probe = None
+        for _ in range(600):
+            try:
+                self.probe = os.fdopen(os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK), "w")
+                break
+            except OSError:
+                if self.process.poll() is not None:
+                    raise RuntimeError("darktable stopped at its start, see " + self.log.name)
+                time.sleep(0.1)
+        if not self.probe:
+            raise RuntimeError("the app did not open its probe in 60 s")
+        os.set_blocking(self.probe.fileno(), True)
+        self.send("ready")
+        self.window = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()[-1]
+        self.xdotool("windowfocus", self.window)
+        # away from everything
+        self.move(self.size()[0] // 2, 3)
+
+    def _read(self, process):
+        for line in process.stdout:
+            self.log.write(line)
+            self.log.flush()
+            if line.startswith(b"[app] "):
+                self.answers.put(line[6:].decode().rstrip("\n"))
+        self.answers.put(None)
+
+    def send(self, line, timeout=90):
+        """one line of the probe; returns what it answers after its name"""
+        self.probe.write(line + "\n")
+        self.probe.flush()
+        name = line.split(" ")[0]
+        while True:
+            answer = self.answers.get(timeout=timeout)
+            if answer is None:
+                raise RuntimeError("the app stopped at '%s', see %s" % (line, self.log.name))
+            if answer.split(" ")[0] == name:
+                return answer.partition(" ")[2]
+            # said by itself, not in answer to this line
+            self.events.append(answer)
+
+    def state(self):
+        return json.loads(self.send("state"))
+
+    def where(self, name):
+        return json.loads(self.send("where " + name))
+
+    def size(self):
+        return self.state()["window"]
+
+    def capture(self, name):
+        path = os.path.join(self.out, "%s-%s.png" % (self.name, name))
+        self.send("capture " + path)
+        return path
+
+    def screenshot(self, name):
+        """the screen itself: with the menus, that are windows of their own"""
+        path = os.path.join(self.out, "%s-%s.png" % (self.name, name))
+        subprocess.run(["import", "-window", "root", path], env=self.env, check=True)
+        return path
+
+    def wait(self, test, timeout=8.0):
+        """the last state once test(state) is true, or at the end of the time"""
+        end = time.time() + timeout
+        while True:
+            state = self.state()
+            if test(state) or time.time() > end:
+                return state
+            time.sleep(0.05)
+
+    def xdotool(self, *arguments):
+        return subprocess.run(["xdotool", *map(str, arguments)], env=self.env, check=True,
+                              capture_output=True, text=True).stdout
+
+    def run(self, *command):
+        """a program on the virtual screen"""
+        subprocess.run(command, env=self.env, check=True)
+
+    def key(self, *keys):
+        for key in keys:
+            self.xdotool("key", "--clearmodifiers", key)
+        self.send("sleep 0.1")
+
+    def move(self, x, y):
+        self.xdotool("mousemove", x, y)
+
+    def click(self, x, y, button=1, repeat=1):
+        self.xdotool("mousemove", x, y, "click", "--repeat", repeat, "--delay", 60, button)
+        self.send("sleep 0.1")
+
+    def click_on(self, name, button=1):
+        """the middle of a widget, found by its name"""
+        place = self.where(name)
+        if not place:
+            raise AssertionError("%s is not on screen" % name)
+        self.click(place[0] + place[2] // 2, place[1] + place[3] // 2, button)
+
+    def drag(self, x0, y0, x1, y1, steps=8):
+        self.xdotool("mousemove", x0, y0, "mousedown", 1)
+        for i in range(1, steps + 1):
+            self.xdotool("mousemove", x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps)
+            time.sleep(0.02)
+        self.xdotool("mouseup", 1)
+        self.send("sleep 0.1")
+
+    def resize(self, width, height):
+        self.xdotool("windowsize", "--sync", self.window, width, height)
+        self.wait(lambda s: s["window"] == [width, height])
+        self.send("sleep 0.3")
+
+    def quit(self):
+        """a clean end: what is kept for the next run is written"""
+        self.probe.write("quit\n")
+        self.probe.flush()
+        code = self.process.wait(timeout=60)
+        self.probe.close()
+        return code
+
+    def close(self):
+        if self.process and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        self.xvfb.terminate()
+        self.xvfb.wait()
+        shutil.rmtree(self.home, ignore_errors=True)
