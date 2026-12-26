@@ -22,7 +22,7 @@
 | Exigence | État | Preuve |
 | --- | --- | --- |
 | Le DMG se fabrique sur GitHub | validé | [passage 51950215372](https://github.com/simonmeoni/darktable/actions/runs/51950215372) : DMG de 109 Mo. Son étape d'essai a échoué à cause du script, corrigé depuis |
-| L'app du DMG démarre sans les bibliothèques de la machine de compilation | à faire | |
+| L'app du DMG démarre sans les bibliothèques de la machine de compilation | validé | [passage 51954731430](https://github.com/simonmeoni/darktable/actions/runs/51954731430), Homebrew retiré : fenêtre affichée après 7,8 s, export réussi, capture regardée. macOS demande l'accès au réseau local à la première ouverture |
 | L'app utilise son propre dossier de réglages et son propre cache | validé sous Linux, à vérifier sur Mac | test `test_user_dirs` ; un agent neuf a ouvert et exporté une photo à côté d'un faux darktable installé, sans qu'aucun de ses fichiers change. Oubli trouvé par lecture côté Mac, corrigé dans `840c975` |
 | Les tests d'origine passent sur Mac | en cours | sous Linux : 56 tests unitaires, 0 échec, 2 sautés (données ou carte graphique absentes). Sur Mac, ajoutés au workflow, passage en attente d'une machine |
 | Une photo RAW s'affiche et s'exporte | en cours | export vérifié sur un Mac avec le DMG du passage 51950215372 : 1982.CR2, 5346.ARW et 1435.RAF. Affichage vérifié sous Linux par capture, original intact (empreinte identique). Affichage sur Mac à vérifier |
