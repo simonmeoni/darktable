@@ -1,0 +1,103 @@
+name: DMG Mac
+
+on:
+  push:
+    branches:
+      - 'app/**'
+    paths-ignore:
+      - 'app/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      CC: cc
+      CXX: c++
+      MACOSX_DEPLOYMENT_TARGET: 15.0
+      SRC_DIR: ${{ github.workspace }}/src
+      BUILD_DIR: ${{ github.workspace }}/src/build
+      INSTALL_PREFIX: ${{ github.workspace }}/src/build/macosx
+      ECO: -DBINARY_PACKAGE_BUILD=ON -DBUILD_CURVE_TOOLS=ON -DBUILD_NOISE_TOOLS=ON -DUSE_GRAPHICSMAGICK=ON -DUSE_IMAGEMAGICK=OFF
+      CMAKE_BUILD_TYPE: Release
+      GENERATOR: Ninja
+      TARGET: skiptest
+    steps:
+      # full history: the version in the file name comes from git describe
+      - uses: actions/checkout@v7
+        with:
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get the submodules needed for the build
+        run: |
+          cd src
+          git submodule init
+          git config submodule.src/tests/integration.update none
+          git submodule update
+      - name: Install dependencies
+        run: |
+          brew untap --force aws/tap || true
+          brew update > /dev/null || true
+          cd src/.ci
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          brew bundle --verbose || true
+          # GraphicsMagick has to be rebuilt to be bundled
+          export HOMEBREW_NO_INSTALL_FROM_API=1
+          brew developer on
+          gm_formula=$(brew edit --quiet --print-path graphicsmagick)
+          sed 's/--with-modules/--disable-installed/1' "$gm_formula" > gm_formula.tmp
+          mv gm_formula.tmp "$gm_formula"
+          brew reinstall --build-from-source --force --quiet graphicsmagick
+      - name: Build
+        run: |
+          cmake -E make_directory "$BUILD_DIR"
+          cmake -E make_directory "$INSTALL_PREFIX"
+          ./src/.ci/ci-script.sh
+      - name: Package
+        run: |
+          ./src/packaging/macosx/3_make_hb_darktable_package.sh
+          ./src/packaging/macosx/4_make_hb_darktable_dmg.sh
+      - name: Upload the DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: dmg-mac
+          path: ${{ env.INSTALL_PREFIX }}/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+      - name: Try the app from the DMG
+        run: |
+          mkdir -p "$RUNNER_TEMP/mnt" "$RUNNER_TEMP/essai"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "$INSTALL_PREFIX"/*.dmg
+          cp -R "$RUNNER_TEMP/mnt/darktable.app" "$RUNNER_TEMP/"
+          bin="$RUNNER_TEMP/darktable.app/Contents/MacOS"
+          # a library missing from the bundle would otherwise be found in homebrew
+          sudo mv "$(brew --prefix)" /opt/homebrew-hidden
+          "$bin/darktable" --version
+          "$bin/darktable-cli" "$SRC_DIR/data/pixmaps/256x256/darktable.png" "$RUNNER_TEMP/essai/export.png" \
+            --core --disable-opencl --configdir "$RUNNER_TEMP/c1" --cachedir "$RUNNER_TEMP/k1"
+          test -s "$RUNNER_TEMP/essai/export.png"
+          "$bin/darktable" --disable-opencl --configdir "$RUNNER_TEMP/c2" --cachedir "$RUNNER_TEMP/k2" \
+            > "$RUNNER_TEMP/essai/app.log" 2>&1 &
+          pid=$!
+          sleep 60
+          screencapture -x "$RUNNER_TEMP/essai/ecran.png" || true
+          kill -0 "$pid"
+          kill "$pid"
+      - name: Upload the trial results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: essai-app
+          path: ${{ runner.temp }}/essai
+          retention-days: 30
