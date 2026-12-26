@@ -36,18 +36,28 @@ test -s "$out/export.jpg"
 # welcome screen is skipped because it waits for a click
 
 # the app then drives itself (src/gui/app/app_probe.h). It draws its whole
-# window in these files, so a runner with a small screen changes nothing
+# window in these files, so a runner with a small screen changes nothing.
+# "cairo on": the photo is otherwise in a layer of macOS that they miss
 cat > "$RUNNER_TEMP/essai.txt" <<END
 ready
 show grid
 ready
-sleep 2
+cairo on
+sleep 1
+ready
+font app-selection-title
+font app-export
+font app-all-photos
 capture $out/grille.png
 show photo
 tool retouche
 ready
-sleep 2
+sleep 1
+font app-title-retouche
 capture $out/photo-retouche.png
+cairo off
+sleep 1
+ready
 state
 END
 "$bin/darktable" "$RUNNER_TEMP/photos/photo.cr2" --disable-opencl \
@@ -65,6 +75,15 @@ grep 'startup took' "$out/app.log" || { kill -9 "$pid"; exit 1; }
 if ! grep '^\[app\] state' "$out/app.log" | tee "$out/etat.json" \
      | grep -q '"view":"photo".*"module":"retouch"' \
    || ! test -s "$out/grille.png" || ! test -s "$out/photo-retouche.png"; then
+  kill -9 "$pid"
+  exit 1
+fi
+# the font macOS really gave for our texts
+grep -E "^\[app\] font |\[app\] font '" "$out/app.log" | tee "$out/polices.txt" || true
+# one or two colors in the middle: the photo is not in the picture
+colors=$(sed -n 's/.*photo-retouche\.png .*center: \([0-9]*\) colors.*/\1/p' "$out/app.log")
+if [ "${colors:-0}" -lt 50 ]; then
+  echo "no photo in photo-retouche.png: ${colors:-0} colors"
   kill -9 "$pid"
   exit 1
 fi
