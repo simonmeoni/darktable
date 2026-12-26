@@ -22,6 +22,7 @@
 #include "common/image.h"
 #include "common/image_cache.h"
 #include "control/control.h"
+#include "gui/app/app_shell.h"
 #include <glib.h>   // for GList, gpointer, g_list_prepend
 #include <stdlib.h> // for NULL, malloc, free
 #include <sys/time.h>
@@ -67,17 +68,20 @@ void dt_undo_disable_next(dt_undo_t *self)
   dt_print(DT_DEBUG_UNDO, "[undo] disable next");
 }
 
-void dt_undo_cleanup(dt_undo_t *self)
-{
-  dt_undo_clear(self, DT_UNDO_ALL);
-  dt_pthread_mutex_destroy(&self->mutex);
-}
-
 static void _free_undo_data(void *p)
 {
   dt_undo_item_t *item = (dt_undo_item_t *)p;
   if(item->free_data) item->free_data(item->data);
   free(item);
+}
+
+void dt_undo_cleanup(dt_undo_t *self)
+{
+  dt_undo_clear(self, DT_UNDO_ALL);
+  g_list_free_full(self->undo_list, _free_undo_data);
+  g_list_free_full(self->redo_list, _free_undo_data);
+  self->undo_list = self->redo_list = NULL;
+  dt_pthread_mutex_destroy(&self->mutex);
 }
 
 static void _undo_record(dt_undo_t *self,
@@ -336,13 +340,38 @@ void dt_undo_clear(dt_undo_t *self, uint32_t filter)
 {
   if(!self) return;
 
+  // in the app, notes and flags can be undone from any photo and any view
+  const gboolean keep = dt_app_shell_active();
+  if(keep) filter &= ~(DT_UNDO_RATINGS | DT_UNDO_COLORLABELS);
+
   LOCK;
   _undo_clear_list(&self->undo_list, filter);
   _undo_clear_list(&self->redo_list, filter);
-  self->undo_list = NULL;
-  self->redo_list = NULL;
+  if(!keep)
+  {
+    self->undo_list = NULL;
+    self->redo_list = NULL;
+  }
   self->disable_next = FALSE;
   UNLOCK;
+}
+
+dt_undo_type_t dt_undo_next_type(dt_undo_t *self,
+                                 const uint32_t filter,
+                                 const dt_undo_action_t action)
+{
+  if(!self) return DT_UNDO_NONE;
+  dt_undo_type_t type = DT_UNDO_NONE;
+  LOCK;
+  for(const GList *l = action == DT_ACTION_UNDO ? self->undo_list : self->redo_list;
+      l && !type;
+      l = g_list_next(l))
+  {
+    const dt_undo_item_t *item = l->data;
+    if(item->type & filter) type = item->type;
+  }
+  UNLOCK;
+  return type;
 }
 
 static void _undo_iterate(GList *list,

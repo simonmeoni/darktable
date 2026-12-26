@@ -90,6 +90,11 @@ void dt_undo_do_undo(dt_undo_t *self, const uint32_t filter);
 //  redo a previously undone action, does nothing if the redo list is empty
 void dt_undo_do_redo(dt_undo_t *self, const uint32_t filter);
 
+// the type of the next step dt_undo_do_undo() or dt_undo_do_redo() would do
+dt_undo_type_t dt_undo_next_type(dt_undo_t *self,
+                                 const uint32_t filter,
+                                 const dt_undo_action_t action);
+
 //  removes all items which correspond to filter in the undo/redo lists
 void dt_undo_clear(dt_undo_t *self, const uint32_t filter);
 
