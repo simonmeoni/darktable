@@ -211,6 +211,10 @@ FILE(GLOB SOURCE_FILES
   "views/view.c"
   )
 
+# the app shell and its tools: one directory per tool, picked up by itself
+FILE(GLOB APP_SOURCE_FILES CONFIGURE_DEPENDS "gui/app/*.c" "gui/app/*/*.c")
+list(APPEND SOURCE_FILES ${APP_SOURCE_FILES})
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   set_property(SOURCE common/box_filters.cc APPEND PROPERTY COMPILE_OPTIONS
     -fno-fast-math

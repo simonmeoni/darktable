@@ -1,3 +1,4 @@
+add_subdirectory(app)
 add_subdirectory(catalog)
 add_subdirectory(common)
 add_subdirectory(hdr)
