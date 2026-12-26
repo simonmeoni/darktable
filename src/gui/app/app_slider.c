@@ -330,6 +330,8 @@ GtkWidget *dt_app_slider_new(const char *label,
 
     s->note = gtk_label_new(NULL);
     dt_gui_add_class(s->note, "app-muted");
+    gtk_label_set_xalign(GTK_LABEL(s->note), 0.0);
+    gtk_label_set_ellipsize(GTK_LABEL(s->note), PANGO_ELLIPSIZE_END);
     gtk_widget_set_no_show_all(s->note, TRUE);
 
     s->entry = gtk_entry_new();
@@ -341,14 +343,15 @@ GtkWidget *dt_app_slider_new(const char *label,
     dt_gui_connect_key(s->entry, _entry_key, s);
     dt_gui_connect_focus(s->entry, NULL, _entry_leave, s);
 
-    GtkWidget *head = dt_gui_hbox(dt_gui_expand(name), s->note, s->entry);
+    GtkWidget *head = dt_gui_hbox(dt_gui_expand(name), s->entry);
     // GTK3: a box has no window of its own to hear the double click
     GtkWidget *eb = gtk_event_box_new();
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(eb), FALSE);
     gtk_container_add(GTK_CONTAINER(eb), head);
     gtk_widget_add_events(eb, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
     dt_gui_connect_click(eb, _pressed, NULL, s);
-    dt_gui_box_add(s, eb);
+    // on its own line: next to the name there is no room for both
+    dt_gui_box_add(s, eb, s->note);
   }
 
   s->rail = gtk_drawing_area_new();
