@@ -1,5 +1,10 @@
 # AGENTS.md – darktable
 
+> **This is a fork.** Read [`app/LISEZMOI.md`](app/LISEZMOI.md) and
+> [`app/SUIVI.md`](app/SUIVI.md) first. Where they disagree with this file on
+> workflow (commits, pushes, branches, pull requests), they win. The code
+> rules below still apply. Never open anything on `darktable-org`.
+
 Instructions for AI coding agents working on darktable. It covers what agents
 specifically get wrong; it is not an overview of the codebase.
 
