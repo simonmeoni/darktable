@@ -76,6 +76,7 @@
 #include "develop/frame.h"
 #include "develop/imageop.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "gui/workspace.h"
 #include "gui/gtk.h"
 #include "gui/guides.h"
@@ -2595,6 +2596,7 @@ int dt_init(int argc,
 
   if(init_gui)
   {
+    dt_app_shell_init();
     dt_ctl_switch_mode_to("lighttable");
 
     // all the default shortcuts have been registered

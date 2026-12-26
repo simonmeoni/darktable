@@ -1,0 +1,368 @@
+/*
+    This file is part of darktable,
+    Copyright (C) 2026 darktable developers.
+
+    darktable is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    darktable is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include "gui/app/app_probe.h"
+#include "gui/app/app_commands.h"
+#include "gui/app/app_internal.h"
+#include "control/conf.h"
+#include "control/control.h"
+#include "develop/develop.h"
+#include "dtgtk/thumbtable.h"
+#include "gui/gtk.h"
+
+#include <errno.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
+
+#define SETTLE_MS 300     // nothing asked for during that time: it is ready
+#define READY_MAX_MS 60000
+
+typedef struct _probe_t
+{
+  const char *name;
+  dt_app_probe_t run;
+} _probe_t;
+
+static GList *_probes = NULL;
+
+// one command at a time: the reader waits for the answer before the next line
+static struct
+{
+  GMutex mutex;
+  GCond cond;
+  gboolean done;
+  gint64 started, calm_since;
+} _wait;
+
+static void _done(void)
+{
+  g_mutex_lock(&_wait.mutex);
+  _wait.done = TRUE;
+  g_cond_signal(&_wait.cond);
+  g_mutex_unlock(&_wait.mutex);
+}
+
+static void _say(const char *command,
+                 const char *answer)
+{
+  // one write: other threads print too
+  gchar *line = g_strdup_printf("[app] %s%s%s\n", command, answer[0] ? " " : "", answer);
+  fputs(line, stdout);
+  fflush(stdout);
+  g_free(line);
+}
+
+void dt_app_probe_connect(const char *name,
+                          dt_app_probe_t probe)
+{
+  _probe_t *p = g_new0(_probe_t, 1);
+  p->name = name;
+  p->run = probe;
+  _probes = g_list_append(_probes, p);
+}
+
+/* ---- widgets ---- */
+
+typedef struct _search_t
+{
+  const char *name;
+  GtkWidget *found;
+} _search_t;
+
+static void _find(GtkWidget *widget,
+                  gpointer data)
+{
+  _search_t *s = data;
+  if(s->found) return;
+  if(!g_strcmp0(gtk_widget_get_name(widget), s->name) && gtk_widget_get_mapped(widget))
+  {
+    s->found = widget;
+    return;
+  }
+  if(GTK_IS_CONTAINER(widget)) gtk_container_forall(GTK_CONTAINER(widget), _find, data);
+}
+
+static GtkWidget *_widget(const char *name)
+{
+  _search_t s = { .name = name };
+  _find(dt_ui_main_window(darktable.gui->ui), &s);
+  return s.found;
+}
+
+static GdkRectangle _place_of(GtkWidget *widget)
+{
+  GdkRectangle r = { 0, 0, gtk_widget_get_allocated_width(widget),
+                     gtk_widget_get_allocated_height(widget) };
+  gtk_widget_translate_coordinates(widget, dt_ui_main_window(darktable.gui->ui),
+                                   0, 0, &r.x, &r.y);
+  return r;
+}
+
+/* ---- commands ---- */
+
+static void _show(const char *argument, GString *answer)
+{
+  dt_app_show(!g_strcmp0(argument, "photo") ? DT_APP_PHOTO : DT_APP_GRID);
+}
+
+static void _tool(const char *argument, GString *answer)
+{
+  dt_app_tool_open(argument);
+}
+
+static void _close(const char *argument, GString *answer)
+{
+  dt_app_tool_close(argument);
+}
+
+static void _sheet(const char *argument, GString *answer)
+{
+  if(argument[0] && g_strcmp0(argument, "-"))
+    dt_app_sheet_open(argument, NULL);
+  else
+    dt_app_sheet_close();
+}
+
+static void _run(const char *argument, GString *answer)
+{
+  g_string_append(answer, dt_app_command_run(argument) ? "ok" : "refused");
+}
+
+// through GTK, as a real key: pressed, then released
+static void _key(const char *argument, GString *answer)
+{
+  guint keyval = 0;
+  GdkModifierType mods = 0;
+  gtk_accelerator_parse(argument, &keyval, &mods);
+  GdkDisplay *display = gdk_display_get_default();
+  GdkKeymapKey *keys = NULL;
+  int n = 0;
+  if(!keyval
+     || !gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(display), keyval, &keys, &n))
+  {
+    g_string_append(answer, "no such key");
+    return;
+  }
+  for(int i = 0; i < 2; i++)
+  {
+    GdkEvent *event = gdk_event_new(i ? GDK_KEY_RELEASE : GDK_KEY_PRESS);
+    event->key.window = g_object_ref(gtk_widget_get_window(dt_ui_main_window(darktable.gui->ui)));
+    event->key.send_event = TRUE;
+    event->key.time = gtk_get_current_event_time();
+    event->key.state = mods;
+    event->key.keyval = keyval;
+    event->key.hardware_keycode = keys[0].keycode;
+    event->key.group = keys[0].group;
+    event->key.string = g_strdup("");
+    gdk_event_set_device(event, gdk_seat_get_keyboard(gdk_display_get_default_seat(display)));
+    gtk_main_do_event(event);
+    gdk_event_free(event);
+  }
+  g_free(keys);
+}
+
+static void _advanced(const char *argument, GString *answer)
+{
+  dt_app_set_advanced(!g_strcmp0(argument, "on"));
+}
+
+static void _click(const char *argument, GString *answer)
+{
+  GtkWidget *widget = _widget(argument);
+  if(GTK_IS_BUTTON(widget) && gtk_widget_is_sensitive(widget))
+    gtk_button_clicked(GTK_BUTTON(widget));
+  else
+    g_string_append(answer, widget ? "not a button, or off" : "not on screen");
+}
+
+static void _where(const char *argument, GString *answer)
+{
+  GtkWidget *widget = _widget(argument);
+  if(!widget)
+  {
+    g_string_append(answer, "null");
+    return;
+  }
+  const GdkRectangle r = _place_of(widget);
+  g_string_append_printf(answer, "[%d,%d,%d,%d]", r.x, r.y, r.width, r.height);
+}
+
+static void _state(const char *argument, GString *answer)
+{
+  const dt_imgid_t imgid = dt_app_photo();
+  GList *photos = dt_app_photos();
+  GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
+  g_string_append_printf
+    (answer, "{\"view\":\"%s\",\"photo\":%d,\"photos\":%d,\"stars\":%d,\"flag\":%d,"
+     "\"detail\":%s,\"undo\":%s,\"redo\":%s,\"sheet\":\"%s\",\"focus\":\"%s\","
+     "\"grid_offset\":%d,\"module\":\"%s\",",
+     dt_app_view() == DT_APP_PHOTO ? "photo" : "grid", imgid, g_list_length(photos),
+     dt_app_rating(imgid), dt_app_flag_of(imgid), dt_app_get_detail() ? "true" : "false",
+     dt_app_can_undo() ? "true" : "false", dt_app_can_redo() ? "true" : "false",
+     dt_app_sheet_current() ? dt_app_sheet_current() : "",
+     focus ? gtk_widget_get_name(focus) : "",
+     dt_thumbtable_get_offset(dt_ui_thumbtable(darktable.gui->ui)),
+     dt_app_in_darkroom() && darktable.develop->gui_module
+     ? darktable.develop->gui_module->op : "");
+  g_list_free(photos);
+  dt_app_shell_describe(answer);
+  g_string_append_c(answer, '}');
+}
+
+// the window as GTK draws it, whatever the size of the screen or what covers it
+static void _capture(const char *argument, GString *answer)
+{
+  GtkWidget *window = dt_ui_main_window(darktable.gui->ui);
+  const int width = gtk_widget_get_allocated_width(window);
+  const int height = gtk_widget_get_allocated_height(window);
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  cairo_t *cr = cairo_create(surface);
+  gtk_widget_draw(window, cr);
+  cairo_destroy(cr);
+  const cairo_status_t status = cairo_surface_write_to_png(surface, argument);
+  cairo_surface_destroy(surface);
+  if(status == CAIRO_STATUS_SUCCESS)
+    g_string_append_printf(answer, "%s %dx%d", argument, width, height);
+  else
+    g_string_append_printf(answer, "failed: %s", cairo_status_to_string(status));
+}
+
+static void _quit(const char *argument, GString *answer)
+{
+  dt_control_quit();
+}
+
+/* ---- waiting ---- */
+
+static gboolean _busy(void)
+{
+  // darktable already runs idles while it shows its splash screen
+  if(!gtk_widget_get_mapped(dt_ui_main_window(darktable.gui->ui))) return TRUE;
+  if(dt_app_view() == DT_APP_PHOTO)
+  {
+    const dt_develop_t *dev = darktable.develop;
+    if(!dt_app_in_darkroom() || !dev->full.pipe || !dev->preview_pipe
+       || dev->full.pipe->status != DT_DEV_PIXELPIPE_VALID
+       || dev->preview_pipe->status != DT_DEV_PIXELPIPE_VALID)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+static gboolean _check_ready(gpointer data)
+{
+  const gint64 now = g_get_monotonic_time();
+  if(_busy()) _wait.calm_since = now;
+  const gboolean late = now - _wait.started > READY_MAX_MS * 1000;
+  if(!late && now - _wait.calm_since < SETTLE_MS * 1000) return G_SOURCE_CONTINUE;
+  _say("ready", late ? "late" : "");
+  _done();
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean _slept(gpointer data)
+{
+  _say("sleep", "");
+  _done();
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean _run_line(gpointer data)
+{
+  gchar **words = g_strsplit(data, " ", 2);
+  const char *argument = words[0] && words[1] ? words[1] : "";
+
+  if(!g_strcmp0(words[0], "ready"))
+  {
+    _wait.started = _wait.calm_since = g_get_monotonic_time();
+    g_timeout_add(50, _check_ready, NULL);
+  }
+  else if(!g_strcmp0(words[0], "sleep"))
+    g_timeout_add(MAX((guint)(1000 * g_ascii_strtod(argument, NULL)), 1), _slept, NULL);
+  else
+  {
+    const _probe_t *probe = NULL;
+    for(const GList *l = _probes; l && !probe; l = g_list_next(l))
+      if(!g_strcmp0(((_probe_t *)l->data)->name, words[0])) probe = l->data;
+    GString *answer = g_string_new(NULL);
+    if(probe)
+      probe->run(argument, answer);
+    else
+      g_string_append(answer, "unknown");
+    _say(words[0] ? words[0] : "", answer->str);
+    g_string_free(answer, TRUE);
+    _done();
+  }
+  g_strfreev(words);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer _read(gpointer data)
+{
+  gchar *path = data;
+  // opening a FIFO waits for a writer: not a thing to do on the GUI thread
+  FILE *f = g_fopen(path, "r");
+  if(!f) g_warning("[app] cannot read '%s': %s", path, g_strerror(errno));
+  char line[4096];
+  while(f && fgets(line, sizeof(line), f))
+  {
+    g_strstrip(line);
+    if(!line[0] || line[0] == '#') continue;
+    g_mutex_lock(&_wait.mutex);
+    _wait.done = FALSE;
+    g_idle_add_full(G_PRIORITY_DEFAULT, _run_line, g_strdup(line), g_free);
+    while(!_wait.done) g_cond_wait(&_wait.cond, &_wait.mutex);
+    g_mutex_unlock(&_wait.mutex);
+  }
+  if(f) fclose(f);
+  g_free(path);
+  return NULL;
+}
+
+static gboolean _started(gpointer data)
+{
+  g_thread_unref(g_thread_new("app-probe", _read, data));
+  return G_SOURCE_REMOVE;
+}
+
+void dt_app_probe_start(void)
+{
+  if(!dt_conf_key_exists("app/probe")) return;
+  gchar *path = dt_conf_get_string("app/probe");
+  if(!path || !path[0])
+  {
+    g_free(path);
+    return;
+  }
+
+  static const _probe_t own[] =
+  {
+    { "show", _show }, { "tool", _tool }, { "close", _close }, { "sheet", _sheet },
+    { "run", _run }, { "key", _key }, { "click", _click }, { "advanced", _advanced }, { "state", _state },
+    { "where", _where }, { "capture", _capture }, { "quit", _quit },
+  };
+  for(int i = 0; i < G_N_ELEMENTS(own); i++) dt_app_probe_connect(own[i].name, own[i].run);
+  // once the window is up: idles run only then
+  g_idle_add(_started, path);
+}
+
+// clang-format off
+// modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
+// vim: shiftwidth=2 expandtab tabstop=2 cindent
+// kate: tab-indents: off; indent-width 2; replace-tabs on; indent-mode cstyle; remove-trailing-spaces modified;
+// clang-format on

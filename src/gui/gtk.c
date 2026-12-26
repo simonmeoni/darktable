@@ -49,6 +49,7 @@
 #include "dtgtk/sidepanel.h"
 #include "dtgtk/thumbtable.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "gui/gtk.h"
 
 #include "common/styles.h"
@@ -404,7 +405,9 @@ static gchar *_panels_get_view_path(char *suffix)
                dt_view_darkroom_get_layout(darktable.view_manager));
   }
 
-  return g_strdup_printf("%s/ui/%s%s", cv->module_name, lay, suffix);
+  // the app's frame keeps its own state, advanced mode finds back the usual one
+  return g_strdup_printf("%s%s/ui/%s%s", dt_app_shell_active() ? "app/" : "",
+                         cv->module_name, lay, suffix);
 }
 
 static gchar *_panels_get_panel_path(const dt_ui_panel_t panel,
@@ -2853,7 +2856,7 @@ void dt_ui_notify_user()
 static void _ui_init_bottom_panel_size(GtkWidget *widget)
 {
   gchar *key = _panels_get_panel_path(DT_UI_PANEL_BOTTOM, "_size");
-  int s = DT_UI_PANEL_BOTTOM_DEFAULT_SIZE; // default panel size
+  int s = dt_app_shell_active() ? 74 : DT_UI_PANEL_BOTTOM_DEFAULT_SIZE; // default panel size
   if(key && dt_conf_key_exists(key))
     s = CLAMP(dt_conf_get_int(key),
               dt_conf_get_int("min_panel_height"),
@@ -2926,6 +2929,7 @@ void dt_ui_restore_panels(const dt_ui_t *ui)
   if(dt_conf_key_exists(key)) visible = dt_conf_get_bool(key);
   dt_conf_set_bool(key, visible);
   g_free(key);
+  if(dt_app_shell_active()) visible = FALSE;
 
   gtk_widget_set_visible(GTK_WIDGET(darktable.gui->widgets.right_border), visible);
   gtk_widget_set_visible(GTK_WIDGET(darktable.gui->widgets.left_border), visible);
@@ -3049,10 +3053,12 @@ static void _handle_panel_widths(const dt_ui_panel_t p)
 
 void dt_ui_panel_show(const dt_ui_t *ui,
                       const dt_ui_panel_t p,
-                      const gboolean show,
+                      const gboolean wanted,
                       const gboolean write)
 {
   g_return_if_fail(GTK_IS_WIDGET(ui->panels[p]));
+
+  const gboolean show = wanted && dt_app_shell_allows_panel(p);
 
   // for left and right sides, panels are inside a gtkoverlay
   GtkWidget *over_panel = NULL;
@@ -6300,6 +6306,15 @@ void dt_gui_load_theme(const char *theme)
   if (dt_conf_get_bool("themes/usercss"))
   {
     _add_theme_import(&themecss, configdir, NULL, "user.css");
+  }
+
+  // the app has one look, whatever is chosen for advanced mode
+
+  if(dt_app_shell_active())
+  {
+    g_free(themecss);
+    themecss = g_strdup("");
+    _add_theme_import(&themecss, datadir, "themes", "app.css");
   }
 
   g_free(path_uri);

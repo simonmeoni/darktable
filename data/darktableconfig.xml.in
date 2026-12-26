@@ -140,6 +140,13 @@
     <shortdescription>show splash screen at startup</shortdescription>
     <longdescription>display a small window showing the progress of darktable startup before the main window appears</longdescription>
   </dtconfig>
+  <dtconfig>
+    <name>app/advanced_mode</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>use darktable's own interface instead of the app's</shortdescription>
+    <longdescription/>
+  </dtconfig>
   <dtconfig prefs="misc" section="interface" common="yes">
     <name>ui/show_welcome_screen</name>
     <type>bool</type>

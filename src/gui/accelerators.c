@@ -24,6 +24,7 @@
 #include "common/file_location.h"
 #include "common/utility.h"
 #include "control/control.h"
+#include "gui/app/app_shell.h"
 #include "gui/gtk.h"
 #include "gui/presets.h"
 #include "dtgtk/expander.h"
@@ -5105,6 +5106,9 @@ gboolean dt_shortcut_dispatcher(GtkWidget *w,
                                 GdkEvent *event,
                                 gpointer user_data)
 {
+  gboolean app_result = FALSE;
+  if(dt_app_shell_key(w, event, &app_result)) return app_result;
+
   if((dt_gdk_event_get_type(event) ==  GDK_BUTTON_PRESS || dt_gdk_event_get_type(event) ==  GDK_BUTTON_RELEASE ||
       dt_gdk_event_get_type(event) ==  GDK_DOUBLE_BUTTON_PRESS || dt_gdk_event_get_type(event) ==  GDK_TRIPLE_BUTTON_PRESS)
      && dt_gdk_event_get_button(event) > 7)

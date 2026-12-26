@@ -38,6 +38,7 @@
 #include "dtgtk/thumbnail_btn.h"
 #include "gui/drag_and_drop.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "develop/frame.h"
 #include "views/view.h"
 
@@ -421,6 +422,15 @@ static void _thumb_write_extension(dt_thumbnail_t *thumb)
   // fill the file extension label
   const char *ext = thumb->filename + strlen(thumb->filename);
   while(ext > thumb->filename && *ext != '.') ext--;
+  if(dt_app_shell_active())
+  {
+    // the grid of the app shows the name there
+    const size_t length = ext > thumb->filename ? ext - thumb->filename : strlen(thumb->filename);
+    gchar *name = g_strndup(thumb->filename, length);
+    gtk_label_set_text(GTK_LABEL(thumb->w_ext), name);
+    g_free(name);
+    return;
+  }
   ext++;
   gchar *uext = dt_view_extend_modes_str(ext, thumb->is_hdr, thumb->is_bw,
                                          thumb->is_bw_flow);

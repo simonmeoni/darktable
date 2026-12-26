@@ -1,0 +1,674 @@
+/*
+    This file is part of darktable,
+    Copyright (C) 2026 darktable developers.
+
+    darktable is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    darktable is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/* the look of the app (app/DESIGN.md). darktable.css gives everything the
+   app does not draw itself; this file only changes its colors and adds the
+   app's own pieces, whose classes all start with "app-". It is not used in
+   advanced mode.
+
+   sizes are in pixels on purpose: the frame has fixed measures */
+
+@import url("darktable.css");
+
+/* ---- colors of the app: also read by the drawings, see app_widgets.h ---- */
+
+@define-color app_photo #151515;      /* around the photo */
+@define-color app_panel #1c1c1c;
+@define-color app_card #121212;       /* cards, segmented controls */
+@define-color app_strip #131313;      /* film strip and bottom bar */
+@define-color app_hover #2d2d2d;
+@define-color app_line #2e2e2e;
+@define-color app_rail #4d4d4d;       /* of the sliders */
+@define-color app_rail_fill #d5d5d5;
+@define-color app_muted #a6a6a6;
+@define-color app_text #e4e4e4;
+@define-color app_active #dbdbdb;
+@define-color app_on_active #111111;
+@define-color app_attention #ff7a5c;  /* the chosen spot, a result to compute again, an error */
+@define-color app_white #ffffff;
+@define-color app_star_off #5c5c5c;
+@define-color app_histogram #141414;
+@define-color app_histogram_fill #6a6a6a;
+@define-color app_red #ff6b6b;
+@define-color app_green #6bd98a;
+@define-color app_blue #6ba8ff;
+
+/* ---- darktable's colors ---- */
+
+@define-color bg_color @app_panel;
+@define-color fg_color @app_text;
+@define-color text_color @app_text;
+@define-color border_color #000000;
+@define-color selected_bg_color @app_hover;
+@define-color placeholder_text_color @app_muted;
+@define-color disabled_fg_color #6f6f6f;
+@define-color plugin_bg_color @app_panel;
+@define-color plugin_label_color @app_muted;
+@define-color section_label @app_text;
+@define-color collapsible_bg_color @app_card;
+@define-color bauhaus_bg @app_card;
+@define-color bauhaus_fill @app_rail_fill;
+@define-color button_bg @app_hover;
+@define-color button_fg #c2c2c2;
+@define-color button_border #4a4a4a;
+@define-color button_hover_bg #3a3a3a;
+@define-color button_hover_fg @app_white;
+@define-color field_bg @app_card;
+@define-color field_active_bg #3a3a3a;
+@define-color field_active_fg @app_white;
+@define-color field_selected_bg @app_active;
+@define-color field_selected_fg @app_on_active;
+@define-color field_hover_bg #3a3a3a;
+@define-color field_hover_fg @app_white;
+@define-color tooltip_bg_color #262626;
+@define-color tooltip_fg_color @app_text;
+@define-color darkroom_bg_color @app_photo;
+@define-color darkroom_preview_bg_color @app_photo;
+@define-color lighttable_bg_color #0c0c0c;
+@define-color lighttable_preview_bg_color #0c0c0c;
+@define-color lighttable_bg_font_color @app_muted;
+@define-color filmstrip_bg_color @app_strip;
+@define-color thumbnail_bg_color @app_panel;
+@define-color thumbnail_font_color @app_text;
+@define-color thumbnail_fg_color @app_hover;
+@define-color scroll_bar_inactive @app_rail;
+@define-color scroll_bar_active #7a7a7a;
+@define-color scroll_bar_bg transparent;
+
+window
+{
+  font-size: 13px;
+}
+
+/* ---- zones ---- */
+
+#app .app-top
+{
+  background-color: @app_panel;
+  border-bottom: 1px solid #000000;
+  padding: 0 10px 0 14px;
+}
+
+#app .app-bottom
+{
+  background-color: @app_strip;
+  padding: 0 8px;
+}
+
+#app .app-rail-bar
+{
+  background-color: @app_panel;
+  padding: 9px 0;
+}
+
+#app .app-rail-line
+{
+  background-color: #383838;
+  min-width: 28px;
+  min-height: 1px;
+  margin: 2px 0;
+}
+
+#app .app-panel
+{
+  background-color: @app_panel;
+}
+
+#app #app-zone-left-rail
+{
+  border-right: 1px solid #000000;
+}
+
+#app .app-right,
+#app #app-zone-right-rail
+{
+  border-left: 1px solid #000000;
+}
+
+#app .app-pad
+{
+  padding: 12px 18px;
+}
+
+#app .app-albums
+{
+  padding: 10px;
+}
+
+#app .app-panel-title
+{
+  padding: 14px 18px 0 18px;
+}
+
+#app .app-exif
+{
+  color: #bdbdbd;
+  padding: 6px 18px;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+#app .app-exif label
+{
+  color: #bdbdbd;
+}
+
+#app-advanced-bar
+{
+  background-color: @app_card;
+  padding: 7px 14px;
+}
+
+/* ---- text ---- */
+
+#app .app-muted
+{
+  color: @app_muted;
+}
+
+#app .app-title
+{
+  font-size: 15px;
+  font-weight: 600;
+}
+
+#app .app-section-title
+{
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#app .app-attention
+{
+  color: @app_attention;
+}
+
+/* ---- buttons ---- */
+
+#app .app-button
+{
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  color: @app_text;
+}
+
+#app .app-button *
+{
+  color: inherit;
+  margin: 0;
+  min-height: 0;
+}
+
+#app .app-button:hover
+{
+  background-color: @app_hover;
+}
+
+/* the keyboard's focus, white and never coral */
+#app .app-button:focus,
+#app .app-list button:focus,
+#app .app-check:focus check,
+#app .app-slider *:focus
+{
+  outline: 2px solid @app_white;
+  outline-offset: 1px;
+  -gtk-outline-radius: 6px;
+}
+
+#app .app-button:disabled
+{
+  color: #5f5f5f;
+}
+
+#app .app-outlined,
+#app .app-list button
+{
+  border: 1px solid #4a4a4a;
+  min-height: 18px;
+  padding: 5px 11px;
+}
+
+#app .app-primary
+{
+  background-color: @app_active;
+  color: @app_on_active;
+  min-height: 20px;
+  padding: 5px 13px;
+}
+
+#app .app-primary *
+{
+  font-weight: 600;
+}
+
+#app .app-primary:hover
+{
+  background-color: @app_white;
+}
+
+#app .app-primary:disabled
+{
+  background-color: #3a3a3a;
+  color: #8a8a8a;
+}
+
+#app .app-icon-button
+{
+  color: #c2c2c2;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+#app .app-rail-button
+{
+  min-width: 36px;
+  min-height: 36px;
+}
+
+#app .app-word
+{
+  color: #c2c2c2;
+  padding: 0 10px;
+  min-height: 32px;
+}
+
+#app .app-button.app-active,
+#app .app-button.app-active:hover
+{
+  background-color: @app_active;
+  color: @app_on_active;
+}
+
+#app .app-row
+{
+  margin: 0;
+}
+
+/* ---- choices ---- */
+
+#app .app-segmented
+{
+  background-color: @app_card;
+  border-radius: 7px;
+  padding: 2px;
+}
+
+#app .app-segment
+{
+  color: @app_muted;
+  padding: 5px 4px;
+}
+
+#app .app-tile
+{
+  border: 1px solid #444444;
+  padding: 9px 3px 7px 3px;
+}
+
+#app .app-list
+{
+  background-color: transparent;
+  margin: 0;
+  padding: 0;
+}
+
+#app .app-list button
+{
+  background-color: transparent;
+  border-radius: 6px;
+}
+
+#app .app-list button:hover
+{
+  background-color: @app_hover;
+}
+
+#app .app-check check
+{
+  background-color: @app_card;
+  border: 1px solid #6a6a6a;
+  border-radius: 3px;
+  margin: 0 8px 0 0;
+  min-width: 14px;
+  min-height: 14px;
+}
+
+#app .app-check:checked check
+{
+  background-color: @app_active;
+  border-color: @app_active;
+  color: @app_on_active;
+}
+
+/* ---- section, card, slider ---- */
+
+#app .app-section
+{
+  border-top: 1px solid @app_line;
+}
+
+#app .app-section-header
+{
+  border-radius: 0;
+  padding: 10px 12px;
+}
+
+#app .app-section-body
+{
+  padding: 2px 18px 12px 18px;
+}
+
+#app .app-eye
+{
+  min-width: 28px;
+  min-height: 28px;
+  margin-right: 8px;
+}
+
+#app .app-card
+{
+  background-color: @app_card;
+  border-radius: 7px;
+  padding: 10px 12px;
+  margin: 2px -6px;
+}
+
+#app .app-card.app-hot
+{
+  box-shadow: inset 0 0 0 1px @app_attention;
+}
+
+#app .app-slider-label
+{
+  color: #cfcfcf;
+}
+
+#app .app-slider-value
+{
+  background-color: transparent;
+  border: none;
+  border-radius: 3px;
+  color: @app_muted;
+  margin: 0;
+  padding: 0 2px;
+  min-height: 0;
+}
+
+#app .app-slider-value:focus
+{
+  background-color: @app_card;
+  color: @app_text;
+}
+
+/* ---- top and bottom bars ---- */
+
+#app #app-search
+{
+  background-color: transparent;
+  border: 1px solid #3a3a3a;
+  border-radius: 20px;
+  margin: 0;
+  padding: 4px 13px;
+  min-height: 20px;
+}
+
+#app #app-search:focus
+{
+  border-color: @app_white;
+}
+
+/* ---- albums ---- */
+
+#app .app-album
+{
+  padding: 7px 9px;
+  min-height: 20px;
+}
+
+#app .app-album.app-active,
+#app .app-album.app-active:hover
+{
+  background-color: #3b3b3b;
+  color: @app_white;
+}
+
+/* ---- context menu ---- */
+
+popover.app-menu
+{
+  background-color: #262626;
+  border: 1px solid #4a4a4a;
+  border-radius: 9px;
+  font-size: 13px;
+  padding: 6px;
+}
+
+popover.app-menu .app-menu-title
+{
+  color: @app_muted;
+  padding: 5px 10px;
+}
+
+popover.app-menu button.app-menu-row
+{
+  background-color: transparent;
+  border: none;
+  border-radius: 5px;
+  color: @app_text;
+  margin: 0;
+  min-width: 200px;
+  padding: 7px 10px;
+}
+
+popover.app-menu button.app-menu-row *
+{
+  background-color: transparent;
+  color: inherit;
+  margin: 0;
+  min-height: 0;
+}
+
+popover.app-menu button.app-menu-row .app-muted
+{
+  color: @app_muted;
+}
+
+popover.app-menu button.app-menu-row:disabled
+{
+  color: #6f6f6f;
+}
+
+popover.app-menu button.app-menu-row:hover,
+popover.app-menu button.app-menu-row:focus
+{
+  background-color: #3a3a3a;
+}
+
+popover.app-menu .app-menu-line
+{
+  background-color: #3a3a3a;
+  min-height: 1px;
+  margin: 5px 4px;
+}
+
+/* ---- sheets ---- */
+
+#app-sheet-layer
+{
+  background-color: rgba(0, 0, 0, 0.67);
+}
+
+#app .app-sheet
+{
+  background-color: #202020;
+  border: 1px solid #444444;
+  border-radius: 12px;
+}
+
+#app .app-sheet-title
+{
+  font-size: 18px;
+  font-weight: 600;
+  padding: 16px 20px 8px 20px;
+}
+
+#app .app-sheet-body
+{
+  padding: 4px 20px 14px 20px;
+}
+
+#app .app-sheet-footer
+{
+  border-top: 1px solid #333333;
+  padding: 12px 20px;
+}
+
+#app .app-key-row
+{
+  border-bottom: 1px solid #2f2f2f;
+  padding: 6px 0;
+}
+
+#app .app-key
+{
+  background-color: #3a3a3a;
+  border-radius: 5px;
+  font-size: 12px;
+  padding: 2px 7px;
+}
+
+/* ---- messages ---- */
+
+#app .app-message
+{
+  background-color: rgba(12, 12, 12, 0.9);
+  border-radius: 20px;
+  padding: 7px 15px;
+}
+
+#app .app-message progressbar trough,
+#app .app-message progressbar progress
+{
+  border-radius: 2px;
+  min-height: 3px;
+}
+
+#app .app-message progressbar trough
+{
+  background-color: @app_rail;
+}
+
+#app .app-message progressbar progress
+{
+  background-color: @app_rail_fill;
+}
+
+/* darktable's own messages */
+#app .dt_messages
+{
+  background-color: rgba(12, 12, 12, 0.9);
+  border-radius: 16px;
+  color: @app_text;
+  font-weight: normal;
+  padding: 7px 15px;
+}
+
+/* ---- darktable's grid and film strip ---- */
+
+#thumbtable-filemanager
+{
+  background-color: #0c0c0c;
+}
+
+#thumbtable-filmstrip,
+#thumbtable-filmstrip #thumb-back
+{
+  background-color: @app_strip;
+}
+
+#thumbtable-filemanager #thumb-back,
+#thumbtable-filemanager #thumb-main:hover #thumb-back
+{
+  background-color: @app_panel;
+  border: 1px solid #0c0c0c;
+}
+
+#thumbtable-filemanager #thumb-main:selected #thumb-back
+{
+  background-color: #3b3b3b;
+  border: 2px solid @app_white;
+}
+
+#thumbtable-filmstrip #thumb-main:active #thumb-back
+{
+  background-color: @app_strip;
+  border: 2px solid @app_white;
+}
+
+/* one mark for the open photo, not two */
+#thumb-cursor
+{
+  opacity: 0;
+}
+
+/* thousandths of the size of the cell, as in darktable.css */
+#thumbtable-filemanager #thumb-image
+{
+  margin: 45px;
+}
+
+#thumbtable-filmstrip #thumb-image
+{
+  margin: 18px;
+}
+
+#thumbtable-filemanager #thumb-ext,
+#thumbtable-filemanager #thumb-main #thumb-star
+{
+  color: @app_muted;
+}
+
+#thumbtable-filemanager #thumb-main:selected #thumb-ext,
+#thumbtable-filemanager #thumb-main:selected #thumb-star
+{
+  color: @app_white;
+}
+
+/* the flag of a rejected photo is its pale picture; the cross to reject one
+   is in the bar below */
+#thumb-reject
+{
+  opacity: 0;
+}
+
+#thumb-main.dt_thumbnail_rating_6 #thumb-image
+{
+  opacity: 0.35;
+}
+
+/* ---- a darktable module borrowed by a tool ---- */
+
+#app .app-module *
+{
+  font-size: 13px;
+}
