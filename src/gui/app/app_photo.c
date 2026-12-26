@@ -394,8 +394,13 @@ static gboolean _apply_thumb_size(gpointer data)
   if(dt_app_view() != DT_APP_GRID || !dt_app_shell_active()) return G_SOURCE_REMOVE;
   const int width = gtk_widget_get_allocated_width(dt_ui_center_base(darktable.gui->ui));
   const int per_row = CLAMP(width / dt_app_thumb_size_get(), 1, DT_LIGHTTABLE_MAX_ZOOM);
+  dt_thumbtable_t *table = dt_ui_thumbtable(darktable.gui->ui);
   if(width > 1 && per_row != dt_view_lighttable_get_zoom(darktable.view_manager))
     dt_view_lighttable_set_zoom(darktable.view_manager, per_row);
+  // set_zoom() forgets the old value before it tells the table, that then sees
+  // no change (libs/tools/lighttable.c, _lib_lighttable_set_zoom)
+  if(width > 1 && table->thumbs_per_row != per_row)
+    dt_thumbtable_zoom_changed(table, table->thumbs_per_row, per_row);
   return G_SOURCE_REMOVE;
 }
 

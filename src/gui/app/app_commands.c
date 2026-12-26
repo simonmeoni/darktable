@@ -19,7 +19,9 @@
 #include "gui/app/app_commands.h"
 #include "gui/app/app_internal.h"
 #include "control/conf.h"
+#include "control/control.h"
 #include "develop/develop.h"
+#include "develop/masks.h"
 #include "gui/gtk.h"
 #include "libs/lib.h"
 
@@ -375,6 +377,18 @@ static gboolean _before_after(void)
   return TRUE;
 }
 
+// the shapes of the module in use. A tool that draws its own marks connects
+// its own handler, asked before this one
+static gboolean _marks(void)
+{
+  dt_iop_module_t *module = dt_app_in_darkroom() ? darktable.develop->gui_module : NULL;
+  if(!module) return FALSE;
+  dt_masks_set_edit_mode(module, dt_masks_get_edit_mode() == DT_MASKS_EDIT_OFF
+                         ? DT_MASKS_EDIT_FULL : DT_MASKS_EDIT_OFF);
+  dt_control_queue_redraw_center();
+  return TRUE;
+}
+
 /* Space held down: the left button moves the photo instead of working with
    the open tool. Pressed and released without moving it, Space is the
    command "balayer". */
@@ -412,7 +426,7 @@ void dt_app_commands_init(void)
     { "grille", _grid }, { "photo", _photo }, { "reglages", _reglages },
     { "retouche", _retouche }, { "masques", _masques }, { "recadrer", _recadrer },
     { "precedente", _previous }, { "suivante", _next }, { "detail", _detail },
-    { "avant-apres", _before_after },
+    { "avant-apres", _before_after }, { "reperes", _marks },
     { "note-0", _rate_0 }, { "note-1", _rate_1 }, { "note-2", _rate_2 },
     { "note-3", _rate_3 }, { "note-4", _rate_4 }, { "note-5", _rate_5 },
     { "retenir", _keep }, { "rejeter", _reject }, { "enlever", _unflag },

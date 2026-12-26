@@ -43,6 +43,7 @@ struct _DtAppSlider
 
   double gesture_start;
   double press_x;
+  gboolean reset;   // this press was the second one: back to the default value
   gboolean in_gesture;
 };
 
@@ -180,6 +181,8 @@ static void _drag_begin(GtkGestureDrag *gesture,
   dt_gui_claim(gesture);
   s->press_x = x;
   _gesture_begin(s);
+  // the two gestures of the rail come in no given order
+  if(s->reset) return;
   // a press on the handle itself must not move it: a double click would jump
   const int width = gtk_widget_get_allocated_width(s->rail);
   if(fabs(x - _x_of(s, s->value, width)) > HANDLE_RADIUS) _change_to_x(s, x);
@@ -190,7 +193,7 @@ static void _drag_update(GtkGestureDrag *gesture,
                          const double dy,
                          DtAppSlider *s)
 {
-  if(dx != 0.0) _change_to_x(s, s->press_x + dx);
+  if(dx != 0.0 && !s->reset) _change_to_x(s, s->press_x + dx);
 }
 
 static void _drag_end(GtkGestureDrag *gesture,
@@ -198,6 +201,7 @@ static void _drag_end(GtkGestureDrag *gesture,
                       const double dy,
                       DtAppSlider *s)
 {
+  s->reset = FALSE;
   _gesture_end(s);
 }
 
@@ -210,6 +214,7 @@ static void _pressed(GtkGestureSingle *gesture,
   if(n_press == 2 && dt_gui_current_button(gesture) == GDK_BUTTON_PRIMARY)
   {
     _gesture_end(s);
+    s->reset = dt_gui_get_widget(gesture) == s->rail;
     _change_at_once(s, s->default_value);
   }
 }

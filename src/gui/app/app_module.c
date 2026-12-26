@@ -80,6 +80,9 @@ GtkWidget *dt_app_module_slot_new(const char *op)
 {
   GtkWidget *slot = dt_gui_vbox();
   dt_gui_add_class(slot, "app-module");
+  gchar *name = g_strdup_printf("app-module-%s", op);
+  gtk_widget_set_name(slot, name);
+  g_free(name);
   _slot_t *s = g_new0(_slot_t, 1);
   s->op = g_strdup(op);
   g_object_set_data_full(G_OBJECT(slot), "app-slot", s, _slot_free);

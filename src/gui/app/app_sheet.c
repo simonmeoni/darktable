@@ -60,6 +60,7 @@ static void _ensure_built(_sheet_t *s)
   GtkWidget *body = dt_gui_vbox(s->def.build());
   dt_gui_add_class(body, "app-sheet-body");
   GtkWidget *scrolled = gtk_scrolled_window_new(NULL, NULL);
+  gtk_widget_set_can_focus(scrolled, FALSE);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER,
                                  GTK_POLICY_AUTOMATIC);
   // as high as its content, scrolling only when the window is too low

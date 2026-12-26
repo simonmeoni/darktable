@@ -19,15 +19,19 @@
 #include "gui/app/app_probe.h"
 #include "gui/app/app_commands.h"
 #include "gui/app/app_internal.h"
+#include "common/collection.h"
 #include "control/conf.h"
 #include "control/control.h"
 #include "develop/develop.h"
+#include "develop/masks.h"
 #include "dtgtk/thumbtable.h"
 #include "gui/gtk.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <glib/gstdio.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #define SETTLE_MS 300     // nothing asked for during that time: it is ready
 #define READY_MAX_MS 60000
@@ -206,19 +210,26 @@ static void _state(const char *argument, GString *answer)
 {
   const dt_imgid_t imgid = dt_app_photo();
   GList *photos = dt_app_photos();
+  const dt_thumbtable_t *table = dt_ui_thumbtable(darktable.gui->ui);
+  const dt_develop_t *dev = darktable.develop;
+  const gboolean photo = dt_app_in_darkroom();
   GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
   g_string_append_printf
     (answer, "{\"view\":\"%s\",\"photo\":%d,\"photos\":%d,\"stars\":%d,\"flag\":%d,"
      "\"detail\":%s,\"undo\":%s,\"redo\":%s,\"sheet\":\"%s\",\"focus\":\"%s\","
-     "\"grid_offset\":%d,\"module\":\"%s\",",
+     "\"grid\":[%d,%d],\"count\":%d,\"zoom\":[%.4f,%.4f],\"before_after\":%s,"
+     "\"columns\":%d,\"sort\":%d,\"marks\":%s,\"module\":\"%s\",\"history\":%d,",
      dt_app_view() == DT_APP_PHOTO ? "photo" : "grid", imgid, g_list_length(photos),
      dt_app_rating(imgid), dt_app_flag_of(imgid), dt_app_get_detail() ? "true" : "false",
      dt_app_can_undo() ? "true" : "false", dt_app_can_redo() ? "true" : "false",
      dt_app_sheet_current() ? dt_app_sheet_current() : "",
      focus ? gtk_widget_get_name(focus) : "",
-     dt_thumbtable_get_offset(dt_ui_thumbtable(darktable.gui->ui)),
-     dt_app_in_darkroom() && darktable.develop->gui_module
-     ? darktable.develop->gui_module->op : "");
+     table->offset, table->thumbs_area.y, dt_collection_get_count(darktable.collection),
+     photo ? dev->full.zoom_x : 0.0f, photo ? dev->full.zoom_y : 0.0f,
+     dt_app_comparing() ? "true" : "false",
+     table->thumbs_per_row, dt_app_sort_get(),
+     photo && dev->form_visible && dev->form_visible->points ? "true" : "false",
+     photo && dev->gui_module ? dev->gui_module->op : "", photo ? dev->history_end : 0);
   g_list_free(photos);
   dt_app_shell_describe(answer);
   g_string_append_c(answer, '}');
@@ -228,6 +239,8 @@ static void _state(const char *argument, GString *answer)
 static void _capture(const char *argument, GString *answer)
 {
   GtkWidget *window = dt_ui_main_window(darktable.gui->ui);
+  // a widget still waiting for its place cannot be drawn
+  gtk_container_check_resize(GTK_CONTAINER(window));
   const int width = gtk_widget_get_allocated_width(window);
   const int height = gtk_widget_get_allocated_height(window);
   cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
@@ -240,6 +253,33 @@ static void _capture(const char *argument, GString *answer)
     g_string_append_printf(answer, "%s %dx%d", argument, width, height);
   else
     g_string_append_printf(answer, "failed: %s", cairo_status_to_string(status));
+}
+
+// what the tools write at the bottom of the photo
+static void _toast(const char *argument, GString *answer)
+{
+  dt_app_toast(argument);
+}
+
+static void _stopped(gpointer data)
+{
+  _say("stopped", "");
+}
+
+static void _progress(const char *argument, GString *answer)
+{
+  static guint id = 0;
+  if(!g_strcmp0(argument, "end"))
+    dt_app_progress_end(id);
+  else if(g_ascii_isdigit(argument[0]))
+    dt_app_progress_set(id, g_ascii_strtod(argument, NULL));
+  else
+    id = dt_app_progress_start(argument, _stopped, NULL);
+}
+
+static void _error(const char *argument, GString *answer)
+{
+  dt_app_error(argument, "probe", _stopped, NULL);
 }
 
 static void _quit(const char *argument, GString *answer)
@@ -312,24 +352,38 @@ static gboolean _run_line(gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static void _run_and_wait(const char *line)
+{
+  g_mutex_lock(&_wait.mutex);
+  _wait.done = FALSE;
+  g_idle_add_full(G_PRIORITY_DEFAULT, _run_line, g_strdup(line), g_free);
+  while(!_wait.done) g_cond_wait(&_wait.cond, &_wait.mutex);
+  g_mutex_unlock(&_wait.mutex);
+}
+
 static gpointer _read(gpointer data)
 {
   gchar *path = data;
-  // opening a FIFO waits for a writer: not a thing to do on the GUI thread
-  FILE *f = g_fopen(path, "r");
-  if(!f) g_warning("[app] cannot read '%s': %s", path, g_strerror(errno));
-  char line[4096];
-  while(f && fgets(line, sizeof(line), f))
+  // opening a FIFO waits for a writer: not a thing to do on the GUI thread.
+  // no stdio either: a FILE stays locked while it is being read, and
+  // fflush(NULL) in another thread would then wait for it, for ever
+  const int fd = g_open(path, O_RDONLY, 0);
+  if(fd < 0) g_warning("[app] cannot read '%s': %s", path, g_strerror(errno));
+  GString *line = g_string_new(NULL);
+  char c;
+  while(fd >= 0 && read(fd, &c, 1) == 1)
   {
-    g_strstrip(line);
-    if(!line[0] || line[0] == '#') continue;
-    g_mutex_lock(&_wait.mutex);
-    _wait.done = FALSE;
-    g_idle_add_full(G_PRIORITY_DEFAULT, _run_line, g_strdup(line), g_free);
-    while(!_wait.done) g_cond_wait(&_wait.cond, &_wait.mutex);
-    g_mutex_unlock(&_wait.mutex);
+    if(c != '\n')
+    {
+      g_string_append_c(line, c);
+      continue;
+    }
+    g_strstrip(line->str);
+    if(line->str[0] && line->str[0] != '#') _run_and_wait(line->str);
+    g_string_truncate(line, 0);
   }
-  if(f) fclose(f);
+  if(fd >= 0) close(fd);
+  g_string_free(line, TRUE);
   g_free(path);
   return NULL;
 }
@@ -354,7 +408,8 @@ void dt_app_probe_start(void)
   {
     { "show", _show }, { "tool", _tool }, { "close", _close }, { "sheet", _sheet },
     { "run", _run }, { "key", _key }, { "click", _click }, { "advanced", _advanced }, { "state", _state },
-    { "where", _where }, { "capture", _capture }, { "quit", _quit },
+    { "where", _where }, { "capture", _capture }, { "toast", _toast },
+    { "progress", _progress }, { "error", _error }, { "quit", _quit },
   };
   for(int i = 0; i < G_N_ELEMENTS(own); i++) dt_app_probe_connect(own[i].name, own[i].run);
   // once the window is up: idles run only then

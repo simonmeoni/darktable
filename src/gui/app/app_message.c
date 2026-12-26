@@ -70,6 +70,7 @@ static GtkWidget *_pill_new(const char *text,
 {
   GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   dt_gui_add_class(row, "app-message");
+  gtk_widget_set_name(row, "app-message");
   gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
   GtkWidget *label = gtk_label_new(text);
   gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
@@ -139,7 +140,9 @@ static void _show_message(_order_t *o)
     a->action = o->action;
     a->data = o->data;
     g_object_set_data_full(G_OBJECT(pill), "app-action", a, g_free);
-    dt_gui_box_add(pill, dt_app_button_new(o->button, _act_and_close, a));
+    GtkWidget *button = dt_app_button_new(o->button, _act_and_close, a);
+    gtk_widget_set_name(button, "app-message-button");
+    dt_gui_box_add(pill, button);
   }
   if(o->detail)
   {
@@ -169,7 +172,12 @@ static void _start(const _order_t *o)
   gtk_widget_set_valign(p->bar, GTK_ALIGN_CENTER);
   gtk_widget_set_size_request(p->bar, 120, -1);
   dt_gui_box_add(p->pill, p->bar);
-  if(o->action) dt_gui_box_add(p->pill, dt_app_button_new("Arrêter", o->action, o->data));
+  if(o->action)
+  {
+    GtkWidget *stop = dt_app_button_new("Arrêter", o->action, o->data);
+    gtk_widget_set_name(stop, "app-stop");
+    dt_gui_box_add(p->pill, stop);
+  }
   gtk_widget_show_all(p->pill);
   _running = g_list_prepend(_running, p);
 }

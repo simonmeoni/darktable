@@ -59,7 +59,7 @@ static struct
   gboolean full, film;
   gboolean left_folded;   // closed by a right panel, for want of room
   gboolean narrow;
-  int drag_x;             // where the handle of the right panel was caught
+  int drag_x;             // from the pointer to the left edge of the right panel
   guint update_id;
   gboolean photo_changed;
   dt_imgid_t shown_photo;
@@ -179,6 +179,7 @@ static void _ensure_built(_tool_t *t)
   // one scrolled window each: a panel comes back where it was left
   t->page = gtk_scrolled_window_new(NULL, NULL);
   // a wide module must not push the panel over the photo
+  gtk_widget_set_can_focus(t->page, FALSE);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(t->page), GTK_POLICY_EXTERNAL,
                                  GTK_POLICY_AUTOMATIC);
   gtk_container_add(GTK_CONTAINER(t->page), box);
@@ -516,8 +517,14 @@ static GtkWidget *_advanced_bar_new(void)
   gtk_widget_set_name(bar, "app-advanced-bar");
   GtkWidget *back = dt_app_primary_button_new("Revenir à l’app", _leave_advanced, NULL);
   gtk_widget_set_name(back, "app-leave-advanced");
-  dt_gui_box_add(bar, dt_app_text_new("Mode avancé : l’interface de darktable",
-                                      DT_APP_TEXT_NORMAL), back);
+  GtkWidget *text = dt_app_text_new("Mode avancé : l’interface de darktable",
+                                    DT_APP_TEXT_NORMAL);
+  // not in app.css, that is not used in this mode
+  gtk_widget_set_margin_start(text, 14);
+  gtk_widget_set_margin_end(back, 14);
+  gtk_widget_set_margin_top(back, 4);
+  gtk_widget_set_margin_bottom(back, 4);
+  dt_gui_box_add(bar, text, back);
   gtk_widget_set_no_show_all(bar, TRUE);
   return bar;
 }
@@ -547,6 +554,12 @@ gboolean dt_app_shell_key(GtkWidget *window,
 
   guint keyval = 0;
   gdk_event_get_keyval(event, &keyval);
+  if(type == GDK_KEY_PRESS && dt_modifier_is(event->key.state, GDK_CONTROL_MASK)
+     && gdk_keyval_to_lower(keyval) == GDK_KEY_q)
+  {
+    dt_control_quit();
+    return TRUE;
+  }
   GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
 
   if(keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab || keyval == GDK_KEY_KP_Tab)
@@ -560,6 +573,13 @@ gboolean dt_app_shell_key(GtkWidget *window,
   {
     if(dt_gui_osx_edit_command(focus, event)) return TRUE;
     if(gtk_widget_event(focus, event)) return TRUE;
+    // GTK leaves these to the window, whose own keys are not reached from here
+    if(GTK_IS_BUTTON(focus) && (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter
+                                || keyval == GDK_KEY_space))
+    {
+      if(type == GDK_KEY_PRESS) gtk_widget_activate(focus);
+      return TRUE;
+    }
     if(GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus))
     {
       if(type == GDK_KEY_PRESS && keyval == GDK_KEY_Escape) dt_app_release_focus();
@@ -596,13 +616,25 @@ static int _right_width(void)
   return width ? CLAMP(width, RIGHT_MIN, RIGHT_MAX) : RIGHT_WIDTH;
 }
 
+// in the main window: the handle moves with the panel, and what the gesture
+// tells is counted from the handle
+static int _pointer_x(GtkGestureDrag *gesture)
+{
+  int x = 0;
+  gdk_window_get_device_position(gtk_widget_get_window(_s.window),
+                                 gtk_gesture_get_device(GTK_GESTURE(gesture)), &x, NULL, NULL);
+  return x;
+}
+
 static void _handle_drag_begin(GtkGestureDrag *gesture,
                                const double x,
                                const double y,
                                gpointer data)
 {
   dt_gui_claim(gesture);
-  _s.drag_x = x;
+  int left = 0;
+  gtk_widget_translate_coordinates(_s.right_panel, _s.window, 0, 0, &left, NULL);
+  _s.drag_x = left - _pointer_x(gesture);
 }
 
 static void _handle_drag_update(GtkGestureDrag *gesture,
@@ -610,13 +642,8 @@ static void _handle_drag_update(GtkGestureDrag *gesture,
                                 const double dy,
                                 gpointer data)
 {
-  // the handle moves with the panel: measured from the panel's right edge,
-  // which stays, instead of from where the gesture began
-  int x = 0;
-  gtk_widget_translate_coordinates(dt_gui_get_widget(gesture), _s.right_panel,
-                                   _s.drag_x + dx, 0, &x, NULL);
-  const int width = CLAMP(gtk_widget_get_allocated_width(_s.right_panel) - x,
-                          RIGHT_MIN, RIGHT_MAX);
+  const int right = gtk_widget_get_allocated_width(_s.window) - RAIL_WIDTH;
+  const int width = CLAMP(right - _pointer_x(gesture) - _s.drag_x, RIGHT_MIN, RIGHT_MAX);
   dt_conf_set_int("app/right_width", width);
   gtk_widget_set_size_request(_s.right_panel, width, -1);
 }
@@ -747,6 +774,8 @@ void dt_app_shell_init(void)
   dt_app_photo_init();
   dt_app_commands_init();
   dt_app_register_all();
+  // the search field starts empty: so must the filters
+  if(!_advanced()) dt_app_filter_set(NULL, 0, NULL);
   _set_open(&_s.left, "albums");
   _set_open(&_s.right, "retouche");
 

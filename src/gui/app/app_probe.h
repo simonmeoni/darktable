@@ -34,6 +34,7 @@ G_BEGIN_DECLS
      state                   prints everything as JSON
      where <name>            prints [x,y,width,height] in the window, or null
      capture <file.png>      the whole window, whatever the size of the screen
+     toast <text>            error <text>   progress <text>|<0 to 1>|end
      quit
 
    names are those given with gtk_widget_set_name(): "app-tool-<id>" for the

@@ -273,7 +273,7 @@ GtkWidget *dt_app_bottom_bar_new(void)
   return bar;
 }
 
-static gboolean _comparing(void)
+gboolean dt_app_comparing(void)
 {
   dt_lib_module_t *snapshots = darktable.lib->proxy.snapshots.module;
   return dt_app_in_darkroom() && snapshots
@@ -309,7 +309,7 @@ void dt_app_bars_update(void)
   dt_app_button_set_active(_b.fit, !detail);
   dt_app_button_set_active(_b.detail, detail);
   dt_app_button_set_active(_b.film, dt_app_shell_get_film());
-  dt_app_button_set_active(_b.before_after, _comparing());
+  dt_app_button_set_active(_b.before_after, dt_app_comparing());
   dt_app_list_set(_b.sort, dt_app_sort_get());
 }
 

@@ -18,6 +18,20 @@
 
 #include "gui/app/app_shell.h"
 
+static void _open_darktable(gpointer data)
+{
+  dt_app_set_advanced(TRUE);
+}
+
+static GtkWidget *_build(void)
+{
+  GtkWidget *pad = dt_app_soon_new();
+  GtkWidget *button = dt_app_button_new("Ouvrir les modules darktable", _open_darktable, NULL);
+  gtk_widget_set_name(button, "app-enter-advanced");
+  dt_gui_box_add(pad, dt_app_row_new(button, NULL));
+  return pad;
+}
+
 void dt_app_reglages_register(void)
 {
   static const dt_app_tool_t tool =
@@ -27,7 +41,7 @@ void dt_app_reglages_register(void)
     .tooltip = "Réglages (E)",
     .icon = DT_APP_ICON_ADJUST,
     .place = DT_APP_RIGHT,
-    .build = dt_app_soon_new,
+    .build = _build,
   };
   dt_app_register_tool(&tool);
 }

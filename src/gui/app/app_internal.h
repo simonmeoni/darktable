@@ -51,6 +51,8 @@ void dt_app_register_all(void);
 GtkWidget *dt_app_top_bar_new(void);
 GtkWidget *dt_app_bottom_bar_new(void);
 void dt_app_bars_update(void);
+/** before / after is on */
+gboolean dt_app_comparing(void);
 
 /** app_header.c: histogram and capture data, above every photo tool */
 GtkWidget *dt_app_header_new(void);

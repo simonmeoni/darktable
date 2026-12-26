@@ -667,6 +667,7 @@ dt_app_menu_t *dt_app_menu_new(const char *title)
   dt_app_menu_t *menu = g_new0(dt_app_menu_t, 1);
   menu->popover = gtk_popover_new(NULL);
   dt_gui_add_class(menu->popover, "app-menu");
+  gtk_widget_set_name(menu->popover, "app-menu");
   menu->box = dt_gui_vbox();
   gtk_container_add(GTK_CONTAINER(menu->popover), menu->box);
   if(title)

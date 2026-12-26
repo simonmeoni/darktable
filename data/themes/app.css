@@ -167,12 +167,6 @@ window
   color: #bdbdbd;
 }
 
-#app-advanced-bar
-{
-  background-color: @app_card;
-  padding: 7px 14px;
-}
-
 /* ---- text ---- */
 
 #app .app-muted
