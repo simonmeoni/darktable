@@ -83,7 +83,9 @@ jobs:
           bin="$RUNNER_TEMP/darktable.app/Contents/MacOS"
           # a library missing from the bundle would otherwise be found in homebrew
           sudo mv "$(brew --prefix)" /opt/homebrew-hidden
-          "$bin/darktable" --version
+          # darktable exits with 1 after --version, so check what it prints
+          { "$bin/darktable" --version || true; } | tee "$RUNNER_TEMP/essai/version.txt"
+          grep -q '^darktable 5' "$RUNNER_TEMP/essai/version.txt"
           "$bin/darktable-cli" "$SRC_DIR/data/pixmaps/256x256/darktable.png" "$RUNNER_TEMP/essai/export.png" \
             --core --disable-opencl --configdir "$RUNNER_TEMP/c1" --cachedir "$RUNNER_TEMP/k1"
           test -s "$RUNNER_TEMP/essai/export.png"
