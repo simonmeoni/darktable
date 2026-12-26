@@ -34,13 +34,40 @@ test -s "$out/export.jpg"
 
 # no --configdir here: the default directories are what is being checked. The
 # welcome screen is skipped because it waits for a click
+
+# the app then drives itself (src/gui/app/app_probe.h). It draws its whole
+# window in these files, so a runner with a small screen changes nothing
+cat > "$RUNNER_TEMP/essai.txt" <<END
+ready
+show grid
+ready
+sleep 2
+capture $out/grille.png
+show photo
+tool retouche
+ready
+sleep 2
+capture $out/photo-retouche.png
+state
+END
 "$bin/darktable" "$RUNNER_TEMP/photos/photo.cr2" --disable-opencl \
-  --conf ui/show_welcome_screen=FALSE -d control > "$out/app.log" 2>&1 &
+  --conf ui/show_welcome_screen=FALSE --conf app/probe="$RUNNER_TEMP/essai.txt" \
+  -d control > "$out/app.log" 2>&1 &
 pid=$!
 sleep 60
+for _ in $(seq 60); do
+  if grep -q '^\[app\] state' "$out/app.log" || ! kill -0 "$pid"; then break; fi
+  sleep 2
+done
 screencapture -x "$out/ecran.png" || true
 kill -0 "$pid"
 grep 'startup took' "$out/app.log" || { kill -9 "$pid"; exit 1; }
+if ! grep '^\[app\] state' "$out/app.log" | tee "$out/etat.json" \
+     | grep -q '"view":"photo".*"module":"retouch"' \
+   || ! test -s "$out/grille.png" || ! test -s "$out/photo-retouche.png"; then
+  kill -9 "$pid"
+  exit 1
+fi
 # darktable ignores SIGTERM here
 kill -9 "$pid"
 
