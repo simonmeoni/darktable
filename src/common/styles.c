@@ -30,6 +30,7 @@
 #include "control/control.h"
 #include "develop/develop.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "gui/styles.h"
 #include "imageio/imageio_common.h"
 
@@ -1813,7 +1814,9 @@ static void dt_style_save(StyleData *style)
   {
     g_list_foreach(style->plugins, (GFunc)dt_style_plugin_save, GINT_TO_POINTER(id));
     gchar *local_name = dt_util_localize_segmented_name(style->info->name->str, TRUE);
-    dt_control_log(_("style %s was successfully imported"), local_name);
+    // the app does not show darktable's styles: nothing to say about them
+    if(!dt_app_shell_active())
+      dt_control_log(_("style %s was successfully imported"), local_name);
     g_free(local_name);
   }
 }

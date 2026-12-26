@@ -15,11 +15,13 @@ import argparse
 import glob
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 import app as gui
 
@@ -42,6 +44,28 @@ class Check:
         return self(what, found == expected, "%r, expected %r" % (found, expected))
 
 
+def side_by_side(paths, options, out, start):
+    """each file has its own app and its own screen: one process for each"""
+    def one(path):
+        name = os.path.basename(path)[5:-3]
+        return subprocess.run([sys.executable, os.path.abspath(__file__), "--jobs", "1",
+                               "--darktable", options.darktable, "--out", out, name],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    ok = failed = 0
+    with ThreadPoolExecutor(options.jobs) as pool:
+        for done in pool.map(one, paths):
+            body, _, last = done.stdout.rstrip("\n").rpartition("\n")
+            print(body, flush=True)
+            counts = re.match(r"(\d+) ok, (\d+) failed", last)
+            if not counts:
+                print(last)
+            ok += int(counts[1]) if counts else 0
+            failed += int(counts[2]) if counts else 1
+    print("%d ok, %d failed, %.0f s, screenshots in %s" % (ok, failed, time.time() - start, out))
+    return 1 if failed or not ok else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -49,6 +73,7 @@ def main():
                         default=os.path.join(gui.SOURCE, "build", "bin", "darktable"))
     parser.add_argument("--out")
     parser.add_argument("--lang", help="fr_FR.UTF-8: darktable in French")
+    parser.add_argument("--jobs", type=int, default=3, help="files run at the same time")
     parser.add_argument("names", nargs="*")
     options = parser.parse_args()
     out = os.path.abspath(options.out or tempfile.mkdtemp(prefix="app-gui-out-"))
@@ -62,10 +87,12 @@ def main():
 
     check = Check()
     start = time.time()
-    for path in sorted(glob.glob(os.path.join(gui.HERE, "test_*.py"))):
+    paths = [p for p in sorted(glob.glob(os.path.join(gui.HERE, "test_*.py")))
+             if not options.names or any(n in os.path.basename(p)[5:-3] for n in options.names)]
+    if options.jobs > 1 and len(paths) > 1:
+        return side_by_side(paths, options, out, start)
+    for path in paths:
         name = os.path.basename(path)[5:-3]
-        if options.names and not any(n in name for n in options.names):
-            continue
         spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

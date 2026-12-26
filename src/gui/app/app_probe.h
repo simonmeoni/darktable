@@ -37,6 +37,8 @@ G_BEGIN_DECLS
                              also says how many colors the middle has
      cairo on|off            on a Mac: on before a capture with a photo
      font <name>             the font that was found for that text
+     text <name>             all the texts and values shown in it
+     log                     the messages of darktable itself
      toast <text>            error <text>   progress <text>|<0 to 1>|end
      quit
 

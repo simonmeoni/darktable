@@ -78,6 +78,18 @@ def test_slider(app, check):
     app.key("Escape")
 
 
+def test_slider_typing(app, check):
+    """a click in the value, then a number: the number replaces the value"""
+    x, y, width, _ = app.where("app-essai-slider")
+    app.send("sleep 0.6")
+    app.click(x + width - 20, y + 10)
+    app.key("6", "2", "0", "0", "Return")
+    app.send("sleep 0.2")
+    said = app.send("text app-essai-slider")
+    check("6200 K", "6\u202f200" in said or "6200" in said or "6\u00a0200" in said, said)
+    app.key("Escape")
+
+
 def test_mouse(app, check):
     _events(app)
     vx, vy, x, y = _place(app, 0.4, 0.5)

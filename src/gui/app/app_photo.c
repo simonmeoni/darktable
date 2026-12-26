@@ -22,6 +22,7 @@
 #include "common/colorlabels.h"
 #include "common/database.h"
 #include "common/debug.h"
+#include "common/image_cache.h"
 #include "common/ratings.h"
 #include "common/selection.h"
 #include "common/undo.h"
@@ -347,29 +348,51 @@ static gboolean _only_switched_on(const dt_undo_action_t action)
   return !was_on;
 }
 
+// a note or a flag may belong to another photo than the one shown: say which
+static void _say(const char *done,
+                 const dt_undo_type_t type)
+{
+  const dt_imgid_t imgid = darktable.undo->last_image;
+  if((type & DT_UNDO_DEVELOP & ~DT_UNDO_LIGHTTABLE) || !dt_is_valid_imgid(imgid)
+     || imgid == _asked_photo())
+  {
+    dt_app_toast(done);
+    return;
+  }
+  const dt_image_t *image = dt_image_cache_get(imgid, 'r');
+  gchar *text = image ? g_strdup_printf("%s sur %s", done, image->filename) : g_strdup(done);
+  if(image) dt_image_cache_read_release(image);
+  dt_app_toast(text);
+  g_free(text);
+}
+
 void dt_app_undo(void)
 {
   dt_app_shape_cancel();
   if(!dt_app_can_undo()) return;
   if(_only_switched_on(DT_ACTION_UNDO))
     dt_undo_do_undo(darktable.undo, DT_UNDO_HISTORY);
-  if(dt_app_can_undo())
+  const dt_undo_type_t type =
+    dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_UNDO);
+  if(type != DT_UNDO_NONE)
   {
     dt_undo_do_undo(darktable.undo, _undo_filter());
     if(_only_switched_on(DT_ACTION_UNDO))
       dt_undo_do_undo(darktable.undo, DT_UNDO_HISTORY);
   }
-  dt_app_toast("Annulé");
+  _say("Annulé", type);
   dt_app_photo_changed();
 }
 
 void dt_app_redo(void)
 {
-  if(!dt_app_can_redo()) return;
+  const dt_undo_type_t type =
+    dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_REDO);
+  if(type == DT_UNDO_NONE) return;
   dt_undo_do_redo(darktable.undo, _undo_filter());
   if(_only_switched_on(DT_ACTION_REDO))
     dt_undo_do_redo(darktable.undo, DT_UNDO_HISTORY);
-  dt_app_toast("Rétabli");
+  _say("Rétabli", type);
   dt_app_photo_changed();
 }
 

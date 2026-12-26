@@ -275,6 +275,20 @@ static gboolean _entry_key(GtkEventControllerKey *controller,
   }
 }
 
+static gboolean _select_all(gpointer entry)
+{
+  if(gtk_widget_has_focus(entry)) gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
+  return G_SOURCE_REMOVE;
+}
+
+// a click in the value selects it whole, so that typing replaces it. Only once
+// the click is over: GTK puts the caret under the pointer after the focus
+static void _entry_enter(GtkEventController *controller,
+                         DtAppSlider *s)
+{
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _select_all, g_object_ref(s->entry), g_object_unref);
+}
+
 static void _entry_leave(GtkEventController *controller,
                          DtAppSlider *s)
 {
@@ -341,7 +355,7 @@ GtkWidget *dt_app_slider_new(const char *label,
     dt_gui_add_class(s->entry, "app-slider-value");
     atk_object_set_name(gtk_widget_get_accessible(s->entry), label);
     dt_gui_connect_key(s->entry, _entry_key, s);
-    dt_gui_connect_focus(s->entry, NULL, _entry_leave, s);
+    dt_gui_connect_focus(s->entry, _entry_enter, _entry_leave, s);
 
     GtkWidget *head = dt_gui_hbox(dt_gui_expand(name), s->entry);
     // GTK3: a box has no window of its own to hear the double click

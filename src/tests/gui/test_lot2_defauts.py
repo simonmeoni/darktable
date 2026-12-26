@@ -35,6 +35,11 @@ def _circle(app):
     app.send("sleep 0.3")
 
 
+def test_no_word_about_styles(app, check):
+    """darktable's own styles are read at the first start: not a thing to say"""
+    check.equal("no message", app.send("log"), "")
+
+
 def test_no_note_at_first(app, check):
     _grid(app)
     app.click(*_cell(app, 0)[:2])
@@ -69,6 +74,9 @@ def test_notes_can_always_be_undone(app, check):
     state = app.wait(lambda s: s["photo"] != first)
     check("the note goes to the next photo", state["photo"] != first)
     app.key("ctrl+z")
+    app.send("sleep 0.2")
+    said = app.send("text app-message").strip()
+    check("the message names the other photo", said.startswith("Annulé sur "), said)
     app.send("ready")
     app.key("Left")
     app.send("ready")
@@ -82,6 +90,8 @@ def test_notes_can_always_be_undone(app, check):
     check.equal("noted", app.state()["stars"], 4)
     app.key("ctrl+z")
     check.equal("undone from the grid", app.wait(lambda s: s["stars"] == 0)["stars"], 0)
+    app.send("sleep 0.2")
+    check.equal("no name for the photo shown", app.send("text app-message").strip(), "Annulé")
     app.key("ctrl+shift+z")
     check.equal("and done again", app.wait(lambda s: s["stars"] == 4)["stars"], 4)
     app.key("ctrl+z")

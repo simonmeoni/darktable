@@ -301,6 +301,31 @@ static void _cairo(const char *argument, GString *answer)
   DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_PREFERENCES_CHANGE);
 }
 
+// all the texts of a widget, one after the other
+static void _add_text(GtkWidget *widget, gpointer answer)
+{
+  if(GTK_IS_LABEL(widget) || GTK_IS_ENTRY(widget))
+    g_string_append_printf(answer, "%s ", GTK_IS_LABEL(widget)
+                                            ? gtk_label_get_text(GTK_LABEL(widget))
+                                            : gtk_entry_get_text(GTK_ENTRY(widget)));
+  else if(GTK_IS_CONTAINER(widget))
+    gtk_container_forall(GTK_CONTAINER(widget), _add_text, answer);
+}
+
+static void _text(const char *argument, GString *answer)
+{
+  GtkWidget *widget = _widget(argument);
+  if(widget) _add_text(widget, answer);
+}
+
+static void _log(const char *argument, GString *answer)
+{
+  GList *lines = dt_control_log_history_get_entries();
+  for(const GList *l = lines; l; l = g_list_next(l))
+    g_string_append_printf(answer, "%s; ", (const char *)l->data);
+  g_list_free_full(lines, g_free);
+}
+
 // the font the system gave for the text of a label, not the one asked for
 static void _font(const char *argument, GString *answer)
 {
@@ -525,7 +550,7 @@ void dt_app_probe_start(void)
     { "show", _show }, { "tool", _tool }, { "close", _close }, { "sheet", _sheet },
     { "run", _run }, { "key", _key }, { "click", _click }, { "advanced", _advanced }, { "state", _state },
     { "where", _where }, { "capture", _capture },
-    { "cairo", _cairo }, { "font", _font }, { "toast", _toast },
+    { "cairo", _cairo }, { "font", _font }, { "text", _text }, { "log", _log }, { "toast", _toast },
     { "progress", _progress }, { "error", _error }, { "quit", _quit },
   };
   for(int i = 0; i < G_N_ELEMENTS(own); i++) dt_app_probe_connect(own[i].name, own[i].run);

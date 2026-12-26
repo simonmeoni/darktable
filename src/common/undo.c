@@ -50,6 +50,7 @@ dt_undo_t *dt_undo_init(void)
   udata->undo_list = NULL;
   udata->redo_list = NULL;
   udata->disable_next = FALSE;
+  udata->last_image = NO_IMGID;
 
   dt_pthread_recursive_mutex_init(&udata->mutex);
 
@@ -296,6 +297,8 @@ static void _undo_do_undo_redo(dt_undo_t *self,
         imgs = g_list_delete_link(imgs, img->next);
     }
   }
+
+  self->last_image = imgs && !imgs->next ? GPOINTER_TO_INT(imgs->data) : NO_IMGID;
 
   dt_collection_update_query(darktable.collection,
                              DT_COLLECTION_CHANGE_RELOAD, DT_COLLECTION_PROP_UNDEF, imgs);

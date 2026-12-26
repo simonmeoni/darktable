@@ -61,6 +61,7 @@ typedef struct dt_undo_t
   int group_indent;
   dt_pthread_mutex_t mutex;
   gboolean disable_next;
+  int32_t last_image;   // the only photo changed by the last undo or redo, or 0
 } dt_undo_t;
 
 dt_undo_t *dt_undo_init(void);
