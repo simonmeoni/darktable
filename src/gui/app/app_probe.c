@@ -292,6 +292,64 @@ static void _state(const char *argument, GString *answer)
   g_string_append_c(answer, '}');
 }
 
+/* On a Mac darktable shows the photo in a layer of the system, over a window
+   that has a hole there: a capture would miss it (gui/presenter.c). "cairo on"
+   has it drawn with the rest, "cairo off" goes back to what a person sees. */
+static void _cairo(const char *argument, GString *answer)
+{
+  dt_conf_set_bool("ui_last/display_force_cairo", !g_strcmp0(argument, "on"));
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_PREFERENCES_CHANGE);
+}
+
+// the font the system gave for the text of a label, not the one asked for
+static void _font(const char *argument, GString *answer)
+{
+  GtkWidget *widget = _widget(argument);
+  while(GTK_IS_CONTAINER(widget))
+  {
+    // the first text of a button
+    GList *children = gtk_container_get_children(GTK_CONTAINER(widget));
+    widget = children ? children->data : NULL;
+    g_list_free(children);
+  }
+  if(!GTK_IS_LABEL(widget))
+  {
+    g_string_append(answer, "null");
+    return;
+  }
+  PangoLayoutIter *iter = pango_layout_get_iter(gtk_label_get_layout(GTK_LABEL(widget)));
+  const PangoLayoutRun *run = pango_layout_iter_get_run_readonly(iter);
+  if(run && run->item->analysis.font)
+  {
+    PangoFontDescription *font = pango_font_describe(run->item->analysis.font);
+    gchar *text = pango_font_description_to_string(font);
+    g_string_append_printf(answer, "%s: family \"%s\", weight %d, \"%s\"", argument,
+                           pango_font_description_get_family(font),
+                           pango_font_description_get_weight(font), text);
+    g_free(text);
+    pango_font_description_free(font);
+  }
+  pango_layout_iter_free(iter);
+}
+
+// how many colors there are in the middle of a place, up to 256: 1 or 2 when
+// no photo is there
+static int _colors(cairo_surface_t *surface,
+                   const GdkRectangle place)
+{
+  GHashTable *found = g_hash_table_new(g_direct_hash, g_direct_equal);
+  const uint8_t *data = cairo_image_surface_get_data(surface);
+  const int stride = cairo_image_surface_get_stride(surface);
+  for(int y = place.y + place.height / 3; y < place.y + 2 * place.height / 3; y += 2)
+    for(int x = place.x + place.width / 3; x < place.x + 2 * place.width / 3; x += 2)
+      if(g_hash_table_size(found) < 256)
+        g_hash_table_add(found, GUINT_TO_POINTER(((const guint32 *)(data + y * stride))[x]
+                                                 & 0xffffff));
+  const int count = g_hash_table_size(found);
+  g_hash_table_destroy(found);
+  return count;
+}
+
 // the window as GTK draws it, whatever the size of the screen or what covers it
 static void _capture(const char *argument, GString *answer)
 {
@@ -305,9 +363,10 @@ static void _capture(const char *argument, GString *answer)
   gtk_widget_draw(window, cr);
   cairo_destroy(cr);
   const cairo_status_t status = cairo_surface_write_to_png(surface, argument);
+  const int colors = _colors(surface, _place_of(dt_ui_center(darktable.gui->ui)));
   cairo_surface_destroy(surface);
   if(status == CAIRO_STATUS_SUCCESS)
-    g_string_append_printf(answer, "%s %dx%d", argument, width, height);
+    g_string_append_printf(answer, "%s %dx%d center: %d colors", argument, width, height, colors);
   else
     g_string_append_printf(answer, "failed: %s", cairo_status_to_string(status));
 }
@@ -465,7 +524,8 @@ void dt_app_probe_start(void)
   {
     { "show", _show }, { "tool", _tool }, { "close", _close }, { "sheet", _sheet },
     { "run", _run }, { "key", _key }, { "click", _click }, { "advanced", _advanced }, { "state", _state },
-    { "where", _where }, { "capture", _capture }, { "toast", _toast },
+    { "where", _where }, { "capture", _capture },
+    { "cairo", _cairo }, { "font", _font }, { "toast", _toast },
     { "progress", _progress }, { "error", _error }, { "quit", _quit },
   };
   for(int i = 0; i < G_N_ELEMENTS(own); i++) dt_app_probe_connect(own[i].name, own[i].run);

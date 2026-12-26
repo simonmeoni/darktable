@@ -194,6 +194,10 @@ class App:
         return subprocess.run(["xdotool", *map(str, arguments)], env=self.env, check=True,
                               capture_output=True, text=True).stdout
 
+    def run_text(self, *command):
+        return subprocess.run(command, env=self.env, check=True,
+                              capture_output=True, text=True).stdout
+
     def run(self, *command):
         """a program on the virtual screen"""
         subprocess.run(command, env=self.env, check=True)

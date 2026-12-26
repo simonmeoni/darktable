@@ -11,7 +11,9 @@ import struct
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP = {"pictures": 2, "conf": {"app/essai": "TRUE"},
+APP = {"pictures": 2, "conf": {"app/essai": "TRUE",
+                # the first is nowhere, the second has no bold letters
+                "app/fonts": "Nulle Part,D050000L,Carlito"},
        "sidecar": os.path.join(HERE, "..", "benchmark", "darktable-bench-4.2.xmp"),
        # the others only make it slow
        "keep": ("ashift", "clipping", "crop", "flip", "lens", "retouch", "demosaic",
@@ -51,6 +53,16 @@ def test_css_of_the_tool(app, check):
     pixels = app.pixels("css", x, y, width, height)
     check("the text has the color of essai.css",
           any(r > 200 and g < 60 and b > 200 for r, g, b in pixels), pixels[:3])
+
+
+def test_font(app, check):
+    """the first family that is there, with bold letters, as on a Mac"""
+    if "Carlito" not in app.run_text("fc-list", ":", "family"):
+        check("no Carlito here: not tried", True)
+        return
+    title, text = app.send("font app-title-essai"), app.send("font app-essai-text")
+    check("a bold title", 'family "Carlito"' in title and "weight 700" in title, title)
+    check("and a normal text", 'family "Carlito"' in text and "weight 400" in text, text)
 
 
 def test_slider(app, check):

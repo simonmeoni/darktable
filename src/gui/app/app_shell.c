@@ -22,6 +22,7 @@
 #include "gui/app/app_probe.h"
 #include "bauhaus/bauhaus.h"
 #include "common/collection.h"
+#include "common/image_cache.h"
 #include "control/conf.h"
 #include "control/control.h"
 #include "control/signal.h"
@@ -192,6 +193,9 @@ static void _ensure_built(_tool_t *t)
   {
     GtkWidget *title = dt_app_text_new(t->def.title, DT_APP_TEXT_TITLE);
     dt_gui_add_class(title, "app-panel-title");
+    gchar *name = g_strdup_printf("app-title-%s", t->def.id);
+    gtk_widget_set_name(title, name);
+    g_free(name);
     dt_gui_box_add(box, title);
   }
   dt_gui_box_add(box, t->content);
@@ -335,6 +339,24 @@ static void _update_history(const gboolean same_photo)
   }
 }
 
+// the file on screen, or nothing: the name of the app is in the menu bar
+static void _update_title(const dt_imgid_t imgid)
+{
+  gchar *name = NULL;
+  if(_advanced())
+    name = g_strdup("darktable");
+  else if(dt_is_valid_imgid(imgid))
+  {
+    const dt_image_t *image = dt_image_cache_get(imgid, 'r');
+    if(image) name = g_strdup(image->filename);
+    dt_image_cache_read_release(image);
+  }
+  const char *shown = gtk_window_get_title(GTK_WINDOW(_s.window));
+  if(g_strcmp0(shown, name ? name : ""))
+    gtk_window_set_title(GTK_WINDOW(_s.window), name ? name : "");
+  g_free(name);
+}
+
 static gboolean _update(gpointer data)
 {
   _s.update_id = 0;
@@ -346,6 +368,7 @@ static gboolean _update(gpointer data)
   const gboolean photo = dt_app_in_darkroom();
   const gboolean known = photo || dt_app_view() == DT_APP_GRID;
 
+  _update_title(photo ? dt_app_photo() : NO_IMGID);
   gtk_widget_set_visible(_s.advanced_bar, !active);
   gtk_widget_set_visible(_s.top, chrome);
   gtk_widget_set_visible(_s.bottom, chrome);
@@ -954,7 +977,9 @@ void dt_app_shell_describe(GString *json)
 {
   int width = 0, height = 0;
   gtk_window_get_size(GTK_WINDOW(_s.window), &width, &height);
-  g_string_append_printf(json, "\"window\":[%d,%d],\"advanced\":%s,\"full\":%s,\"zones\":{",
+  g_string_append(json, "\"title\":");
+  dt_app_probe_string(json, gtk_window_get_title(GTK_WINDOW(_s.window)));
+  g_string_append_printf(json, ",\"window\":[%d,%d],\"advanced\":%s,\"full\":%s,\"zones\":{",
                          width, height, _advanced() ? "true" : "false",
                          _s.full ? "true" : "false");
   _describe_zone(json, "top", _s.top);

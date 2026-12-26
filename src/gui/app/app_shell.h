@@ -49,7 +49,9 @@ G_BEGIN_DECLS
    5. the common look is in data/themes/app.css. The rules of one tool go in
       src/gui/app/versions/versions.css, that is found by itself and loaded
       after it: begin each rule with "#app .app-versions" (and give that class
-      to the content; a menu is not in #app), use the colors app.css defines (@app_muted...).
+      to the content; a menu is not in #app), use the colors app.css defines
+      (@app_muted...). For bold text take DT_APP_TEXT_TITLE and the like: the
+      weight depends on the font that was found (app_font.c).
    6. an icon of its own is a #define of the tool: any "icon" argument takes
       SVG path data, as those of app_icons.h.
    7. its keys are a table of the tool, see dt_app_key_t: they work, and are
@@ -402,6 +404,9 @@ void dt_app_set_advanced(const gboolean advanced);
 
 /** the app's frame is in use: not in advanced mode, not in a plug-in */
 gboolean dt_app_shell_active(void);
+
+/** CSS rules for the font of the system; to free */
+gchar *dt_app_font_css(void);
 
 /** wraps the main window, once darktable's widgets are all made */
 void dt_app_shell_init(void);

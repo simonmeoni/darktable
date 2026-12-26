@@ -238,6 +238,23 @@ def test_infos(app, check):
     app.capture("infos")
 
 
+def test_window_title(app, check):
+    _photo(app)
+    app.key("Left")
+    app.send("ready")
+    check.equal("the photo", app.state()["title"], "a_raw.cr2")
+    colors = int(app.send("capture " + os.path.join(app.out, "titre.png")).split()[-2])
+    check("a photo is in the capture", colors > 50, colors)
+    _grid(app)
+    check.equal("nothing in the grid", app.state()["title"], "")
+    app.send("advanced on")
+    app.send("sleep 0.3")
+    check.equal("darktable's own", app.state()["title"], "darktable")
+    app.send("advanced off")
+    app.send("sleep 0.3")
+    check.equal("and nothing again", app.state()["title"], "")
+
+
 def test_long_name(app, check):
     _grid(app)
     app.capture("nom-long")

@@ -1590,6 +1590,9 @@ static gboolean _osx_openfile_callback(GtkosxApplication *OSXapp,
                                        gchar *path,
                                        gpointer user_data)
 {
+  // AppKit also calls this for the arguments of the command line, such as
+  // the value of "--conf"
+  if(!g_file_test(path, G_FILE_TEST_EXISTS)) return TRUE;
   // when multiple files are dropped on the app icon this callback
   // gets called for each file individually so we don't request to
   // open the darkroom here.
@@ -6316,6 +6319,9 @@ void dt_gui_load_theme(const char *theme)
     themecss = g_strdup("");
     _add_theme_import(&themecss, datadir, "themes", "app.css");
     _add_theme_import(&themecss, datadir, "themes", "app-tools.css");
+    gchar *font = dt_app_font_css();
+    dt_util_str_cat(&themecss, "%s", font);
+    g_free(font);
   }
 
   g_free(path_uri);

@@ -33,7 +33,10 @@ G_BEGIN_DECLS
      sleep <seconds>
      state                   prints everything as JSON
      where <name>            prints [x,y,width,height] in the window, or null
-     capture <file.png>      the whole window, whatever the size of the screen
+     capture <file.png>      the whole window, whatever the size of the screen;
+                             also says how many colors the middle has
+     cairo on|off            on a Mac: on before a capture with a photo
+     font <name>             the font that was found for that text
      toast <text>            error <text>   progress <text>|<0 to 1>|end
      quit
 

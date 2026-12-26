@@ -352,7 +352,9 @@ gboolean dt_osx_clipboard_set_files(GList *files)
 
 - (BOOL)application:(NSApplication *)theApplication openFile:(NSString *)filename 
 {
-    openedFiles.push_back(std::string((const char*)[filename UTF8String]));
+    // AppKit takes the value of an option such as "--conf" for a file
+    if([[NSFileManager defaultManager] fileExistsAtPath:filename])
+        openedFiles.push_back(std::string((const char*)[filename UTF8String]));
     return YES;
 }
 
