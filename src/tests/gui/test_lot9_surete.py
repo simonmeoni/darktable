@@ -49,6 +49,13 @@ def to(app, folder):
     app.send("sleep 0.2")
 
 
+def album(app, name):
+    app.click_on("app-import-album")
+    app.key("ctrl+a")
+    app.xdotool("type", name)
+    app.send("sleep 0.2")
+
+
 def go(app):
     app.click_on("app-import-go")
     state = until(app, lambda s: s["phase"] not in ("none", "running"))
@@ -510,6 +517,7 @@ def test_find_on_a_card(app, check):
     before = files(card)
     open_source(app, card, 3)
     to(app, "trouve")
+    album(app, "trouve")
     go(app)
     app.click_on("app-import-go")
     app.wait(lambda s: s["count"] == 3)
@@ -590,6 +598,7 @@ def test_cells_after_a_preset(app, check):
     app.send("sleep 1")
     open_source(app, card, 2)
     to(app, "icone")
+    album(app, "icone")
     app.click_on("app-import-preset")
     app.key("Down", "Return")
     app.send("sleep 0.3")

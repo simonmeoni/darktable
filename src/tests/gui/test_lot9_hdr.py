@@ -12,17 +12,11 @@ import app as gui
 _spec = importlib.util.spec_from_file_location("lot9_surete", os.path.join(gui.HERE, "test_lot9_surete.py"))
 _surete = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_surete)
-files, rows, open_source, go, media, files_choice = (_surete.files, _surete.rows, _surete.open_source,
-                                                     _surete.go, _surete.media, _surete.files_choice)
+files, rows, open_source, go, media, files_choice, album = (
+    _surete.files, _surete.rows, _surete.open_source, _surete.go, _surete.media, _surete.files_choice,
+    _surete.album)
 
 APP = {"pictures": 0, "raw": False, "empty": True}
-
-
-def album(app, name):
-    app.click_on("app-import-album")
-    app.key("ctrl+a")
-    app.xdotool("type", name)
-    app.send("sleep 0.2")
 
 
 def raws(app, name, n=2):
