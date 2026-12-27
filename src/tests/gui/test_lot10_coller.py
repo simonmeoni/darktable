@@ -23,8 +23,24 @@ def versions(app):
 
 
 def rows(app, query, *values):
+    """from a copy: reading the library itself would lock it for the app"""
     base = glob.glob(app.home + "/.config/*/library.db")[0]
-    library = sqlite3.connect("file:%s?mode=ro" % base, uri=True, timeout=30)
+    copied = os.path.join(app.home, "library-copy.db")
+
+    def stamp():
+        found = os.stat(base)
+        return found.st_mtime_ns, found.st_size
+
+    for _ in range(100):
+        now = stamp()
+        if getattr(app, "library_copied", None) == now and os.path.exists(copied):
+            break
+        shutil.copyfile(base, copied)
+        time.sleep(0.01)
+        if stamp() == now:
+            app.library_copied = now
+            break
+    library = sqlite3.connect("file:%s?immutable=1" % copied, uri=True)
     try:
         return library.execute(query, values).fetchall()
     finally:
