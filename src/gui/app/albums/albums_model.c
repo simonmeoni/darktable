@@ -199,10 +199,22 @@ gboolean dt_app_album_follow(void)
 
 /* ---- steps ---- */
 
-// an album at one moment. id 0: the order of all the photos
+/* one album through all its steps. The number of a tag that is gone is given to
+   the next tag, and its name may be taken: what the undo makes again may have
+   another number or name, and the other steps have to know it. */
+typedef struct _identity_t
+{
+  guint id;      // 0: the order of all the photos
+  char *name;    // of its tag now, NULL when it is gone
+  GList *states; // it lives as long as they do
+} _identity_t;
+
+static GList *_identities = NULL;
+
+// an album at one moment
 typedef struct _state_t
 {
-  guint id;
+  _identity_t *album;
   char *tag;         // NULL: there is no such album
   char *synonyms;
   int flags;
@@ -214,10 +226,11 @@ typedef struct _step_t
   _state_t *before, *after;
 } _step_t;
 
-static _state_t *_state_new(const guint id)
+static _state_t *_state_new(_identity_t *album)
 {
   _state_t *state = g_new0(_state_t, 1);
-  state->id = id;
+  state->album = album;
+  album->states = g_list_prepend(album->states, state);
   state->rows = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_free);
   return state;
 }
@@ -225,6 +238,14 @@ static _state_t *_state_new(const guint id)
 static void _state_free(_state_t *state)
 {
   if(!state) return;
+  _identity_t *album = state->album;
+  album->states = g_list_remove(album->states, state);
+  if(!album->states)
+  {
+    _identities = g_list_remove(_identities, album);
+    g_free(album->name);
+    g_free(album);
+  }
   g_free(state->tag);
   g_free(state->synonyms);
   g_hash_table_destroy(state->rows);
@@ -239,9 +260,44 @@ static void _step_free(gpointer data)
   g_free(step);
 }
 
+static _identity_t *_identity_new(const guint id,
+                                  const char *name)
+{
+  _identity_t *album = g_new0(_identity_t, 1);
+  album->id = id;
+  album->name = g_strdup(name);
+  _identities = g_list_prepend(_identities, album);
+  return album;
+}
+
+static char *_tag_name(const guint id)
+{
+  sqlite3_stmt *stmt = _prepare("SELECT name FROM data.tags WHERE id = ?1");
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, id);
+  char *name = sqlite3_step(stmt) == SQLITE_ROW
+                 ? g_strdup((const char *)sqlite3_column_text(stmt, 0)) : NULL;
+  sqlite3_finalize(stmt);
+  return name;
+}
+
+// the one that the steps know, if the tag still has the name they gave it
+static _identity_t *_identity_get(const guint id)
+{
+  char *name = id ? _tag_name(id) : NULL;
+  _identity_t *found = NULL;
+  for(const GList *l = _identities; l && !found; l = g_list_next(l))
+  {
+    _identity_t *album = l->data;
+    if(album->id == id && !g_strcmp0(album->name, name)) found = album;
+  }
+  if(!found) found = _identity_new(id, name);
+  g_free(name);
+  return found;
+}
+
 static _state_t *_state_read(const guint id)
 {
-  _state_t *state = _state_new(id);
+  _state_t *state = _state_new(_identity_get(id));
   sqlite3_stmt *stmt = _prepare("SELECT name, synonyms, flags FROM data.tags WHERE id = ?1");
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, id);
   if(id && sqlite3_step(stmt) == SQLITE_ROW)
@@ -276,6 +332,113 @@ static void _run_row(sqlite3_stmt *stmt,
   DT_DEBUG_SQLITE3_RESET(stmt);
 }
 
+// LIKE both ways: darktable's rules do not see the case, and for them "_" is
+// any character, so two such albums would show each other's photos
+static gboolean _taken(const char *tag,
+                       const guint but)
+{
+  sqlite3_stmt *stmt = _prepare("SELECT 1 FROM data.tags"
+                                " WHERE id != ?2 AND (name LIKE ?1 OR ?1 LIKE name)");
+  DT_DEBUG_SQLITE3_BIND_TEXT(stmt, 1, tag, -1, SQLITE_TRANSIENT);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, but);
+  const gboolean taken = sqlite3_step(stmt) == SQLITE_ROW;
+  sqlite3_finalize(stmt);
+  return taken;
+}
+
+// a number that neither a tag nor a photo has
+static guint _free_id(void)
+{
+  sqlite3_stmt *stmt = _prepare("SELECT IFNULL(MAX(id), 0) + 1 FROM"
+                                " (SELECT id FROM data.tags UNION ALL"
+                                "  SELECT tagid FROM main.tagged_images)");
+  sqlite3_step(stmt);
+  const guint id = sqlite3_column_int(stmt, 0);
+  sqlite3_finalize(stmt);
+  return id;
+}
+
+static gboolean _id_is_free(const guint id)
+{
+  sqlite3_stmt *stmt = _prepare("SELECT 1 FROM data.tags WHERE id = ?1"
+                                " UNION ALL SELECT 1 FROM main.tagged_images WHERE tagid = ?1");
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, id);
+  const gboolean is_free = sqlite3_step(stmt) != SQLITE_ROW;
+  sqlite3_finalize(stmt);
+  return is_free;
+}
+
+// "Mer" was taken since: "Mer (2)", in all the steps of this album
+static void _use_free_name(_identity_t *album,
+                           const char *wanted)
+{
+  if(!_taken(wanted, album->id)) return;
+  char *old = g_strdup(wanted), *name = NULL;
+  for(int i = 2; !name || _taken(name, album->id); i++)
+  {
+    g_free(name);
+    name = g_strdup_printf("%s (%d)", old, i);
+  }
+  for(const GList *l = album->states; l; l = g_list_next(l))
+  {
+    _state_t *state = l->data;
+    if(g_strcmp0(state->tag, old)) continue;
+    g_free(state->tag);
+    state->tag = g_strdup(name);
+  }
+  g_free(old);
+  g_free(name);
+}
+
+static gboolean _write_tag(const char *query,
+                           const _state_t *to)
+{
+  sqlite3_stmt *stmt = _prepare(query);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, to->album->id);
+  DT_DEBUG_SQLITE3_BIND_TEXT(stmt, 2, to->tag, -1, SQLITE_TRANSIENT);
+  DT_DEBUG_SQLITE3_BIND_TEXT(stmt, 3, to->synonyms, -1, SQLITE_TRANSIENT);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 4, to->flags);
+  const gboolean ok = sqlite3_step(stmt) == SQLITE_DONE;
+  sqlite3_finalize(stmt);
+  return ok;
+}
+
+// the tag of the album as it has to be: nothing else is done with a number
+// before its name is known to be ours. FALSE: there is no such album
+static gboolean _settle_tag(const _state_t *from,
+                            const _state_t *to)
+{
+  _identity_t *album = to->album;
+  if(!album->id) return TRUE;
+  if(album->name)
+  {
+    char *name = _tag_name(album->id);
+    const gboolean ours = !g_strcmp0(name, album->name);
+    g_free(name);
+    // taken away and made again by another part of darktable
+    if(!ours) album->id = _tag_id(album->name);
+    if(!album->id)
+    {
+      album->id = _free_id();
+      g_clear_pointer(&album->name, g_free);
+    }
+  }
+  if(!to->tag) return album->name != NULL;
+  if(album->name && !g_strcmp0(album->name, to->tag)) return TRUE;
+  // photos cannot be put in an album that somebody else has deleted
+  if(!album->name && from->tag) return FALSE;
+
+  if(!album->name && !_id_is_free(album->id)) album->id = _free_id();
+  _use_free_name(album, to->tag);
+  const gboolean ok = _write_tag(album->name
+    ? "UPDATE data.tags SET name = ?2, synonyms = ?3, flags = ?4 WHERE id = ?1"
+    : "INSERT INTO data.tags (id, name, synonyms, flags) VALUES (?1, ?2, ?3, ?4)", to);
+  if(!ok) return FALSE;
+  g_free(album->name);
+  album->name = g_strdup(to->tag);
+  return TRUE;
+}
+
 // what is different between the two, and only that: an import may have added
 // photos in between. Gives the photos whose .xmp is not true any more
 static GList *_apply(const _state_t *from,
@@ -283,18 +446,14 @@ static GList *_apply(const _state_t *from,
 {
   GList *touched = NULL;
   dt_database_start_transaction(darktable.db);
+  if(!_settle_tag(from, to))
+  {
+    dt_database_release_transaction(darktable.db);
+    return NULL;
+  }
+  const guint id = to->album->id;
   if(to->tag && g_strcmp0(from->tag, to->tag))
   {
-    // OR IGNORE: an import may have taken the name since
-    sqlite3_stmt *stmt = _prepare(from->tag
-      ? "UPDATE OR IGNORE data.tags SET name = ?2, synonyms = ?3, flags = ?4 WHERE id = ?1"
-      : "INSERT OR IGNORE INTO data.tags (id, name, synonyms, flags) VALUES (?1, ?2, ?3, ?4)");
-    DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, to->id);
-    DT_DEBUG_SQLITE3_BIND_TEXT(stmt, 2, to->tag, -1, SQLITE_TRANSIENT);
-    DT_DEBUG_SQLITE3_BIND_TEXT(stmt, 3, to->synonyms, -1, SQLITE_TRANSIENT);
-    DT_DEBUG_SQLITE3_BIND_INT(stmt, 4, to->flags);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
     GHashTableIter all;
     gpointer photo;
     g_hash_table_iter_init(&all, to->rows);
@@ -307,9 +466,9 @@ static GList *_apply(const _state_t *from,
                                 " AND ?3 IS NOT NULL");
   g_hash_table_iter_init(&iter, from->rows);
   while(g_hash_table_iter_next(&iter, &photo, &value))
-    if(!g_hash_table_contains(to->rows, photo) && to->id)
+    if(!g_hash_table_contains(to->rows, photo) && id)
     {
-      _run_row(stmt, to->id, photo, 0);
+      _run_row(stmt, id, photo, 0);
       touched = g_list_prepend(touched, photo);
     }
   sqlite3_finalize(stmt);
@@ -318,17 +477,17 @@ static GList *_apply(const _state_t *from,
   sqlite3_stmt *insert = _prepare(
     "INSERT OR REPLACE INTO main.tagged_images (imgid, tagid, position)"
     " SELECT i.id, t.id, ?3 FROM main.images AS i, data.tags AS t WHERE i.id = ?1 AND t.id = ?2");
-  sqlite3_stmt *move = _prepare(to->id
+  sqlite3_stmt *move = _prepare(id
     ? "UPDATE main.tagged_images SET position = ?3 WHERE imgid = ?1 AND tagid = ?2"
     : "UPDATE main.images SET position = ?3 WHERE id = ?1 AND ?2 = 0");
   g_hash_table_iter_init(&iter, to->rows);
   while(g_hash_table_iter_next(&iter, &photo, &value))
   {
     const gint64 *old = g_hash_table_lookup(from->rows, photo), *position = value;
-    if(old && *old != *position) _run_row(move, to->id, photo, *position);
-    if(!old && to->id)
+    if(old && *old != *position) _run_row(move, id, photo, *position);
+    if(!old && id)
     {
-      _run_row(insert, to->id, photo, *position);
+      _run_row(insert, id, photo, *position);
       touched = g_list_prepend(touched, photo);
     }
   }
@@ -339,9 +498,12 @@ static GList *_apply(const _state_t *from,
   {
     stmt = _prepare("DELETE FROM data.tags WHERE id = ?1"
                     " AND NOT EXISTS (SELECT 1 FROM main.tagged_images WHERE tagid = ?1)");
-    DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, to->id);
+    DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, id);
     sqlite3_step(stmt);
     sqlite3_finalize(stmt);
+    // still there when an import has put photos in it since
+    g_free(to->album->name);
+    to->album->name = _tag_name(id);
   }
   dt_database_release_transaction(darktable.db);
   return touched;
@@ -375,7 +537,7 @@ static void _show_step(const _state_t *from,
   if(named && g_strcmp0(from->tag, to->tag))
     // later: this may be the undo of darktable, that is not to be entered again
     g_idle_add_full(G_PRIORITY_DEFAULT, _show_again, g_strdup(to->tag), g_free);
-  else if(darktable.collection->tagid == to->id)
+  else if(darktable.collection->tagid == to->album->id)
     dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_RELOAD,
                                DT_COLLECTION_PROP_UNDEF, NULL);
   if(touched) dt_image_synch_xmps(touched);
@@ -414,7 +576,7 @@ static void _do(_state_t *before,
 
 static _state_t *_copy(const _state_t *state)
 {
-  _state_t *copy = _state_new(state->id);
+  _state_t *copy = _state_new(state->album);
   copy->tag = g_strdup(state->tag);
   copy->synonyms = g_strdup(state->synonyms);
   copy->flags = state->flags;
@@ -453,20 +615,6 @@ static int _add_rows(_state_t *state,
   return added;
 }
 
-// LIKE both ways: darktable's rules do not see the case, and for them "_" is
-// any character, so two such albums would show each other's photos
-static gboolean _taken(const char *tag,
-                       const guint but)
-{
-  sqlite3_stmt *stmt = _prepare("SELECT 1 FROM data.tags"
-                                " WHERE id != ?2 AND (name LIKE ?1 OR ?1 LIKE name)");
-  DT_DEBUG_SQLITE3_BIND_TEXT(stmt, 1, tag, -1, SQLITE_TRANSIENT);
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, but);
-  const gboolean taken = sqlite3_step(stmt) == SQLITE_ROW;
-  sqlite3_finalize(stmt);
-  return taken;
-}
-
 #define TAKEN "Un album porte déjà ce nom."
 
 guint dt_app_album_create(const char *text,
@@ -481,17 +629,13 @@ guint dt_app_album_create(const char *text,
     *why = TAKEN;
     return 0;
   }
-  sqlite3_stmt *stmt = _prepare("SELECT IFNULL(MAX(id), 0) + 1 FROM"
-                                " (SELECT id FROM data.tags UNION ALL"
-                                "  SELECT tagid FROM main.tagged_images)");
-  sqlite3_step(stmt);
-  const guint id = sqlite3_column_int(stmt, 0);
-  sqlite3_finalize(stmt);
-  _state_t *after = _state_new(id);
+  _identity_t *album = _identity_new(_free_id(), NULL);
+  _state_t *before = _state_new(album), *after = _state_new(album);
   after->tag = tag;
   _add_rows(after, photos);
-  _do(_state_new(id), after);
-  return id;
+  _do(before, after);
+  if(!album->name) *why = "L’album n’a pas pu être créé.";
+  return album->name ? album->id : 0;
 }
 
 gboolean dt_app_album_rename(const guint id,
@@ -529,7 +673,7 @@ gboolean dt_app_album_rename(const guint id,
 void dt_app_album_delete(const guint id)
 {
   _state_t *before = _state_read(id);
-  if(before->tag) _do(before, _state_new(id));
+  if(before->tag) _do(before, _state_new(before->album));
   else _state_free(before);
 }
 
@@ -581,7 +725,7 @@ gboolean dt_app_album_order_end(void)
   if(!_dragged) return FALSE;
   _state_t *before = _dragged;
   _dragged = NULL;
-  _state_t *after = _state_read(before->id);
+  _state_t *after = _state_read(before->album->id);
   gboolean moved = g_hash_table_size(before->rows) == g_hash_table_size(after->rows), other = FALSE;
   GHashTableIter iter;
   gpointer photo, value;
