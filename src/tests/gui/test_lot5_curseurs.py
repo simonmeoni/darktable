@@ -181,8 +181,12 @@ def test_grading_hue(app, check):
 
 def test_optics(app, check):
     # the test photo was taken with a lens that darktable knows
+    values = app.state()["tools"]["reglages"]["reglages"]["values"]
+    check("a raw file starts with both", values["len"] == 1 and values["fra"] == 1, values)
+    start = _export(app, "start")
+    app.send("reglages-set len 0 fra 0")
     base = _export(app, "base")
-    app.send("reglages-set len 1")
+    app.send("reglages-set len 1 fra 0")
     shape = _export(app, "shape")
     app.send("reglages-set len 0 fra 1")
     fringes = _export(app, "fringes")
@@ -190,7 +194,9 @@ def test_optics(app, check):
     check("the lens is corrected", np.abs(shape - base).mean() > 0.002, np.abs(shape - base).mean())
     check("the fringes are removed", np.abs(fringes - base).mean() > 0.0002,
           np.abs(fringes - base).mean())
-    check("both off: the untouched photo", np.array_equal(_export(app, "zero"), base))
+    check("both off: nothing of them is left", np.array_equal(_export(app, "zero"), base))
+    app.send("reglages-set len 1 fra 1")
+    check("both on: the photo of the start", np.array_equal(_export(app, "again"), start))
 
 
 def test_profiles(app, check):

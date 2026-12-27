@@ -43,7 +43,9 @@ def test_open(app, check):
     app.send("show photo")
     app.send("tool reglages")
     values = _values(app)
-    check("all is at zero", all(v == 0 for k, v in values.items() if k != "tmp"), values)
+    check("all is at zero", all(v == 0 for k, v in values.items()
+                                    if k not in ("tmp", "len", "fra")), values)
+    check("the optics are corrected", values["len"] == 1 and values["fra"] == 1)
     check("the temperature is the one of the camera", 4000 < values["tmp"] < 6500, values["tmp"])
     app.capture("neutre")
 
@@ -78,8 +80,11 @@ def test_drag_back_to_the_start(app, check):
         app.send("sleep 0.05")
     app.xdotool("mouseup", 1)
     app.send("sleep 0.5")
-    check("back at the start", _values(app)["exp"] == start,
+    # one pixel away: the slider of the frame does not say when it is on it
+    check("back at the start", abs(_values(app)["exp"] - start) <= 0.05,
           (_values(app)["exp"], start))
+    app.send("reglages-set exp 0")
+    app.send("sleep 0.7")
     app.drag(*_rail(app, "vib", 0.5), *_rail(app, "vib", 0.8))
     vibrance = _values(app)["vib"]
     app.drag(*_rail(app, "exp", 0.5), *_rail(app, "exp", 0.6))

@@ -25,7 +25,8 @@
 G_BEGIN_DECLS
 
 /* the panel "Réglages", in pieces: reglages_panel.c keeps the values shown,
-   reglages_picker.c is the white balance picker. */
+   reglages_curve.c draws the curves, reglages_picker.c is the white balance
+   picker, reglages_auto.c the button "Auto". */
 
 GtkWidget *dt_app_reglages_build(void);
 void dt_app_reglages_photo_changed(const dt_imgid_t imgid);
@@ -39,6 +40,22 @@ void dt_app_reglages_connect_probe(void);
 dt_app_photo_settings_t *dt_app_reglages_state(void);
 void dt_app_reglages_write(const guint32 parts);
 void dt_app_reglages_end(void);
+
+/** the same under a hand that moves: what the photo cannot follow is written a
+ *  little later, with the next moves */
+void dt_app_reglages_move(const guint32 parts);
+
+/** for lot 10: a button at the right of "Auto" and "N&B" */
+void dt_app_reglages_add_action(GtkWidget *button);
+
+/** Lumière and the vibrance from what is on the photo */
+void dt_app_reglages_auto(gpointer data);
+/** it waits for the photo without them; its undo step must stay open */
+gboolean dt_app_reglages_auto_waits(void);
+
+/** the drawing of the curves, with the choice of the channel above */
+GtkWidget *dt_app_curve_new(void);
+void dt_app_curve_redraw(void);
 
 /** waits for a click on something gray, or stops waiting */
 void dt_app_reglages_pick(const gboolean on);

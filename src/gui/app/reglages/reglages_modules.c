@@ -33,6 +33,7 @@
 static struct
 {
   gboolean editing;
+  gboolean recorded;
   guint32 written; // parts whose controls in darktable are to be updated
 } _m;
 
@@ -347,6 +348,13 @@ guint32 dt_app_group_parts(const dt_app_group_t group)
   return parts;
 }
 
+// only before a real change: an undo step that does nothing looks broken
+static void _record(void)
+{
+  if(!_m.recorded) dt_dev_undo_start_record(darktable.develop);
+  _m.recorded = TRUE;
+}
+
 static gboolean _write_part(const dt_app_photo_settings_t *p,
                             const dt_app_part_t part)
 {
@@ -365,6 +373,7 @@ static gboolean _write_part(const dt_app_photo_settings_t *p,
       && memcmp(&untouched.v[DT_APP_SET_GRADE_HUE], &p->s.v[DT_APP_SET_GRADE_HUE],
                 3 * sizeof(double));
     if(neutral && !keep && !hues) return FALSE;
+    _record();
     module = _make(part);
     if(!module) return FALSE;
   }
@@ -394,6 +403,7 @@ static gboolean _write_part(const dt_app_photo_settings_t *p,
     || memcmp(params, module->params, module->params_size);
   if(changed)
   {
+    _record();
     memcpy(module->params, params, module->params_size);
     if(enabled != module->enabled)
     {
@@ -426,8 +436,8 @@ void dt_app_edit_begin(void)
 {
   if(_m.editing || !darktable.develop) return;
   _m.editing = TRUE;
+  _m.recorded = FALSE;
   _m.written = 0;
-  dt_dev_undo_start_record(darktable.develop);
 }
 
 void dt_app_edit_end(void)
@@ -441,7 +451,7 @@ void dt_app_edit_end(void)
     if(module) dt_iop_gui_update(module);
   }
   _m.editing = FALSE;
-  dt_dev_undo_end_record(darktable.develop);
+  if(_m.recorded) dt_dev_undo_end_record(darktable.develop);
 }
 
 gboolean dt_app_editing(void)
