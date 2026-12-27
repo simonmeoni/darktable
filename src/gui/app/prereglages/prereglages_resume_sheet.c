@@ -21,6 +21,7 @@
 #include "common/atomic.h"
 #include "control/control.h"
 #include "control/jobs.h"
+#include "control/signal.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/importer/importer_job.h"
 #include "gui/app/importer/importer_scan.h"
@@ -45,6 +46,7 @@ static struct
   GtkWidget *choose, *busy, *bar, *busy_text, *result, *totals, *said;
   GtkWidget *missing_title, *missing, *photos, *before, *after, *place, *see;
   gboolean running;
+  char *folder;      // while it runs
   gint done, total;
   dt_atomic_int stop;
   guint timer, pill;
@@ -139,10 +141,49 @@ static char *_missing_text(void)
   return g_string_free(text, FALSE);
 }
 
+static void _add_line(GString *text,
+                      char *line)
+{
+  g_string_append_printf(text, "%s%s", text->len ? "\n" : "", line);
+  g_free(line);
+}
+
+// what is to be known before the list
+static char *_said_text(void)
+{
+  const _resume_t *last = _s.last;
+  GString *said = g_string_new(NULL);
+  if(last->error) _add_line(said, g_strdup("Ce dossier ne peut pas être lu."));
+  else if(!last->total) _add_line(said, g_strdup("Aucune photo dans ce dossier."));
+  if(last->stopped)
+    _add_line(said, g_strdup_printf("Arrêté : %d photos sur %d. Choisis le même dossier pour continuer.",
+                                    last->photos->len, last->total));
+  if(last->unread)
+    _add_line(said, g_strdup_printf("%d fichiers ou dossiers n’ont pas pu être lus.", last->unread));
+  int unwritten = 0;
+  for(guint i = 0; i < last->photos->len; i++)
+    unwritten += ((const dt_app_resumed_t *)g_ptr_array_index(last->photos, i))->unwritten;
+  if(unwritten)
+    _add_line(said, g_strdup_printf
+      ("%d photo%s : les réglages sont dans la bibliothèque, mais n’ont pas pu être écrits à côté "
+       "(dossier protégé ou disque plein).", unwritten, unwritten > 1 ? "s" : ""));
+  const int known = _count(DT_APP_RESUME_KNOWN);
+  if(known)
+    _add_line(said, g_strdup_printf
+      (known > 1 ? "%d photos déjà réglées ici : leurs réglages sont gardés, ceux de Lightroom ne sont pas repris."
+       : "%d photo déjà réglée ici : ses réglages sont gardés, ceux de Lightroom ne sont pas repris.", known));
+  return g_string_free(said, FALSE);
+}
+
 static void _see_photo(gpointer data)
 {
   const dt_app_resumed_t *photo = data;
   if(photo->t) dt_app_report_open(photo->name, photo->t, NULL, "reprise");
+}
+
+static gboolean _has_failed(const dt_app_resumed_t *photo)
+{
+  return photo->status == DT_APP_RESUME_REFUSED || photo->status == DT_APP_RESUME_NO_SETTINGS_READ;
 }
 
 static void _show_page(void)
@@ -153,18 +194,14 @@ static void _show_page(void)
   for(guint i = _s.page * PAGE; i < end; i++)
   {
     dt_app_resumed_t *photo = g_ptr_array_index(_s.last->photos, i);
-    char *note = photo->status == DT_APP_RESUME_DONE ? dt_app_report_summary(photo->t)
-      : g_strdup(photo->status == DT_APP_RESUME_PLAIN ? "aucun réglage de Lightroom"
-                 : photo->status == DT_APP_RESUME_KNOWN ? "déjà là, ses réglages sont gardés"
-                 : photo->why);
+    char *note = photo->t ? dt_app_report_summary(photo->t) : g_strdup(photo->why);
     GtkWidget *row = dt_app_preset_row_new(photo->name, note, _see_photo, photo);
     g_free(note);
-    if(photo->status >= DT_APP_RESUME_NO_SETTINGS_READ) dt_gui_add_class(row, "app-resume-failed");
+    if(_has_failed(photo)) dt_gui_add_class(row, "app-resume-failed");
     char *name = g_strdup_printf("app-reprise-%d", i);
     gtk_widget_set_name(row, name);
     g_free(name);
-    gtk_widget_set_sensitive(row, photo->status != DT_APP_RESUME_PLAIN
-                                  && photo->status != DT_APP_RESUME_KNOWN);
+    gtk_widget_set_sensitive(row, photo->t || _has_failed(photo));
     dt_gui_box_add(_s.photos, row);
   }
   char *text = g_strdup_printf("%d à %d sur %d", n ? _s.page * PAGE + 1 : 0, end, n);
@@ -192,24 +229,17 @@ static void _update(void)
 
   dt_app_box_clear(_s.totals);
   _add_total(_count(DT_APP_RESUME_DONE), "photo avec ses réglages", "photos avec leurs réglages");
-  _add_total(_count(DT_APP_RESUME_PLAIN) + _count(DT_APP_RESUME_KNOWN), "sans réglage à reprendre",
+  _add_total(_count(DT_APP_RESUME_PLAIN) + _count(DT_APP_RESUME_KNOWN)
+             + _count(DT_APP_RESUME_APPLIED) + _count(DT_APP_RESUME_NOT_LOOKED), "sans réglage à reprendre",
              "sans réglage à reprendre");
   _add_total(_count(DT_APP_RESUME_REFUSED) + _count(DT_APP_RESUME_NO_SETTINGS_READ), "en échec",
              "en échec");
   _add_total(_s.last->albums, "album", "albums");
   gtk_widget_show_all(_s.totals);
-  GString *said = g_string_new(NULL);
-  if(_s.last->error) g_string_append(said, "Ce dossier ne peut pas être lu.");
-  else if(!_s.last->total) g_string_append(said, "Aucune photo dans ce dossier.");
-  if(_s.last->stopped)
-    g_string_append_printf(said, "Arrêté : %d photos sur %d. Choisis le même dossier pour continuer.",
-                           _s.last->photos->len, _s.last->total);
-  if(_s.last->unread)
-    g_string_append_printf(said, "%s%d fichiers ou dossiers n’ont pas pu être lus.",
-                           said->len ? "\n" : "", _s.last->unread);
-  gtk_label_set_text(GTK_LABEL(_s.said), said->str);
-  gtk_widget_set_visible(_s.said, said->len > 0);
-  g_string_free(said, TRUE);
+  char *said = _said_text();
+  gtk_label_set_text(GTK_LABEL(_s.said), said);
+  gtk_widget_set_visible(_s.said, said[0]);
+  g_free(said);
   char *missing = _missing_text();
   gtk_label_set_text(GTK_LABEL(_s.missing), missing);
   gtk_widget_set_visible(_s.missing_title, missing[0]);
@@ -231,10 +261,30 @@ static void _open_sheet(gpointer data)
   dt_app_sheet_open("reprise", NULL);
 }
 
+// darktable says for each photo of a protected folder that it cannot write
+// there: the report does, once
+static void _hide_messages(gpointer instance,
+                           gpointer data)
+{
+  dt_control_t *dc = darktable.control;
+  char *folder = g_markup_escape_text(_s.folder, -1);
+  dt_pthread_mutex_lock(&dc->log_mutex);
+  gboolean ours = dc->log_ack != dc->log_pos;
+  for(int i = MAX(dc->log_ack, dc->log_pos - (DT_CTL_LOG_SIZE - 1)); i < dc->log_pos; i++)
+    ours &= strstr(dc->log_message[i & (DT_CTL_LOG_SIZE - 1)], folder) != NULL;
+  dt_pthread_mutex_unlock(&dc->log_mutex);
+  g_free(folder);
+  if(ours) dt_control_log_ack_all();
+}
+
 static gboolean _finished(gpointer data)
 {
   _resume_t *resume = data;
   _s.running = FALSE;
+  _hide_messages(NULL, NULL);
+  DT_CONTROL_SIGNAL_DISCONNECT(_hide_messages, &_s);
+  g_free(_s.folder);
+  _s.folder = NULL;
   if(_s.timer) g_source_remove(_s.timer);
   _s.timer = 0;
   if(_s.pill) dt_app_progress_end(_s.pill);
@@ -272,6 +322,7 @@ static int32_t _run(dt_job_t *job)
   }
   dt_app_preset_record(run);
   dt_app_preset_forget(run);
+  dt_app_resume_settle(resume->photos);
   resume->albums = g_hash_table_size(albums);
   g_hash_table_destroy(albums);
   dt_app_scan_free(scan);
@@ -319,6 +370,8 @@ static void _start(char *folder)
   resume->folder = folder;
   resume->photos = g_ptr_array_new_with_free_func(dt_app_resumed_free);
   _s.running = TRUE;
+  _s.folder = g_strdup(folder);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_CONTROL_LOG_REDRAW, _hide_messages, &_s);
   _s.done = _s.total = 0;
   dt_atomic_set_int(&_s.stop, FALSE);
   _s.timer = g_timeout_add(200, _tell, NULL);
@@ -460,7 +513,8 @@ static void _probe(const char *argument,
     dt_app_sheet_open("reprise", NULL);
     _start(g_strdup(argument));
   }
-  g_string_append_printf(answer, "{\"running\":%s", _s.running ? "true" : "false");
+  g_string_append_printf(answer, "{\"running\":%s,\"darktable\":%s", _s.running ? "true" : "false",
+                         gtk_widget_get_visible(dt_ui_log_msg(darktable.gui->ui)) ? "true" : "false");
   if(!_s.running && _s.last)
   {
     g_string_append_printf(answer, ",\"albums\":%d,\"total\":%d,\"photos\":[", _s.last->albums,
@@ -474,12 +528,21 @@ static void _probe(const char *argument,
                              photo->t ? dt_app_translation_count(photo->t, DT_APP_VERDICT_NEAR) : 0,
                              photo->t ? dt_app_translation_count(photo->t, DT_APP_VERDICT_LEFT) : 0);
       dt_app_probe_string(answer, photo->name);
+      if(photo->why)
+      {
+        g_string_append(answer, ",\"note\":");
+        dt_app_probe_string(answer, photo->why);
+      }
       g_string_append_c(answer, '}');
     }
     char *missing = _missing_text();
     g_string_append(answer, "],\"missing\":");
     dt_app_probe_string(answer, missing);
     g_free(missing);
+    char *said = _said_text();
+    g_string_append(answer, ",\"said\":");
+    dt_app_probe_string(answer, said);
+    g_free(said);
   }
   g_string_append_c(answer, '}');
 }

@@ -851,6 +851,8 @@ dt_app_lr_file_t *dt_app_lr_read_inside(const char *path,
       data = _jpeg_packet(f, &size);
     else if(!memcmp(d, "II", 2) || !memcmp(d, "MM", 2))
       data = _tiff_packet(f, (guint32)MIN(info.st_size, G_MAXINT32), &size);
+    else
+      *error = DT_APP_LR_NOT_LOOKED;
   }
   fclose(f);
   if(!data) return NULL;
@@ -873,6 +875,7 @@ const char *dt_app_lr_error_text(const dt_app_lr_error_t error)
     case DT_APP_LR_FORBIDDEN:   return "contenu interdit dans un preset";
     case DT_APP_LR_NO_SETTINGS: return "aucun réglage dedans";
     case DT_APP_LR_NOT_WRITTEN: return "copie impossible, le disque est peut-être plein";
+    case DT_APP_LR_NOT_LOOKED:  return "réglages dans la photo non lus pour ce format";
     default:                    return "fichier illisible";
   }
 }

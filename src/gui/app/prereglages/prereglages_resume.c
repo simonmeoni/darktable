@@ -20,13 +20,15 @@
 
 #include "common/database.h"
 #include "common/debug.h"
+#include "common/film.h"
 #include "common/image_cache.h"
+#include "common/tags.h"
 #include "develop/lightroom.h"
-#include "gui/app/importer/importer_job.h"
 #include "gui/app/importer/importer_names.h"
 #include "gui/app/prereglages/prereglages_apply.h"
 #include "imageio/imageio_common.h"
 
+#include <glib/gstdio.h>
 #include <math.h>
 #include <string.h>
 
@@ -67,28 +69,24 @@ static gboolean _is_foreign(const char *path)
   return !ours;
 }
 
-gboolean dt_app_resume_is_taken(const char *path)
+// "a.cr2.xmp" and, for the versions, "a_01.cr2.xmp", in any case: that is how a
+// Mac sees them
+static GPtrArray *_own_files(const char *path)
 {
+  GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
   char *folder = g_path_get_dirname(path), *name = g_path_get_basename(path);
   const char *dot = strrchr(name, '.');
   GDir *dir = dot ? g_dir_open(folder, 0, NULL) : NULL;
-  gboolean taken = FALSE;
   if(dir)
   {
-    // "a.cr2.xmp" and, for the versions, "a_01.cr2.xmp", in any case: that is
-    // how a Mac sees them
     char *stem = g_strndup(name, dot - name);
     char *stem_text = g_regex_escape_string(stem, -1), *end = g_regex_escape_string(dot, -1);
     char *pattern = g_strdup_printf("^%s(_[0-9]+)?%s\\.xmp$", stem_text, end);
     GRegex *regex = g_regex_new(pattern, G_REGEX_CASELESS | G_REGEX_RAW, 0, NULL);
     const char *other;
-    while(regex && !taken && (other = g_dir_read_name(dir)))
+    while(regex && (other = g_dir_read_name(dir)))
       if(g_regex_match(regex, other, 0, NULL))
-      {
-        char *full = g_build_filename(folder, other, NULL);
-        taken = _is_foreign(full);
-        g_free(full);
-      }
+        g_ptr_array_add(files, g_build_filename(folder, other, NULL));
     if(regex) g_regex_unref(regex);
     g_free(pattern);
     g_free(end);
@@ -98,7 +96,169 @@ gboolean dt_app_resume_is_taken(const char *path)
   }
   g_free(name);
   g_free(folder);
+  return files;
+}
+
+gboolean dt_app_resume_is_taken(const char *path)
+{
+  GPtrArray *files = _own_files(path);
+  gboolean taken = FALSE;
+  for(guint i = 0; i < files->len && !taken; i++) taken = _is_foreign(g_ptr_array_index(files, i));
+  g_ptr_array_unref(files);
   return taken;
+}
+
+/* ---- our own files that stay as they were ---- */
+
+typedef struct _kept_t
+{
+  char *path, *data;
+  gsize size;
+  GFileInfo *info; // its date and its rights
+} _kept_t;
+
+static void _kept_free(gpointer data)
+{
+  _kept_t *kept = data;
+  if(kept->info) g_object_unref(kept->info);
+  g_free(kept->path);
+  g_free(kept->data);
+  g_free(kept);
+}
+
+static GFileInfo *_info(const char *path)
+{
+  GFile *file = g_file_new_for_path(path);
+  GFileInfo *info = g_file_query_info(file, G_FILE_ATTRIBUTE_TIME_MODIFIED ","
+                                      G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC ","
+                                      G_FILE_ATTRIBUTE_UNIX_MODE, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+  g_object_unref(file);
+  return info;
+}
+
+static GPtrArray *_keep_files(const char *path)
+{
+  GPtrArray *all = g_ptr_array_new_with_free_func(_kept_free);
+  GPtrArray *files = _own_files(path);
+  for(guint i = 0; i < files->len; i++)
+  {
+    _kept_t *kept = g_new0(_kept_t, 1);
+    kept->path = g_strdup(g_ptr_array_index(files, i));
+    kept->info = _info(kept->path);
+    if(kept->info && g_file_get_contents(kept->path, &kept->data, &kept->size, NULL))
+      g_ptr_array_add(all, kept);
+    else
+      _kept_free(kept);
+  }
+  g_ptr_array_unref(files);
+  return all;
+}
+
+// TRUE if darktable had written it again
+static gboolean _put_back(const _kept_t *kept)
+{
+  char *now = NULL;
+  gsize size = 0;
+  const gboolean read = g_file_get_contents(kept->path, &now, &size, NULL);
+  const gboolean same = read && size == kept->size && !memcmp(now, kept->data, size);
+  g_free(now);
+  // darktable leaves the file alone if it would write the same
+  if(same) return FALSE;
+  // the new one takes its name in one go
+  if(!g_file_set_contents(kept->path, kept->data, kept->size, NULL)) return FALSE;
+  GFile *file = g_file_new_for_path(kept->path);
+  g_file_set_attributes_from_info(file, kept->info, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+  g_object_unref(file);
+  return TRUE;
+}
+
+/* ---- waiting for darktable ---- */
+
+// darktable dates each .xmp it has written, and only those
+static gboolean _is_written(const dt_imgid_t imgid)
+{
+  sqlite3_stmt *stmt;
+  DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
+                              "SELECT write_timestamp FROM main.images WHERE id = ?1",
+                              -1, &stmt, NULL);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  const gboolean written = sqlite3_step(stmt) != SQLITE_ROW || sqlite3_column_int64(stmt, 0) > 0;
+  sqlite3_finalize(stmt);
+  return written;
+}
+
+static void _set_unwritten(const dt_imgid_t imgid)
+{
+  sqlite3_stmt *stmt;
+  DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
+                              "UPDATE main.images SET write_timestamp = NULL WHERE id = ?1",
+                              -1, &stmt, NULL);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+}
+
+// else there is nothing to wait for
+static gboolean _can_write(const dt_imgid_t imgid)
+{
+  char path[PATH_MAX] = { 0 };
+  dt_image_full_path(imgid, path, sizeof(path), NULL);
+  char *folder = g_path_get_dirname(path);
+  GPtrArray *files = _own_files(path);
+  gboolean good = files->len || !g_access(folder, W_OK);
+  for(guint i = 0; i < files->len; i++) good &= !g_access(g_ptr_array_index(files, i), W_OK);
+  g_ptr_array_unref(files);
+  g_free(folder);
+  return good;
+}
+
+// of the writer of darktable, which sleeps for a second when it has nothing
+#define QUIET 1500000
+#define NO_PROGRESS 5000000
+
+void dt_app_resume_settle(GPtrArray *photos)
+{
+  GPtrArray *waiting = g_ptr_array_new();
+  gboolean keep = FALSE, unwritten = FALSE;
+  for(guint i = 0; i < photos->len; i++)
+  {
+    dt_app_resumed_t *photo = g_ptr_array_index(photos, i);
+    keep |= photo->kept != NULL;
+    if(!photo->t && !photo->kept) continue;
+    if(_can_write(photo->imgid)) g_ptr_array_add(waiting, photo);
+    else unwritten |= photo->unwritten = photo->t != NULL;
+  }
+  gint64 last = g_get_monotonic_time();
+  while(waiting->len && g_get_monotonic_time() - last < NO_PROGRESS)
+  {
+    const guint before = waiting->len;
+    for(guint i = waiting->len; i-- > 0;)
+      if(_is_written(((dt_app_resumed_t *)g_ptr_array_index(waiting, i))->imgid))
+        g_ptr_array_remove_index(waiting, i);
+    if(waiting->len < before) last = g_get_monotonic_time();
+    if(waiting->len) g_usleep(100000);
+  }
+  for(guint i = 0; i < waiting->len; i++)
+  {
+    dt_app_resumed_t *photo = g_ptr_array_index(waiting, i);
+    photo->unwritten = photo->t != NULL;
+  }
+  g_ptr_array_unref(waiting);
+  // it tries all the same, and what it says is to come before the end
+  if(unwritten && !keep) g_usleep(QUIET);
+
+  // a raw that joins its JPEG makes darktable write the JPEG's a second time
+  for(int turn = 0; keep && turn < 5; turn++)
+  {
+    keep = FALSE;
+    g_usleep(QUIET);
+    for(guint i = 0; i < photos->len; i++)
+    {
+      const dt_app_resumed_t *photo = g_ptr_array_index(photos, i);
+      for(guint k = 0; photo->kept && k < photo->kept->len; k++)
+        keep |= _put_back(g_ptr_array_index(photo->kept, k));
+    }
+  }
 }
 
 /* ---- the file of Lightroom ---- */
@@ -286,7 +446,8 @@ static void _run(const char *query,
 
 // TRUE if there are spots
 static gboolean _read_spots(const dt_imgid_t imgid,
-                            dt_develop_t *dev)
+                            dt_develop_t *dev,
+                            const gboolean off)
 {
   if(!dt_lightroom_import(imgid, dev, TRUE)) return FALSE;
   GList *others = NULL; // the last one first
@@ -315,6 +476,9 @@ static gboolean _read_spots(const dt_imgid_t imgid,
   g_list_free(others);
   _run("UPDATE main.history SET multi_name = '' WHERE imgid = ?1 AND multi_name = 'lr import'"
        " AND num >= ?2", imgid, 0);
+  if(off)
+    _run("UPDATE main.history SET enabled = 0 WHERE imgid = ?1 AND operation = 'retouch'"
+         " AND num >= ?2", imgid, 0);
   dt_image_sync_history_end(imgid);
   return spots;
 }
@@ -328,30 +492,19 @@ typedef struct _settings_t
   gboolean beside;
 } _settings_t;
 
-static void _say(dt_app_translation_t *t,
-                 const char *label,
-                 const char *value,
-                 const dt_app_verdict_t verdict,
-                 const char *why)
-{
-  dt_app_report_line_t *line = g_new0(dt_app_report_line_t, 1);
-  line->label = g_strdup(label);
-  line->value = g_strdup(value);
-  line->verdict = verdict;
-  line->why = why;
-  g_ptr_array_add(t->lines, line);
-}
-
 static gboolean _put(const dt_imgid_t imgid,
                      gpointer data)
 {
   const _settings_t *settings = data;
   dt_develop_t *dev = dt_app_develop_open(imgid);
   if(!dev) return FALSE;
+  // the .xmp written from here on is the one with the settings
+  _set_unwritten(imgid);
+  const gboolean off = dt_app_lr_is_off(settings->file, "EnableRetouch");
   gboolean spots = FALSE;
   if(settings->beside)
   {
-    spots = _read_spots(imgid, dev);
+    spots = _read_spots(imgid, dev, off);
     dt_app_develop_close(dev);
     dev = dt_app_develop_open(imgid);
     if(!dev) return TRUE;
@@ -366,21 +519,21 @@ static gboolean _put(const dt_imgid_t imgid,
   {
     const dt_app_lr_entry_t *angle = dt_app_lr_entry(settings->file, "CropAngle");
     char *value = angle && g_ascii_strtod(angle->value, NULL) != 0.0
-      ? g_strdup_printf("%s°", angle->value) : g_strdup("Oui");
-    _say(settings->t, "Recadrage", value, framed ? DT_APP_VERDICT_NEAR : DT_APP_VERDICT_LEFT,
+      ? g_strdelimit(g_strdup_printf("%s°", angle->value), ".", ',') : g_strdup("Oui");
+    dt_app_translation_say(settings->t, "Recadrage", value, framed ? DT_APP_VERDICT_NEAR : DT_APP_VERDICT_LEFT,
          framed ? "Même cadre ; à vérifier si l’objectif est corrigé" : "Cadre illisible");
     g_free(value);
   }
   static const char *const names[] = { "RetouchInfo", "RetouchAreas" };
-  for(int i = 0; i < G_N_ELEMENTS(names); i++)
+  for(int i = 0; i < G_N_ELEMENTS(names) && !off; i++)
   {
     entry = dt_app_lr_entry(settings->file, names[i]);
     if(!entry || !entry->value[0] || entry->value[0] == '0') continue;
     if(spots)
-      _say(settings->t, "Taches retirées", entry->value, DT_APP_VERDICT_NEAR,
+      dt_app_translation_say(settings->t, "Taches retirées", entry->value, DT_APP_VERDICT_NEAR,
            "Ronds et traits simples repris ; l’effacement récent est à refaire");
     else
-      _say(settings->t, "Taches retirées", entry->value, DT_APP_VERDICT_LEFT,
+      dt_app_translation_say(settings->t, "Taches retirées", entry->value, DT_APP_VERDICT_LEFT,
            "À refaire avec l’outil Retouche");
     break;
   }
@@ -397,6 +550,50 @@ static void _set_read(const dt_imgid_t imgid)
   dt_image_cache_write_release(image, DT_IMAGE_CACHE_SAFE);
 }
 
+// not those that darktable gives to any photo it opens
+static gboolean _has_own_settings(const dt_imgid_t imgid)
+{
+  sqlite3_stmt *stmt;
+  DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
+                              "SELECT 1 FROM main.history AS h JOIN main.images AS i ON i.id = h.imgid"
+                              " WHERE h.imgid = ?1 AND h.num < i.history_end", -1, &stmt, NULL);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  const gboolean some = sqlite3_step(stmt) == SQLITE_ROW;
+  sqlite3_finalize(stmt);
+  return some && dt_image_altered(imgid);
+}
+
+// not dt_app_import_add(), that has the .xmp written again in any case
+static dt_imgid_t _add(const char *path,
+                       const char *album)
+{
+  dt_imgid_t imgid = dt_image_get_id_full_path(path);
+  if(!dt_is_valid_imgid(imgid))
+  {
+    char *folder = g_path_get_dirname(path);
+    dt_film_t film;
+    dt_film_init(&film);
+    const dt_filmid_t filmid = dt_film_new(&film, folder);
+    dt_film_cleanup(&film);
+    g_free(folder);
+    if(dt_is_valid_filmid(filmid)) imgid = dt_image_import(filmid, path, TRUE, FALSE);
+  }
+  if(!dt_is_valid_imgid(imgid) || !album) return imgid;
+  char *tag = g_strconcat("albums|", album, NULL);
+  guint id = 0;
+  if(dt_tag_new(tag, &id)) dt_tag_attach(id, imgid, FALSE, FALSE);
+  g_free(tag);
+  return imgid;
+}
+
+static gboolean _is(const dt_app_lr_file_t *file,
+                    const char *name,
+                    const char *value)
+{
+  const dt_app_lr_entry_t *entry = dt_app_lr_entry(file, name);
+  return entry && !g_ascii_strcasecmp(entry->value, value);
+}
+
 dt_app_resumed_t *dt_app_resume_photo(const char *path,
                                       const char *album,
                                       dt_app_preset_run_t **run)
@@ -410,28 +607,50 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
     return resumed;
   }
   const gboolean known = dt_is_valid_imgid(dt_image_get_id_full_path(path));
-  if(!dt_app_import_add(path, NULL, album, NULL, NULL))
+  GPtrArray *own = known ? NULL : _keep_files(path);
+  const dt_imgid_t imgid = resumed->imgid = _add(path, album);
+  if(!dt_is_valid_imgid(imgid))
   {
+    if(own) g_ptr_array_unref(own);
     resumed->status = DT_APP_RESUME_REFUSED;
     resumed->why = "impossible à ouvrir";
     return resumed;
   }
-  if(known)
+  if(_has_own_settings(imgid))
   {
     resumed->status = DT_APP_RESUME_KNOWN;
+    resumed->why = "déjà réglée ici, ses réglages sont gardés";
+    if(own && own->len) resumed->kept = own;
+    else if(own) g_ptr_array_unref(own);
     return resumed;
   }
-  const dt_imgid_t imgid = dt_image_get_id_full_path(path);
+  if(own) g_ptr_array_unref(own);
   _set_read(imgid);
 
   _settings_t settings = { 0 };
   dt_app_lr_error_t error = DT_APP_LR_OK;
   dt_app_lr_file_t *file = _read_settings(path, imgid, &settings.beside, &error);
+  if(file && (_is(file, "AlreadyApplied", "True") || _is(file, "HasSettings", "False")))
+  {
+    const gboolean applied = _is(file, "AlreadyApplied", "True");
+    resumed->status = applied ? DT_APP_RESUME_APPLIED : DT_APP_RESUME_PLAIN;
+    resumed->why = applied ? "réglages déjà appliqués dans le fichier, rien à ajouter"
+      : "aucun réglage de Lightroom";
+    dt_app_lr_file_free(file);
+    return resumed;
+  }
   if(!file)
   {
+    const char *dot = strrchr(path, '.');
+    // Lightroom writes nothing in a raw, but for the DNG
+    if(error == DT_APP_LR_NOT_LOOKED && dt_imageio_is_raw_by_extension(dot + 1))
+      error = DT_APP_LR_NO_SETTINGS;
     resumed->status = error == DT_APP_LR_NO_SETTINGS || error == DT_APP_LR_EMPTY
-      ? DT_APP_RESUME_PLAIN : DT_APP_RESUME_NO_SETTINGS_READ;
-    if(resumed->status != DT_APP_RESUME_PLAIN) resumed->why = "réglages de Lightroom illisibles";
+      ? DT_APP_RESUME_PLAIN
+      : error == DT_APP_LR_NOT_LOOKED ? DT_APP_RESUME_NOT_LOOKED : DT_APP_RESUME_NO_SETTINGS_READ;
+    resumed->why = resumed->status == DT_APP_RESUME_PLAIN ? "aucun réglage de Lightroom"
+      : resumed->status == DT_APP_RESUME_NOT_LOOKED ? dt_app_lr_error_text(error)
+      : "réglages de Lightroom illisibles";
     return resumed;
   }
   settings.file = file;
@@ -454,6 +673,7 @@ void dt_app_resumed_free(gpointer data)
   if(!resumed) return;
   g_free(resumed->name);
   if(resumed->t) dt_app_translation_free(resumed->t);
+  if(resumed->kept) g_ptr_array_unref(resumed->kept);
   g_free(resumed);
 }
 

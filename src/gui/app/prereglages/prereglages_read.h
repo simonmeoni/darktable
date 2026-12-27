@@ -63,7 +63,8 @@ typedef enum dt_app_lr_error_t
   DT_APP_LR_DAMAGED,
   DT_APP_LR_FORBIDDEN,  // it holds what such a file never does: entities, code
   DT_APP_LR_NO_SETTINGS, // a good file, of something else
-  DT_APP_LR_NOT_WRITTEN  // our copy of it could not be made
+  DT_APP_LR_NOT_WRITTEN, // our copy of it could not be made
+  DT_APP_LR_NOT_LOOKED   // a photo of a kind whose inside is not read here
 } dt_app_lr_error_t;
 
 /** a preset: 4 MB at most */
@@ -84,7 +85,8 @@ dt_app_lr_file_t *dt_app_lr_read(const char *path,
                                  dt_app_lr_error_t *error);
 
 /** the settings inside a photo: JPEG, TIFF, DNG and the raws made as a TIFF.
- *  DT_APP_LR_NO_SETTINGS if there are none. */
+ *  DT_APP_LR_NO_SETTINGS if there are none, DT_APP_LR_NOT_LOOKED for the other
+ *  kinds. */
 dt_app_lr_file_t *dt_app_lr_read_inside(const char *path,
                                         dt_app_lr_error_t *error);
 

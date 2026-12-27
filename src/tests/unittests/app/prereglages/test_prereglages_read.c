@@ -314,6 +314,10 @@ static void test_inside(void **state)
     }
   }
   g_byte_array_free(a, TRUE);
+
+  g_file_set_contents(path, "\x89PNG\r\n\x1a\n", 8, NULL);
+  assert_null(dt_app_lr_read_inside(path, &error));
+  assert_int_equal(error, DT_APP_LR_NOT_LOOKED);
   g_unlink(path);
   g_free(path);
 }

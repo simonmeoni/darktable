@@ -31,17 +31,22 @@ typedef enum dt_app_resume_status_t
 {
   DT_APP_RESUME_DONE = 0,
   DT_APP_RESUME_PLAIN,   // it came, and Lightroom left no settings for it
-  DT_APP_RESUME_KNOWN,   // it was in the library: its settings are kept
+  DT_APP_RESUME_KNOWN,   // it has settings of ours: they are kept, and its .xmp
   DT_APP_RESUME_NO_SETTINGS_READ, // it came, its settings are damaged
   DT_APP_RESUME_REFUSED,
+  DT_APP_RESUME_APPLIED, // it came, Lightroom has put its settings in the pixels
+  DT_APP_RESUME_NOT_LOOKED, // it came, what may be inside is not read for this kind
 } dt_app_resume_status_t;
 
 typedef struct dt_app_resumed_t
 {
   char *name;
   dt_app_resume_status_t status;
-  const char *why;           // for the last two
+  const char *why;           // if there is no t
   dt_app_translation_t *t;   // of the first one, for the report
+  dt_imgid_t imgid;
+  gboolean unwritten;        // its settings are in the library only
+  GPtrArray *kept;           // our .xmp files that are to stay as they were
 } dt_app_resumed_t;
 
 /** adds a photo to the library where it is, in an album, with the settings
@@ -49,6 +54,11 @@ typedef struct dt_app_resumed_t
 dt_app_resumed_t *dt_app_resume_photo(const char *path,
                                       const char *album,
                                       dt_app_preset_run_t **run);
+
+/** darktable writes the .xmp files after the photos are added, by itself: waits
+ *  for it, puts back the files that were to stay as they were, and finds the
+ *  photos whose own could not be written. photos: dt_app_resumed_t. */
+void dt_app_resume_settle(GPtrArray *photos);
 
 void dt_app_resumed_free(gpointer resumed);
 
