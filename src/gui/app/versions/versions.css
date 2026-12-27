@@ -1,0 +1,55 @@
+#app .app-versions .app-version
+{
+  border-radius: 7px;
+}
+
+#app .app-versions .app-version:hover
+{
+  background-color: @app_hover;
+}
+
+#app .app-versions .app-version-back
+{
+  background: none;
+  border: none;
+  border-radius: 7px;
+  padding: 6px;
+}
+
+#app .app-versions entry
+{
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: @app_text;
+  min-height: 20px;
+  padding: 5px 6px;
+}
+
+#app .app-versions entry:focus
+{
+  background-color: @app_card;
+}
+
+#app .app-versions .app-step
+{
+  background: none;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 8px;
+}
+
+#app .app-versions .app-step:hover
+{
+  background-color: @app_hover;
+}
+
+#app .app-versions .app-step.app-here
+{
+  background-color: @app_card;
+}
+
+#app .app-versions .app-step .app-muted
+{
+  font-size: 12px;
+}
