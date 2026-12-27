@@ -137,6 +137,36 @@ def test_leaving_a_value(app, check):
     app.send("ready")
 
 
+def test_tab_from_value_to_value(app, check):
+    app.send("reglages-set exp 0 con 0 hl 0")
+    app.send("ready")
+    app.send("sleep 0.7")
+    stars = app.state()["stars"]
+    x, y, width, _ = app.where("app-reglages-exp")
+    app.click(x + width - 14, y + 10)
+    app.send("sleep 0.3")
+    # typed in one go, the digits are the ratings of the photo elsewhere
+    app.xdotool("key", "ctrl+a", "1", "Tab", "2", "0", "Tab", "3", "0", "shift+Tab", "4", "0",
+                "Return")
+    app.send("ready")
+    values = _state(app)["values"]
+    check.equal("one value after the other, and back",
+                [values["exp"], values["con"], values["hl"]], [1, 40, 30])
+    check.equal("no rating", app.state()["stars"], stars)
+
+    # before the first one comes the last one that is seen
+    app.click(x + width - 14, y + 10)
+    app.send("sleep 0.3")
+    app.key("shift+Tab")
+    check.equal("still in a value", app.state()["focus"], "GtkEntry")
+    app.key("Tab")
+    app.xdotool("key", "2", "Return")
+    app.send("ready")
+    check.equal("round and back", _state(app)["values"]["exp"], 2)
+    app.send("reglages-set exp 0 con 0 hl 0")
+    app.send("ready")
+
+
 def test_eye(app, check):
     before = _photo(app, "avant")
     app.send("reglages-set exp 1 sh 40 tmp 8000 sat 50")
