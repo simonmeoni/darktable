@@ -43,6 +43,11 @@ gboolean dt_app_export_check(const char *path,
                              const char *checksum,
                              char **detail);
 
+/** FALSE only when it is sure that a file written by darktable without the
+ *  place does not say it all the same: darktable goes on when it could not
+ *  write the metadata again, and the place is then still there */
+gboolean dt_app_export_may_say_place(const char *path);
+
 /** title and author may be NULL. FALSE if the file could not be written. */
 gboolean dt_app_export_sign(const char *path,
                             const dt_app_export_format_t format,

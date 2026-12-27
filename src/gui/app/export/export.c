@@ -66,7 +66,7 @@ static struct
   char *first;         // file name of the first one
   char *folder;        // path; NULL when what is written cannot be one
   gboolean setting;    // the widgets are being filled, nobody chose
-  GtkWidget *presets, *format, *size_list, *size_entry, *color_list, *icc, *icc_text, *sharpen,
+  GtkWidget *presets, *format, *size_list, *size_entry, *color_list, *icc, *icc_text, *icc_problem, *sharpen,
     *border_field, *border, *metadata_field, *metadata, *xmp, *pattern, *folder_entry, *number,
     *example, *problem, *go;
 } _s;
@@ -288,6 +288,7 @@ static void _fill(void)
   dt_app_check_set(_s.xmp, s->xmp);
   dt_app_check_set(_s.number, s->number);
   gtk_entry_set_text(GTK_ENTRY(_s.pattern), s->pattern);
+  _show_text(_s.icc_problem, NULL);
   _show_parts();
   _s.setting = FALSE;
   _update();
@@ -336,7 +337,7 @@ static gboolean _choose_icc(void)
   const char *why = NULL;
   char *name = dt_app_export_icc_add(path, &why);
   if(name) dt_conf_set_string(PAPER_ICC, name);
-  else dt_app_message(why, TRUE, NULL, NULL, NULL);
+  _show_text(_s.icc_problem, why);
   const gboolean ok = name != NULL;
   g_free(name);
   g_free(path);
@@ -353,6 +354,7 @@ static void _color_chosen(const int index,
     return;
   }
   _s.color = index;
+  _show_text(_s.icc_problem, NULL);
   _set_color(&_s.settings, index);
   _show_parts();
   _update();
@@ -511,6 +513,7 @@ static GtkWidget *_build(void)
   gtk_entry_set_text(GTK_ENTRY(_s.size_entry), "60 × 40 cm à 300 dpi");
   _s.color_list = _list_new(_colors, COLORS, _color_chosen, "app-exporter-color");
   _s.icc_text = _wrapped_new("app-exporter-icc-text", DT_APP_TEXT_MUTED);
+  _s.icc_problem = _wrapped_new("app-exporter-icc-problem", DT_APP_TEXT_ATTENTION);
   _s.icc = _named(dt_app_button_new("Changer de profil…", _icc_change, NULL), "app-exporter-icc");
   gtk_widget_set_hexpand(_s.icc, FALSE);
   gtk_widget_set_halign(_s.icc, GTK_ALIGN_START);
@@ -518,7 +521,8 @@ static GtkWidget *_build(void)
                          "app-exporter-sharpen");
   GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   dt_gui_box_add(left, _field_new("Format", _s.format), _field_new("Taille", _s.size_list),
-                 _s.size_entry, _field_new("Couleur", _s.color_list), _s.icc_text, _s.icc,
+                 _s.size_entry, _field_new("Couleur", _s.color_list), _s.icc_problem,
+                 _s.icc_text, _s.icc,
                  _field_new("Netteté de sortie", _s.sharpen));
 
   _s.border = _list_new(_borders, G_N_ELEMENTS(_borders), _border_chosen, "app-exporter-border");
@@ -526,8 +530,9 @@ static GtkWidget *_build(void)
   _s.metadata = _list_new(_metadata, G_N_ELEMENTS(_metadata), _metadata_chosen,
                           "app-exporter-metadata");
   _s.metadata_field = _field_new("Métadonnées", _s.metadata);
-  dt_gui_box_add(_s.metadata_field,
-                 dt_app_text_new("Le lieu de prise de vue est retiré.", DT_APP_TEXT_MUTED));
+  GtkWidget *place = _wrapped_new("app-exporter-place", DT_APP_TEXT_MUTED);
+  gtk_label_set_text(GTK_LABEL(place), "Le lieu de prise de vue est retiré.");
+  dt_gui_box_add(_s.metadata_field, place);
   _s.xmp = _named(dt_app_check_new("Joindre les réglages (.xmp)", TRUE, _xmp_toggled, NULL),
                   "app-exporter-xmp");
   _s.pattern = _entry_new("app-exporter-name", G_CALLBACK(_pattern_edited));
@@ -553,8 +558,8 @@ static GtkWidget *_build(void)
   dt_gui_box_add(all, _s.presets, columns);
   // the frame shows everything once: these come and go
   gtk_widget_show_all(all);
-  GtkWidget *const parts[] = { _s.size_entry, _s.icc_text, _s.icc, _s.border_field, _s.metadata_field,
-                               _s.xmp, _s.number, _s.example, _s.problem };
+  GtkWidget *const parts[] = { _s.size_entry, _s.icc_problem, _s.icc_text, _s.icc, _s.border_field,
+                               _s.metadata_field, _s.xmp, _s.number, _s.example, _s.problem };
   for(int i = 0; i < G_N_ELEMENTS(parts); i++) gtk_widget_set_no_show_all(parts[i], TRUE);
   return all;
 }

@@ -148,6 +148,47 @@ gboolean dt_app_export_check(const char *path,
   return !*detail;
 }
 
+/* ---- the place ---- */
+
+static const char *_find(const char *from,
+                         const char *end,
+                         const char *what)
+{
+  const size_t length = strlen(what);
+  for(; from && from + length <= end; from++)
+  {
+    from = memchr(from, what[0], end - from - length + 1);
+    if(!from) return NULL;
+    if(!memcmp(from, what, length)) return from;
+  }
+  return NULL;
+}
+
+gboolean dt_app_export_may_say_place(const char *path)
+{
+  static const char *const words[] =
+    { "GPSL", "GPSA", "GPSI", "GPSD", "GPSP", "LocationCreated", "LocationShown", "photoshop:City",
+      "photoshop:State", "photoshop:Country", "Iptc4xmpCore:Location", "Iptc4xmpCore:CountryCode",
+      "HasExtendedXMP" };
+  GMappedFile *file = g_mapped_file_new(path, FALSE, NULL);
+  if(!file) return TRUE;
+  const char *begin = g_mapped_file_get_contents(file);
+  const char *end = begin + g_mapped_file_get_length(file);
+  // darktable writes the EXIF first, with the place, then all of it again
+  // without, XMP included: no XMP, no second time
+  gboolean may = TRUE;
+  for(const char *xmp = _find(begin, end, "<x:xmpmeta"); xmp; xmp = _find(xmp, end, "<x:xmpmeta"))
+  {
+    const char *last = _find(xmp, end, "</x:xmpmeta>");
+    may = !last;
+    for(int i = 0; i < G_N_ELEMENTS(words) && !may; i++) may = _find(xmp, last, words[i]) != NULL;
+    if(may) break;
+    xmp = last;
+  }
+  g_mapped_file_unref(file);
+  return may;
+}
+
 /* ---- title and author ---- */
 
 static GString *_packet(const char *title,

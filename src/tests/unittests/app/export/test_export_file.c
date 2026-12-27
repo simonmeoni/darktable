@@ -198,6 +198,25 @@ static void _test_killed(void **state)
   g_free(folder);
 }
 
+static gboolean _may_say(const char *text)
+{
+  char *path = _path("metadata");
+  _write(path, text);
+  const gboolean may = dt_app_export_may_say_place(path);
+  g_free(path);
+  return may;
+}
+
+static void _test_place(void **state)
+{
+  assert_true(_may_say("no metadata was written again"));
+  assert_false(_may_say("GPSLatitude in the pixels <x:xmpmeta xmlns:x=\"a\">title</x:xmpmeta> GPSL"));
+  assert_true(_may_say("<x:xmpmeta exif:GPSLatitude=\"1\"></x:xmpmeta>"));
+  assert_true(_may_say("<x:xmpmeta></x:xmpmeta> <x:xmpmeta photoshop:City=\"a\"></x:xmpmeta>"));
+  assert_true(_may_say("<x:xmpmeta without its end"));
+  assert_true(dt_app_export_may_say_place("/nowhere"));
+}
+
 #define W 61
 #define H 40
 
@@ -315,7 +334,7 @@ int main(int argc, char *argv[])
 {
   const struct CMUnitTest tests[] = {
     cmocka_unit_test(_test_names), cmocka_unit_test(_test_refused), cmocka_unit_test(_test_killed),
-    cmocka_unit_test(_test_check), cmocka_unit_test(_test_border), cmocka_unit_test(_test_sharpen),
+    cmocka_unit_test(_test_check), cmocka_unit_test(_test_place), cmocka_unit_test(_test_border), cmocka_unit_test(_test_sharpen),
   };
   return cmocka_run_group_tests(tests, _setup, _teardown);
 }

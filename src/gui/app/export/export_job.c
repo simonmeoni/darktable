@@ -27,6 +27,7 @@
 #include "common/image.h"
 #include "common/image_cache.h"
 #include "common/metadata.h"
+#include "common/mipmap_cache.h"
 #include "common/tags.h"
 #include "control/conf.h"
 #include "control/control.h"
@@ -70,7 +71,7 @@ static GList *_runs = NULL;
 // the last answer, for the message and for the tests
 static struct
 {
-  guint done_message, failed_message;
+  guint done_message;
   char *folder;
   int exported, failed;
   char *text, *problem;
@@ -234,8 +235,25 @@ static const char *const _place[] =
   "Iptc.Application2.LocationCode", "Iptc.Application2.LocationName",
   "Xmp.photoshop.City", "Xmp.photoshop.State", "Xmp.photoshop.Country",
   "Xmp.iptc.Location", "Xmp.iptc.CountryCode",
-  "Xmp.iptcExt.LocationCreated", "Xmp.iptcExt.LocationShown",
 };
+
+// the same in the places of IPTC, several for one photo: what is under a name
+// has to be taken away with it, or darktable cannot write any metadata
+static const char *const _place_parts[] =
+{
+  "", "/Iptc4xmpExt:City", "/Iptc4xmpExt:CountryCode", "/Iptc4xmpExt:CountryName",
+  "/Iptc4xmpExt:ProvinceState", "/Iptc4xmpExt:Sublocation", "/Iptc4xmpExt:WorldRegion",
+  "/Iptc4xmpExt:LocationId", "/Iptc4xmpExt:LocationId[1]", "/Iptc4xmpExt:LocationName",
+  "/Iptc4xmpExt:LocationName[1]", "/Iptc4xmpExt:LocationName[1]/?xml:lang", "/exif:GPSLatitude",
+  "/exif:GPSLongitude", "/exif:GPSAltitude", "/exif:GPSAltitudeRef",
+};
+
+static void _take_away(dt_export_metadata_t *metadata,
+                       char *name)
+{
+  metadata->list = g_list_append(metadata->list, name);
+  metadata->list = g_list_append(metadata->list, g_strdup(""));
+}
 
 static dt_export_metadata_t _metadata(const dt_app_export_settings_t *settings)
 {
@@ -246,11 +264,18 @@ static dt_export_metadata_t _metadata(const dt_app_export_settings_t *settings)
   if(settings->metadata == DT_APP_EXPORT_METADATA_ALL)
     found.flags |= DT_META_GEOTAG | DT_META_HIERARCHICAL_TAG;
   else
-    for(int i = 0; i < G_N_ELEMENTS(_place); i++)
+  {
+    static const char *const kinds[] = { "Created", "Shown" };
+    for(int i = 0; i < G_N_ELEMENTS(_place); i++) _take_away(&found, g_strdup(_place[i]));
+    for(int k = 0; k < G_N_ELEMENTS(kinds); k++)
     {
-      found.list = g_list_append(found.list, g_strdup(_place[i]));
-      found.list = g_list_append(found.list, g_strdup(""));
+      _take_away(&found, g_strdup_printf("Xmp.iptcExt.Location%s", kinds[k]));
+      for(int n = 1; n <= 5; n++)
+        for(int i = 0; i < G_N_ELEMENTS(_place_parts); i++)
+          _take_away(&found, g_strdup_printf("Xmp.iptcExt.Location%s[%d]%s", kinds[k], n,
+                                             _place_parts[i]));
     }
+  }
   if(settings->xmp) found.flags |= DT_META_DT_HISTORY;
   return found;
 }
@@ -385,7 +410,12 @@ static gboolean _export_one(_run_t *run,
 
   char *detail = NULL;
   gboolean ok = _develop(run, photo, path, height > width, index);
-  if(!ok && !_w.called) _fail(photo, "n’a pas pu être développée", NULL);
+  if(!ok && !_w.called)
+  {
+    _fail(photo, "illisible", NULL);
+    // darktable remembers that it could not read it: the file may come back
+    dt_mipmap_cache_evict_at_size(photo->imgid, DT_MIPMAP_FULL);
+  }
   else if(!ok) _fail(photo, "n’a pas pu être écrite", NULL);
   if(ok && s->metadata == DT_APP_EXPORT_METADATA_TITLE)
   {
@@ -395,6 +425,11 @@ static gboolean _export_one(_run_t *run,
     if(!ok) _fail(photo, "n’a pas pu être écrite", NULL);
     g_free(title);
     g_free(author);
+  }
+  if(ok && s->metadata == DT_APP_EXPORT_METADATA_NO_PLACE && dt_app_export_may_say_place(path))
+  {
+    ok = FALSE;
+    _fail(photo, "le lieu n’a pas pu être retiré", NULL);
   }
   if(ok && xmp)
   {
@@ -550,26 +585,64 @@ static _run_t *_rest(const _run_t *run)
   return rest;
 }
 
-static _run_t *_to_retry = NULL;
+typedef struct _retry_t
+{
+  guint message;
+  _run_t *run;
+} _retry_t;
+
+// one for each message about failures that is still on screen: the end of
+// another export must not take it away
+static GList *_retries = NULL;
+
+static void _forget_closed(void)
+{
+  for(GList *l = _retries, *next; l; l = next)
+  {
+    next = g_list_next(l);
+    _retry_t *r = l->data;
+    if(dt_app_message_is_open(r->message)) continue;
+    _run_free(r->run);
+    g_free(r);
+    _retries = g_list_delete_link(_retries, l);
+  }
+}
 
 static void _retry(gpointer data)
 {
-  _run_t *run = _to_retry;
-  _to_retry = NULL;
-  dt_app_message_end(_last.failed_message);
-  if(run) _launch(run);
+  _retry_t *r = data;
+  if(!g_list_find(_retries, r)) return;
+  _retries = g_list_remove(_retries, r);
+  _launch(r->run);
+  g_free(r);
 }
 
+// one line on the screen: all of it is under "Copier le détail"
 static char *_list_of_failures(const _run_t *run,
                                const int failed)
 {
+  const char *why = NULL;
+  gboolean same = TRUE;
+  for(int i = 0; i < run->n; i++)
+  {
+    const char *problem = run->photos[i].problem;
+    if(problem && why && strcmp(problem, why)) same = FALSE;
+    if(problem) why = problem;
+  }
   GString *text = g_string_new(NULL);
+  g_string_printf(text, "%d photo%s non exportée%s", failed, failed > 1 ? "s" : "",
+                  failed > 1 ? "s" : "");
+  if(same) g_string_append_printf(text, " (%s)", why);
+  g_string_append(text, " : ");
+  const int most = same ? NAMES_SHOWN : NAMES_SHOWN - 1;
   int shown = 0;
-  for(int i = 0; i < run->n && shown < NAMES_SHOWN; i++)
-    if(run->photos[i].problem)
-      g_string_append_printf(text, "%s%s (%s)", shown++ ? ", " : "",
-                             run->photos[i].name ? run->photos[i].name : "une photo",
-                             run->photos[i].problem);
+  for(int i = 0; i < run->n && shown < most; i++)
+  {
+    const _photo_t *photo = &run->photos[i];
+    if(!photo->problem) continue;
+    g_string_append_printf(text, "%s%s", shown++ ? ", " : "", photo->name ? photo->name : "sans nom");
+    if(!same) g_string_append_printf(text, " (%s)", photo->problem);
+  }
   if(failed > shown)
     g_string_append_printf(text, " et %d autre%s", failed - shown, failed - shown > 1 ? "s" : "");
   return g_string_free(text, FALSE);
@@ -583,18 +656,16 @@ static gboolean _finished(gpointer data)
   const int done = g_atomic_int_get(&run->done), failed = run->n - done;
   const gboolean stopped = !run->ended && !run->full;
 
-  // one answer at a time on screen
+  // one good news at a time on screen
   dt_app_message_end(_last.done_message);
-  dt_app_message_end(_last.failed_message);
-  _last.done_message = _last.failed_message = 0;
+  _last.done_message = 0;
+  _forget_closed();
   g_clear_pointer(&_last.text, g_free);
   g_clear_pointer(&_last.problem, g_free);
   _last.exported = done;
   _last.failed = failed;
   g_free(_last.folder);
   _last.folder = g_strdup(run->folder);
-  if(_to_retry) _run_free(_to_retry);
-  _to_retry = failed ? _rest(run) : NULL;
 
   if(done || stopped)
   {
@@ -625,12 +696,11 @@ static gboolean _finished(gpointer data)
       g_free(size);
     }
     else
-    {
-      char *list = _list_of_failures(run, failed);
-      _last.problem = g_strdup_printf("%d photo%s non exportée%s : %s", failed, s, s, list);
-      g_free(list);
-    }
-    _last.failed_message = dt_app_error(_last.problem, detail->str, _retry, NULL);
+      _last.problem = _list_of_failures(run, failed);
+    _retry_t *r = g_new0(_retry_t, 1);
+    r->run = _rest(run);
+    r->message = dt_app_error(_last.problem, detail->str, _retry, r);
+    _retries = g_list_append(_retries, r);
     g_string_free(detail, TRUE);
   }
   dt_app_refresh();
