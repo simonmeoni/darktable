@@ -240,6 +240,63 @@ static void _test_labels(void **state)
   assert_string_equal(dt_app_moment_label(&from, &to), "Correction supprimée");
 }
 
+static void _test_numbers(void **state)
+{
+  gboolean picture = FALSE;
+  static const struct { const char *name, *other; int number; gboolean picture; } names[] =
+  {
+    { "scan.png", "scan_01.png", 1, TRUE },
+    { "scan.png", "scan_1.png", 1, TRUE },
+    { "scan.png", "scan_001.png.xmp", 1, FALSE },
+    { "scan.png", "SCAN_01.PNG", 1, TRUE },
+    { "Scan.PNG", "scan_12.png.XMP", 12, FALSE },
+    { "scan.png", "scan_104.png.dtdata", 104, FALSE },
+    { "scan.png", "scan_01.jpg", -1, TRUE },
+    { "scan.png", "scan.png.xmp", -1, FALSE },
+    { "scan.png", "scan_a1.png", -1, TRUE },
+    { "scan.png", "scan_1a.png", -1, TRUE },
+    { "scan.png", "scan_.png", -1, TRUE },
+    { "scan.png", "scan_+1.png", -1, TRUE },
+    { "scan.png", "scan_01_02.png", -1, TRUE },
+    { "scan_01.png", "scan_01_02.png", 2, TRUE },
+    { "scan.png", "scan01.png", -1, TRUE },
+    { "scan.png", "scan_99999999999999999999.png", -1, TRUE },
+    { "scan", "scan_3.xmp", 3, FALSE },
+    { "\u00c9t\u00e9.a.tif", "\u00e9t\u00e9.a_07.TIF", 7, TRUE },
+    { "\u00e9.tif", "e\u0301_07.tif", 7, TRUE },
+  };
+  for(int i = 0; i < G_N_ELEMENTS(names); i++)
+  {
+    print_message("%s %s\n", names[i].name, names[i].other);
+    assert_int_equal(dt_app_version_number(names[i].name, names[i].other, &picture),
+                     names[i].number);
+    assert_int_equal(picture, names[i].picture);
+  }
+}
+
+static void _test_xmp(void **state)
+{
+#define XMP(attributes, elements)                                                         \
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"     \
+  "<rdf:RDF><rdf:Description " attributes ">" elements "</rdf:Description></rdf:RDF></x:xmpmeta>"
+#define IS(xmp, photo)                                                                    \
+  {                                                                                       \
+    char *found = dt_app_version_xmp_of(xmp, strlen(xmp));                                \
+    if(photo) assert_string_equal(found, (const char *)photo);                            \
+    else assert_null(found);                                                              \
+    g_free(found);                                                                        \
+  }
+  IS(XMP("xmpMM:DerivedFrom=\"a &amp; b.png\" darktable:app_version_of=\"0\"", ""), "a & b.png");
+  IS(XMP("", "<xmpMM:DerivedFrom>a.png</xmpMM:DerivedFrom>"
+             "<darktable:app_version_of>0</darktable:app_version_of>"), "a.png");
+  IS(XMP("xmpMM:DerivedFrom=\"a.png\"", ""), NULL);
+  IS(XMP("darktable:app_version_of=\"0\"", ""), NULL);
+  IS("not a .xmp", NULL);
+  IS("", NULL);
+#undef IS
+#undef XMP
+}
+
 int main(int argc, char *argv[])
 {
   const struct CMUnitTest tests[] = {
@@ -250,6 +307,8 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_white_balance_raw_and_tiff),
     cmocka_unit_test(_test_optics_of_another_kind),
     cmocka_unit_test(_test_labels),
+    cmocka_unit_test(_test_numbers),
+    cmocka_unit_test(_test_xmp),
   };
   return cmocka_run_group_tests(tests, _setup, NULL);
 }

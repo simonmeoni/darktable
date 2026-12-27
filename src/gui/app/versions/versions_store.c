@@ -20,26 +20,31 @@
 #include "common/collection.h"
 #include "common/debug.h"
 #include "common/dtdata.h"
+#include "common/exif.h"
 #include "common/grouping.h"
+#include "common/history.h"
 #include "common/history_snapshot.h"
 #include "common/image_cache.h"
 #include "common/metadata.h"
 #include "common/tags.h"
 #include "common/undo.h"
 #include "control/signal.h"
-
-#include <glib/gstdio.h>
+#include "gui/app/versions/versions_files.h"
 
 // "0": of the photo whose version is 0 in darktable. "-0": deleted
 #define MARK "Xmp.darktable.app_version_of"
 #define NAME "Xmp.darktable.version_name"
 #define STARS 7
+// DT_IMAGE_REMOVE, for a query
+#define HIDDEN 256
+G_STATIC_ASSERT(HIDDEN == DT_IMAGE_REMOVE);
 
 static struct
 {
   int mark, name; // their keys in the library
   void (*changed)(void);
   guint check_id;
+  gboolean look; // photos came: one may have the name of the files of a version
 } _v;
 
 /* ---- the library ---- */
@@ -192,6 +197,7 @@ static char *_new_name(const dt_imgid_t photo)
 // in the group and in the albums of the photo
 static dt_imgid_t _new_row(const dt_imgid_t photo)
 {
+  const int number = dt_app_version_number_for(photo);
   // clang-format off
   sqlite3_stmt *stmt = _prepare
     ("INSERT INTO main.images"
@@ -209,9 +215,7 @@ static dt_imgid_t _new_row(const dt_imgid_t photo)
      "        (flags & ~?2) | ?3, output_width, output_height, crop, raw_parameters,"
      "        raw_black, raw_maximum, orientation,"
      "        longitude, latitude, altitude, color_matrix, colorspace,"
-     "        (SELECT MAX(v.version) + 1 FROM main.images AS v"
-     "          WHERE v.film_id = p.film_id AND v.filename = p.filename),"
-     "        0, 0, position, aspect_ratio, exposure_bias, import_timestamp,"
+     "        ?4, 0, 0, position, aspect_ratio, exposure_bias, import_timestamp,"
      "        whitebalance_id, flash_id, exposure_program_id, metering_mode_id, flash_tagvalue"
      " FROM main.images AS p WHERE id = ?1");
   // clang-format on
@@ -219,6 +223,7 @@ static dt_imgid_t _new_row(const dt_imgid_t photo)
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, DT_IMAGE_REJECTED | STARS
                                      | DT_IMAGE_LOCAL_COPY);
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 3, DT_IMAGE_REMOVE);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 4, number);
   const gboolean done = sqlite3_step(stmt) == SQLITE_DONE;
   sqlite3_finalize(stmt);
   if(!done || !sqlite3_changes(dt_database_get(darktable.db))) return NO_IMGID;
@@ -234,14 +239,17 @@ static dt_imgid_t _new_row(const dt_imgid_t photo)
   stmt = _prepare("UPDATE main.images SET group_id = id WHERE id = ?1");
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, version);
   _run(stmt);
-  stmt = _prepare("UPDATE main.images SET max_version ="
-                  " (SELECT version FROM main.images WHERE id = ?2)"
-                  " WHERE film_id = (SELECT film_id FROM main.images WHERE id = ?1)"
-                  "   AND filename = (SELECT filename FROM main.images WHERE id = ?1)");
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, photo);
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, version);
-  _run(stmt);
+  dt_app_version_set_number(version, number);
   return version;
+}
+
+static void _copy_settings(const dt_imgid_t from,
+                           const dt_imgid_t to)
+{
+  int snapshot = 0, history_end = 0;
+  dt_history_snapshot_undo_create(from, &snapshot, &history_end);
+  dt_history_snapshot_restore(from, to, snapshot, history_end);
+  dt_history_snapshot_clear(from, snapshot);
 }
 
 /* ---- undo ---- */
@@ -251,24 +259,6 @@ typedef struct _change_t
   dt_imgid_t version;
   char *mark[2], *name[2]; // before and after
 } _change_t;
-
-// its .xmp, or its masks kept as pictures: never the files of the photo itself,
-// that has the number 0
-static void _remove_file(const dt_imgid_t version,
-                         const char *extension)
-{
-  sqlite3_stmt *stmt = _prepare("SELECT version FROM main.images WHERE id = ?1");
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, version);
-  const int number = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : 0;
-  sqlite3_finalize(stmt);
-  char path[PATH_MAX] = { 0 };
-  gboolean from_cache = FALSE;
-  dt_image_full_path(version, path, sizeof(path), &from_cache);
-  if(number < 1 || !path[0]) return;
-  dt_image_path_append_version_no_db(number, path, sizeof(path));
-  g_strlcat(path, extension, sizeof(path));
-  g_unlink(path);
-}
 
 static void _apply(const _change_t *change,
                    const int side)
@@ -280,9 +270,9 @@ static void _apply(const _change_t *change,
   // without its .xmp a version that was deleted does not come back with an
   // import of the folder
   if(change->mark[side][0] == '-')
-    _remove_file(change->version, ".xmp");
+    dt_app_version_remove_file(change->version, ".xmp");
   else
-    dt_image_write_sidecar_file(change->version);
+    dt_app_version_write_xmp(change->version);
 }
 
 static void _pop(gpointer user_data,
@@ -378,38 +368,136 @@ void dt_app_version_delete(const dt_imgid_t version)
 
 /* ---- in order ---- */
 
-// a version shown again by an import, or by a .xmp that was changed elsewhere;
-// one whose photo left the library: its .xmp stays for the day it comes back
+static GList *_marked(const char *where)
+{
+  // clang-format off
+  char *query = g_strconcat
+    ("SELECT i.id FROM main.images AS i"
+     " JOIN main.meta_data AS m ON m.id = i.id AND m.key = ?1 WHERE ", where, " ORDER BY i.id",
+     NULL);
+  // clang-format on
+  sqlite3_stmt *stmt = _prepare(query);
+  g_free(query);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, _v.mark);
+  return _ids(stmt);
+}
+
+// its photo is not in the library
+#define ALONE "NOT EXISTS (SELECT 1 FROM main.images AS p"                                 \
+              "   WHERE p.film_id = i.film_id AND p.filename = i.filename"                 \
+              "     AND p.version = ABS(CAST(m.value AS INTEGER))"                         \
+              "     AND p.id NOT IN (SELECT id FROM main.meta_data WHERE key = ?1))"
+#define SHOWN "(i.flags & " G_STRINGIFY(HIDDEN) ") = 0"
+
+// a photo that took the .xmp of a version for its own is as it came again
+static void _clean(const dt_imgid_t photo,
+                   const int number)
+{
+  sqlite3_stmt *stmt = _prepare("DELETE FROM main.meta_data WHERE id = ?1 AND key IN (?2, ?3)");
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, photo);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, _v.mark);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 3, _v.name);
+  _run(stmt);
+  dt_app_version_set_number(photo, number);
+  dt_history_delete_on_image_ext(photo, FALSE, TRUE);
+  char path[PATH_MAX] = { 0 };
+  gboolean from_cache = FALSE;
+  dt_image_full_path(photo, path, sizeof(path), &from_cache);
+  dt_image_t *image = dt_image_cache_get(photo, 'w');
+  if(image)
+  {
+    // the date and the place were those of the other photo
+    image->geoloc.longitude = image->geoloc.latitude = image->geoloc.elevation = NAN;
+    dt_exif_read(image, path);
+    dt_image_cache_write_release_info(image, DT_IMAGE_CACHE_RELAXED, "app version clean");
+  }
+  dt_image_write_sidecar_file(photo);
+}
+
+// a photo that has no .xmp: darktable gave it the first one of its versions,
+// with its number
+static void _part(const dt_imgid_t photo)
+{
+  sqlite3_stmt *stmt = _prepare("SELECT version FROM main.images WHERE id = ?1");
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, photo);
+  const int number = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : 0;
+  sqlite3_finalize(stmt);
+  char *mark = _get_text(photo, _v.mark), *name = _get_text(photo, _v.name);
+  stmt = _prepare("SELECT 1 FROM main.images AS i JOIN main.images AS p"
+                  " ON i.film_id = p.film_id AND i.filename = p.filename"
+                  " WHERE p.id = ?1 AND i.id <> p.id AND i.version = p.version");
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, photo);
+  const gboolean known = sqlite3_step(stmt) == SQLITE_ROW;
+  sqlite3_finalize(stmt);
+  dt_database_start_transaction(darktable.db);
+  const dt_imgid_t version = known ? NO_IMGID : _new_row(photo);
+  if(dt_is_valid_imgid(version))
+  {
+    _copy_settings(photo, version);
+    _set_text(version, _v.mark, mark);
+    _set_text(version, _v.name, name ? name : "Version");
+  }
+  if(known || dt_is_valid_imgid(version)) _clean(photo, abs(atoi(mark)));
+  // the .xmp is there already
+  if(dt_is_valid_imgid(version)) dt_app_version_set_number(version, number);
+  dt_database_release_transaction(darktable.db);
+  g_free(mark);
+  g_free(name);
+}
+
 static gboolean _check(gpointer data)
 {
   _v.check_id = 0;
-  // clang-format off
-  sqlite3_stmt *stmt = _prepare("SELECT i.id FROM main.images AS i"
-                                " JOIN main.meta_data AS m ON m.id = i.id AND m.key = ?1"
-                                " WHERE (i.flags & ?2) = 0");
-  // clang-format on
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, _v.mark);
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, DT_IMAGE_REMOVE);
-  GList *shown = _ids(stmt);
+  // photos that read the .xmp of a version: the number of a version is never the
+  // one of its photo
+  GList *took = _marked("i.version = ABS(CAST(m.value AS INTEGER))");
+  if(took || _v.look)
+  {
+    _v.look = FALSE;
+    GList *versions = _marked("i.version <> ABS(CAST(m.value AS INTEGER))");
+    for(const GList *l = versions; l; l = g_list_next(l))
+    {
+      const dt_imgid_t version = GPOINTER_TO_INT(l->data);
+      if(!dt_app_version_is_crowded(version)) continue;
+      dt_app_version_renumber(version);
+      char *mark = _get_text(version, _v.mark);
+      if(mark && mark[0] != '-') dt_app_version_write_xmp(version);
+      g_free(mark);
+    }
+    g_list_free(versions);
+  }
+  for(const GList *l = took; l; l = g_list_next(l))
+  {
+    const dt_image_t *image = dt_image_cache_get(GPOINTER_TO_INT(l->data), 'r');
+    const int number = image ? image->version : 0;
+    dt_image_cache_read_release(image);
+    _clean(GPOINTER_TO_INT(l->data), number);
+  }
+
+  GList *alone = _marked(SHOWN " AND " ALONE
+                         " AND i.id = (SELECT MIN(f.id) FROM main.images AS f"
+                         "   WHERE f.film_id = i.film_id AND f.filename = i.filename)");
+  for(const GList *l = alone; l; l = g_list_next(l)) _part(GPOINTER_TO_INT(l->data));
+
+  // a version shown again by an import, or by a .xmp that was changed elsewhere
+  GList *shown = _marked(SHOWN " AND NOT " ALONE);
   for(const GList *l = shown; l; l = g_list_next(l)) _hide(GPOINTER_TO_INT(l->data));
 
-  // clang-format off
-  stmt = _prepare("SELECT i.id FROM main.images AS i"
-                  " JOIN main.meta_data AS m ON m.id = i.id AND m.key = ?1"
-                  " WHERE NOT EXISTS (SELECT 1 FROM main.images AS p"
-                  "   WHERE p.film_id = i.film_id AND p.filename = i.filename"
-                  "     AND p.version = ABS(CAST(m.value AS INTEGER))"
-                  "     AND p.id NOT IN (SELECT id FROM main.meta_data WHERE key = ?1))");
-  // clang-format on
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, _v.mark);
-  GList *alone = _ids(stmt);
-  for(const GList *l = alone; l; l = g_list_next(l)) dt_image_remove(GPOINTER_TO_INT(l->data));
-  g_list_free(alone);
+  // those whose photo left the library: their .xmp stay for the day it comes
+  // back. Nothing is removed as long as a row of that file is shown
+  GList *left = _marked("NOT " SHOWN " AND " ALONE
+                        " AND NOT EXISTS (SELECT 1 FROM main.images AS f"
+                        "   WHERE f.film_id = i.film_id AND f.filename = i.filename"
+                        "     AND (f.flags & " G_STRINGIFY(HIDDEN) ") = 0)");
+  for(const GList *l = left; l; l = g_list_next(l)) dt_image_remove(GPOINTER_TO_INT(l->data));
 
-  if(shown)
+  if(shown || took || alone)
     dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_RELOAD,
                                DT_COLLECTION_PROP_UNDEF, NULL);
+  g_list_free(left);
   g_list_free(shown);
+  g_list_free(alone);
+  g_list_free(took);
   return G_SOURCE_REMOVE;
 }
 
@@ -422,6 +510,14 @@ static void _removed(gpointer instance,
                      const dt_imgid_t imgid,
                      gpointer data)
 {
+  _check_later();
+}
+
+static void _came(gpointer instance,
+                  const int id,
+                  gpointer data)
+{
+  _v.look = TRUE;
   _check_later();
 }
 
@@ -456,20 +552,22 @@ void dt_app_versions_store_register(void (*changed)(void))
   }
 
   // those deleted in the last session: nothing can bring them back now
-  sqlite3_stmt *stmt =
-    _prepare("SELECT id FROM main.meta_data WHERE key = ?1 AND value LIKE '-%'");
-  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, _v.mark);
-  GList *deleted = _ids(stmt);
+  GList *deleted = _marked("m.value LIKE '-%' AND NOT " SHOWN);
   for(const GList *l = deleted; l; l = g_list_next(l))
   {
-    _remove_file(GPOINTER_TO_INT(l->data), DT_DTDATA_EXT);
+    dt_app_version_remove_file(GPOINTER_TO_INT(l->data), DT_DTDATA_EXT);
     dt_image_remove(GPOINTER_TO_INT(l->data));
   }
   g_list_free(deleted);
 
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_IMAGE_REMOVED, _removed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_COLLECTION_CHANGED, _collected, NULL);
-  _check_later();
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_IMAGE_IMPORT, _came, NULL);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_FILMROLLS_IMPORTED, _came, NULL);
+  // before the folder given at the start is read: darktable would write over the
+  // settings of a version with those of a photo that came since
+  _v.look = TRUE;
+  _check(NULL);
 }
 
 // clang-format off

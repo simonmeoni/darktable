@@ -56,6 +56,18 @@ typedef struct dt_app_moment_t
 const char *dt_app_moment_label(const dt_app_moment_t *before,
                                 const dt_app_moment_t *after);
 
+/** the number that the name other has if darktable takes it for that of a
+ *  duplicate of filename: 1 for scan_01.png, SCAN_001.PNG and scan_1.png.xmp of
+ *  scan.png, -1 if it does not. picture: it is a photo, not a file beside one */
+int dt_app_version_number(const char *filename,
+                          const char *other,
+                          gboolean *picture);
+
+/** the name of the photo that a .xmp is of, if it is a version of ours: a photo
+ *  may have the same .xmp. NULL if not */
+char *dt_app_version_xmp_of(const char *xmp,
+                            const gssize size);
+
 G_END_DECLS
 
 // clang-format off

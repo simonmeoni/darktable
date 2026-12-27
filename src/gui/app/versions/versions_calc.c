@@ -134,6 +134,106 @@ const char *dt_app_moment_label(const dt_app_moment_t *before,
   return dt_app_setting_info(last)->label;
 }
 
+/* ---- the names of the files ---- */
+
+// the disk of a Mac does not tell a capital from a small letter
+static char *_fold(const char *name)
+{
+  char *folded = g_utf8_casefold(name, -1);
+  char *same = g_utf8_normalize(folded, -1, G_NORMALIZE_DEFAULT);
+  if(!same) return folded;
+  g_free(folded);
+  return same;
+}
+
+int dt_app_version_number(const char *filename,
+                          const char *other,
+                          gboolean *picture)
+{
+  static const char *const beside[] = { ".xmp", ".dtdata" };
+  char *name = _fold(filename), *seen = _fold(other);
+  *picture = TRUE;
+  for(int i = 0; i < G_N_ELEMENTS(beside); i++)
+    if(g_str_has_suffix(seen, beside[i]))
+    {
+      seen[strlen(seen) - strlen(beside[i])] = 0;
+      *picture = FALSE;
+      break;
+    }
+  char *end = strrchr(name, '.');
+  char *extension = g_strdup(end ? end : "");
+  if(end) *end = 0;
+  int number = -1;
+  const size_t stem = strlen(name);
+  if(g_str_has_prefix(seen, name) && seen[stem] == '_' && g_ascii_isdigit(seen[stem + 1]))
+  {
+    char *after = NULL;
+    const guint64 n = g_ascii_strtoull(seen + stem + 1, &after, 10);
+    if(!strcmp(after, extension) && n < G_MAXINT) number = n;
+  }
+  g_free(extension);
+  g_free(name);
+  g_free(seen);
+  return number;
+}
+
+typedef struct _xmp_t
+{
+  char *photo, *mark;
+  char **reading; // the text of an element
+} _xmp_t;
+
+static char **_field(_xmp_t *xmp,
+                     const char *name)
+{
+  if(!strcmp(name, "xmpMM:DerivedFrom")) return &xmp->photo;
+  if(!strcmp(name, "darktable:app_version_of")) return &xmp->mark;
+  return NULL;
+}
+
+static void _xmp_start(GMarkupParseContext *context,
+                       const char *element,
+                       const char **names,
+                       const char **values,
+                       gpointer data,
+                       GError **error)
+{
+  _xmp_t *xmp = data;
+  for(int i = 0; names[i]; i++)
+  {
+    char **field = _field(xmp, names[i]);
+    if(field && !*field) *field = g_strdup(values[i]);
+  }
+  xmp->reading = _field(xmp, element);
+}
+
+static void _xmp_text(GMarkupParseContext *context,
+                      const char *text,
+                      gsize size,
+                      gpointer data,
+                      GError **error)
+{
+  _xmp_t *xmp = data;
+  if(xmp->reading && !*xmp->reading) *xmp->reading = g_strndup(text, size);
+  xmp->reading = NULL;
+}
+
+char *dt_app_version_xmp_of(const char *xmp,
+                            const gssize size)
+{
+  const GMarkupParser parser = { .start_element = _xmp_start, .text = _xmp_text };
+  _xmp_t found = { 0 };
+  GMarkupParseContext *context = g_markup_parse_context_new(&parser, 0, &found, NULL);
+  const gboolean read = g_markup_parse_context_parse(context, xmp, size, NULL)
+                        && g_markup_parse_context_end_parse(context, NULL);
+  g_markup_parse_context_free(context);
+  const gboolean ours = read && found.mark && found.mark[0];
+  g_free(found.mark);
+  if(ours) return found.photo;
+  g_free(found.photo);
+  return NULL;
+}
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent
