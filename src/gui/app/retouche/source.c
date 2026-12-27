@@ -283,6 +283,9 @@ static gboolean _prepare(_near_t *n,
   const dt_app_source_map_t *map = n->map;
   const int w = map->width, h = map->height;
   const float ring = MAX(2.5f, 0.5f * radius);
+  // on a small map the defect spreads a little out of its circle: what touches
+  // it is neither copied nor compared
+  const float gap = 1.0f;
 
   float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
   for(int i = 0; i < count; i++)
@@ -292,7 +295,7 @@ static gboolean _prepare(_near_t *n,
     y0 = MIN(y0, points[2 * i + 1]);
     y1 = MAX(y1, points[2 * i + 1]);
   }
-  const float out = radius + ring + 1.0f;
+  const float out = radius + gap + ring + 1.0f;
   const int left = CLAMP((int)(x0 - out), 0, w), right = CLAMP((int)ceilf(x1 + out) + 1, 0, w);
   const int top = CLAMP((int)(y0 - out), 0, h), bottom = CLAMP((int)ceilf(y1 + out) + 1, 0, h);
   if(right <= left || bottom <= top) return FALSE;
@@ -330,7 +333,7 @@ static gboolean _prepare(_near_t *n,
           n->defect[k] = 1;
           s = &n->inside;
         }
-        else if(d <= radius + ring)
+        else if(d > radius + gap && d <= radius + gap + ring)
         {
           ring_size++;
           if(!map->state[k] || (dirty && map->state[k] == DT_APP_SOURCE_DIRTY)) s = &n->around;

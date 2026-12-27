@@ -276,6 +276,23 @@ static void _test_grain_is_no_doubt(void **state)
   assert_false(s.doubt);
 }
 
+static void _test_a_blurred_defect_is_no_doubt(void **state)
+{
+  // a hair on a white sky: seen from far, it fades out of what was painted
+  _plain(0.95f, 0.004f);
+  float points[2 * 9];
+  for(int i = 0; i < 9; i++)
+  {
+    points[2 * i] = 50 + 12 * i;
+    points[2 * i + 1] = 80;
+  }
+  for(int y = 77; y <= 83; y++)
+    for(int x = 50; x <= 146; x++) _add(x, y, y == 77 || y == 83 ? -0.25f : -0.6f);
+  dt_app_source_t s;
+  assert_int_equal(dt_app_source_find(&_map, points, 9, 2, FALSE, &s, 1), 1);
+  assert_false(s.doubt);
+}
+
 static void _test_nothing(void **state)
 {
   _plain(0.5f, 0.02f);
@@ -305,6 +322,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_doubt_of_a_part),
     cmocka_unit_test(_test_slow_light_is_no_doubt),
     cmocka_unit_test(_test_grain_is_no_doubt),
+    cmocka_unit_test(_test_a_blurred_defect_is_no_doubt),
     cmocka_unit_test(_test_nothing),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
