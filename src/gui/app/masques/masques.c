@@ -17,6 +17,7 @@
 */
 
 #include "gui/app/app_shell.h"
+#include "gui/app/masques/masques_probe.h"
 
 void dt_app_masques_register(void)
 {
@@ -30,6 +31,7 @@ void dt_app_masques_register(void)
     .build = dt_app_soon_new,
   };
   dt_app_register_tool(&tool);
+  dt_app_masques_probe_register();
 }
 
 // clang-format off
