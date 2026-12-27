@@ -28,13 +28,6 @@ def _cell(app, column):
     return x + side * column + side // 2, y + side // 2, side
 
 
-def _circle(app):
-    """arms the circle of the retouch module"""
-    x, y, width, _ = app.where("app-module-retouch")
-    app.click(x + width - 94, y + 32)
-    app.send("sleep 0.3")
-
-
 def test_no_word_about_styles(app, check):
     """darktable's own styles are read at the first start: not a thing to say"""
     check.equal("no message", app.send("log"), "")
@@ -161,24 +154,21 @@ def test_double_click_stays(app, check):
               (state["photo"], after))
 
 
-def test_escape_leaves_the_shape(app, check):
+def test_escape_leaves_the_correction(app, check):
     _grid(app)
     app.click(*_cell(app, 0)[:2])
     _photo(app)
     app.send("tool retouche")
-    app.wait(lambda s: s["module"] == "retouch")
+    app.wait(lambda s: s["tools"]["retouche"]["shown"])
     history = app.state()["history_hash"]
-    _circle(app)
-    check.equal("the circle is armed", app.state()["armed"], True)
-    check.equal("nothing done, no dot", app.state()["tools"]["retouche"]["used"], False)
-    app.key("Escape")
-    state = app.state()
-    check.equal("Escape lets the circle go, not the photo", (state["view"], state["armed"]),
-                ("photo", False))
     x, y, width, height = app.state()["zones"]["photo"]
     app.click(x + width // 2, y + height // 2)
     app.send("ready")
-    check.equal("a click then corrects nothing", app.state()["tools"]["retouche"]["used"], False)
+    check("chosen", app.state()["tools"]["retouche"]["chosen"] > 0)
+    app.key("Escape")
+    state = app.state()
+    check.equal("Escape lets the correction go, not the photo",
+                (state["view"], state["tools"]["retouche"]["chosen"] > 0), ("photo", False))
     app.key("ctrl+z")
     app.send("ready")
     check.equal("the photo is as it was", app.state()["history_hash"], history)
@@ -189,12 +179,11 @@ def test_one_correction_is_one_step(app, check):
     app.click(*_cell(app, 0)[:2])
     _photo(app)
     app.send("tool retouche")
-    app.wait(lambda s: s["module"] == "retouch")
+    app.wait(lambda s: s["tools"]["retouche"]["shown"])
     start = app.state()["history_hash"]
     x, y, width, height = app.state()["zones"]["photo"]
     hashes = []
     for i in (1, 2):
-        _circle(app)
         app.click(x + width * i // 4, y + height // 2)
         app.send("ready")
         app.send("sleep 0.7")
@@ -218,17 +207,14 @@ def test_one_correction_is_one_step(app, check):
     app.send("ready")
     check.equal("undone in a hurry", app.state()["history_hash"], start)
 
-    _circle(app)
     app.click(x + width // 4, y + height // 2)
     app.send("ready")
     app.send("sleep 0.7")
     one = app.state()["history_hash"]
-    app.move(x + width // 4 + 3, y + height // 2 + 2)
-    app.send("sleep 0.3")
-    app.click(x + width // 4, y + height // 2, button=3)
+    app.key("BackSpace")
     app.send("ready")
     app.send("sleep 0.7")
-    check("deleted by a right click", not app.state()["tools"]["retouche"]["used"])
+    check("deleted by a key", not app.state()["tools"]["retouche"]["used"])
     app.key("ctrl+z")
     app.send("ready")
     check.equal("one undo: it is back, as it was", app.state()["history_hash"], one)
@@ -291,7 +277,7 @@ def test_shortcuts_all_work(app, check):
     check("the list says G, Cmd Z, Espace",
           all(any(k in row["keys"] for row in keys) for k in ("G", "Cmd Z", "Espace + glisser")),
           keys)
-    absent = [l for l in labels if l in ("Tache suivante", "Autre source", "Visualiser les taches")]
+    absent = [l for l in labels if l in ("Tache suivante",)]
     check.equal("nothing that does not work yet", absent, [])
     app.key("Escape")
 
@@ -301,14 +287,13 @@ def test_correction_in_an_export(app, check):
     app.click(*_cell(app, 0)[:2])
     _photo(app)
     app.send("tool retouche")
-    app.wait(lambda s: s["module"] == "retouch")
+    app.wait(lambda s: s["tools"]["retouche"]["shown"])
     xmp = os.path.join(app.photos, "a_raw.cr2.xmp")
     app.key("g")
     app.send("ready")
     with open(xmp) as f:
         before = f.read()
     _photo(app)
-    _circle(app)
     # on the threads, where a copy of the surroundings cannot go unseen
     x, y = app.on_photo(0.70, 0.20)
     app.click(x, y)
