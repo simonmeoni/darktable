@@ -23,7 +23,9 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/export/export_icc.h"
 #include "gui/app/export/export_job.h"
+#include "gui/app/export/export_paper.h"
 #include "gui/app/export/export_proof.h"
+#include "gui/app/export/print.h"
 #include "gui/app/importer/importer_copy.h"
 #include "gui/app/importer/importer_names.h"
 #include "common/image_cache.h"
@@ -32,8 +34,6 @@
 /* what is remembered of the sheet: the paper only. The rest of a preset is
    always that of the table, so that "Exporter en Web" of an album can never
    let out a place because of a choice made another day. */
-#define PAPER_ICC "app/export/icc"
-#define PAPER_GLOSSY "app/export/glossy"
 
 static const char *const _presets[] = { "Tirage", "Web", "Archive" };
 static const char *const _patterns[] = { "{nom}_tirage", "{nom}_web", "{nom}_archive" };
@@ -68,8 +68,8 @@ static struct
   char *folder;        // path; NULL when what is written cannot be one
   gboolean setting;    // the widgets are being filled, nobody chose
   GtkWidget *presets, *format, *size_list, *size_entry, *color_list, *icc, *icc_text, *icc_problem, *sharpen,
-    *border_field, *border, *proof, *gamut, *proof_note, *metadata_field, *metadata, *xmp, *pattern, *folder_entry, *number,
-    *example, *problem, *go;
+    *border_field, *border, *proof, *gamut, *proof_note, *print, *metadata_field, *metadata, *xmp,
+    *pattern, *folder_entry, *number, *example, *problem, *go;
 } _s;
 
 /* ---- presets ---- */
@@ -117,13 +117,13 @@ static void _set_color(dt_app_export_settings_t *s,
     { DT_COLORSPACE_SRGB, DT_COLORSPACE_ADOBERGB, DT_COLORSPACE_PROPHOTO_RGB, DT_COLORSPACE_FILE };
   s->profile = types[color];
   g_clear_pointer(&s->icc, g_free);
-  if(color == COLOR_PAPER) s->icc = dt_conf_get_string(PAPER_ICC);
+  if(color == COLOR_PAPER) s->icc = dt_conf_get_string(DT_APP_EXPORT_PAPER_ICC);
 }
 
 // the profile of the paper is used once there is one
 static int _paper_color(void)
 {
-  char *name = dt_conf_get_string(PAPER_ICC);
+  char *name = dt_conf_get_string(DT_APP_EXPORT_PAPER_ICC);
   const gboolean there = dt_app_export_icc_text(name) != NULL;
   g_free(name);
   return there ? COLOR_PAPER : COLOR_ADOBE;
@@ -146,7 +146,8 @@ static void _set_preset(dt_app_export_settings_t *s,
   _set_color(s, *color);
   s->sharpen = preset == DT_APP_EXPORT_WEB ? DT_APP_EXPORT_SHARPEN_SCREEN
     : preset == DT_APP_EXPORT_ARCHIVE ? DT_APP_EXPORT_SHARPEN_NONE
-    : dt_conf_get_bool(PAPER_GLOSSY) ? DT_APP_EXPORT_SHARPEN_GLOSSY : DT_APP_EXPORT_SHARPEN_MATTE;
+    : dt_conf_get_bool(DT_APP_EXPORT_PAPER_GLOSSY) ? DT_APP_EXPORT_SHARPEN_GLOSSY
+    : DT_APP_EXPORT_SHARPEN_MATTE;
   s->metadata = preset == DT_APP_EXPORT_WEB ? DT_APP_EXPORT_METADATA_TITLE
     : preset == DT_APP_EXPORT_ARCHIVE ? DT_APP_EXPORT_METADATA_ALL : DT_APP_EXPORT_METADATA_NO_PLACE;
   s->xmp = preset == DT_APP_EXPORT_ARCHIVE;
@@ -280,11 +281,25 @@ static void _show_proof(void)
              : "L’épreuve ne vaut que sur un écran calibré. Elle reste jusqu’à ce que tu l’enlèves ici.");
 }
 
+// one photo at a time, and the button says why it cannot be used
+static void _show_print(void)
+{
+  const dt_app_print_state_t state = dt_app_print_state();
+  gtk_widget_set_visible(_s.print, _s.preset == DT_APP_EXPORT_PRINT
+                                   && state != DT_APP_PRINT_IMPOSSIBLE);
+  gtk_widget_set_sensitive(_s.print, state == DT_APP_PRINT_READY && _s.n == 1);
+  gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(_s.print))),
+                     state == DT_APP_PRINT_SEARCHING ? "Imprimer : recherche des imprimantes…"
+                     : state == DT_APP_PRINT_NO_PRINTER ? "Imprimer : aucune imprimante trouvée"
+                     : _s.n > 1 ? "Imprimer : une photo à la fois" : "Imprimer…");
+}
+
 // what depends on another choice
 static void _show_parts(void)
 {
   const dt_app_export_settings_t *s = &_s.settings;
   _show_proof();
+  _show_print();
   gtk_widget_set_visible(_s.size_entry, _s.size == SIZE_OTHER);
   gtk_widget_set_visible(_s.icc, _s.color == COLOR_PAPER);
   _show_text(_s.icc_text, _s.color == COLOR_PAPER ? dt_app_export_icc_text(s->icc) : NULL);
@@ -344,31 +359,12 @@ static void _size_chosen(const int index,
   if(index == SIZE_OTHER) gtk_widget_grab_focus(_s.size_entry);
 }
 
-static gboolean _choose_icc(void)
-{
-  GtkFileChooserNative *chooser = gtk_file_chooser_native_new
-    ("Profil ICC du papier", GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)),
-     GTK_FILE_CHOOSER_ACTION_OPEN, "Choisir", "Annuler");
-  char *path = NULL;
-  if(dt_gui_native_dialog_run(GTK_NATIVE_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT)
-    path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
-  g_object_unref(chooser);
-  if(!path) return FALSE;
-  const char *why = NULL;
-  char *name = dt_app_export_icc_add(path, &why);
-  if(name) dt_conf_set_string(PAPER_ICC, name);
-  _show_text(_s.icc_problem, why);
-  const gboolean ok = name != NULL;
-  g_free(name);
-  g_free(path);
-  return ok;
-}
-
 static void _color_chosen(const int index,
                           gpointer data)
 {
   // without a profile the choice means nothing yet
-  if(index == COLOR_PAPER && _paper_color() != COLOR_PAPER && !_choose_icc())
+  if(index == COLOR_PAPER && _paper_color() != COLOR_PAPER
+     && !dt_app_export_paper_choose_icc(_s.icc_problem))
   {
     dt_app_list_set(_s.color_list, _s.color);
     return;
@@ -382,7 +378,7 @@ static void _color_chosen(const int index,
 
 static void _icc_change(gpointer data)
 {
-  if(!_choose_icc()) return;
+  if(!dt_app_export_paper_choose_icc(_s.icc_problem)) return;
   _set_color(&_s.settings, COLOR_PAPER);
   dt_app_export_proof_set(dt_app_export_proof(), _s.settings.icc);
   _show_parts();
@@ -393,7 +389,7 @@ static void _sharpen_chosen(const int index,
 {
   _s.settings.sharpen = index;
   if(index == DT_APP_EXPORT_SHARPEN_MATTE || index == DT_APP_EXPORT_SHARPEN_GLOSSY)
-    dt_conf_set_bool(PAPER_GLOSSY, index == DT_APP_EXPORT_SHARPEN_GLOSSY);
+    dt_conf_set_bool(DT_APP_EXPORT_PAPER_GLOSSY, index == DT_APP_EXPORT_SHARPEN_GLOSSY);
 }
 
 static void _border_chosen(const int index,
@@ -419,6 +415,11 @@ static void _gamut_toggled(const int checked,
                            gpointer data)
 {
   _set_proof(checked ? DT_APP_EXPORT_PROOF_GAMUT : DT_APP_EXPORT_PROOF_PAPER);
+}
+
+static void _print_clicked(gpointer data)
+{
+  if(_s.n == 1) dt_app_print_open(GPOINTER_TO_INT(_s.photos->data));
 }
 
 static void _metadata_chosen(const int index,
@@ -572,6 +573,9 @@ static GtkWidget *_build(void)
   _s.gamut = _named(dt_app_check_new("Signaler les couleurs non imprimables", FALSE, _gamut_toggled,
                                      NULL), "app-exporter-gamut");
   _s.proof_note = _wrapped_new("app-exporter-proof-note", DT_APP_TEXT_MUTED);
+  _s.print = _named(dt_app_button_new("Imprimer…", _print_clicked, NULL), "app-exporter-print");
+  gtk_widget_set_hexpand(_s.print, FALSE);
+  gtk_widget_set_halign(_s.print, GTK_ALIGN_START);
   _s.metadata = _list_new(_metadata, G_N_ELEMENTS(_metadata), _metadata_chosen,
                           "app-exporter-metadata");
   _s.metadata_field = _field_new("Métadonnées", _s.metadata);
@@ -593,7 +597,7 @@ static GtkWidget *_build(void)
   dt_gui_box_add(right, _s.border_field, _s.proof, _s.gamut, _s.proof_note, _s.metadata_field,
                  _s.xmp, _field_new("Nom des fichiers", _s.pattern),
                  _field_new("Dossier", dt_app_row_new(_s.folder_entry, browse, NULL)), _s.number,
-                 _s.example, _s.problem);
+                 _s.example, _s.problem, _s.print);
 
   GtkWidget *columns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 22);
   gtk_box_set_homogeneous(GTK_BOX(columns), TRUE);
@@ -605,7 +609,7 @@ static GtkWidget *_build(void)
   gtk_widget_show_all(all);
   GtkWidget *const parts[] = { _s.size_entry, _s.icc_problem, _s.icc_text, _s.icc, _s.border_field,
                                _s.proof, _s.gamut, _s.proof_note, _s.metadata_field, _s.xmp,
-                               _s.number, _s.example, _s.problem };
+                               _s.number, _s.example, _s.problem, _s.print };
   for(int i = 0; i < G_N_ELEMENTS(parts); i++) gtk_widget_set_no_show_all(parts[i], TRUE);
   return all;
 }
@@ -668,6 +672,7 @@ static void _opened(gpointer data)
   _set_preset(&_s.settings, _s.preset, &_s.size, &_s.color);
   _set_folder(_folder_for(_s.album, _s.preset));
   _fill();
+  dt_app_print_look(_show_print);
 }
 
 /* ---- for the tests ---- */
@@ -699,6 +704,7 @@ void dt_app_export_register(void)
   dt_app_register_sheet(&sheet);
   dt_app_probe_connect("export", _probe);
   dt_app_export_clean_later();
+  dt_app_print_register();
 }
 
 // clang-format off

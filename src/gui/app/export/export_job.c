@@ -292,21 +292,27 @@ static void _fail(_photo_t *photo,
 }
 
 // before anything is computed: is there a file to read?
-static gboolean _original_is_there(_photo_t *photo)
+const char *dt_app_export_original_problem(const dt_imgid_t imgid,
+                                           char **detail)
 {
   char path[PATH_MAX] = { 0 };
   gboolean from_cache = TRUE;
-  dt_image_full_path(photo->imgid, path, sizeof(path), &from_cache);
+  dt_image_full_path(imgid, path, sizeof(path), &from_cache);
+  *detail = NULL;
   if(!g_file_test(path, G_FILE_TEST_IS_REGULAR))
   {
-    _fail(photo, "original introuvable", g_strdup(path));
-    return FALSE;
+    *detail = g_strdup(path);
+    return "original introuvable";
   }
   FILE *f = g_fopen(path, "rb");
   const int error = errno;
-  if(f) fclose(f);
-  else _fail(photo, "original illisible", g_strdup_printf("%s: %s", path, g_strerror(error)));
-  return f != NULL;
+  if(f)
+  {
+    fclose(f);
+    return NULL;
+  }
+  *detail = g_strdup_printf("%s: %s", path, g_strerror(error));
+  return "original illisible";
 }
 
 static char *_first_value(const dt_imgid_t imgid,
@@ -373,7 +379,13 @@ static gboolean _export_one(_run_t *run,
   g_free(photo->name);
   photo->name = g_strdup(image->filename);
   dt_image_cache_read_release(image);
-  if(!_original_is_there(photo)) return TRUE;
+  char *detail = NULL;
+  const char *problem = dt_app_export_original_problem(photo->imgid, &detail);
+  if(problem)
+  {
+    _fail(photo, problem, detail);
+    return TRUE;
+  }
 
   int width = 0, height = 0;
   dt_image_get_final_size(photo->imgid, &width, &height);
@@ -408,7 +420,6 @@ static gboolean _export_one(_run_t *run,
   char *xmp = s->xmp ? g_build_filename(hidden, file, NULL) : NULL;
   g_free(file);
 
-  char *detail = NULL;
   gboolean ok = _develop(run, photo, path, height > width, index);
   if(!ok && !_w.called)
   {
