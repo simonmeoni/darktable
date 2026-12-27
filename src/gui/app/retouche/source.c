@@ -28,6 +28,7 @@
 #define MAX_LOOKED 900
 #define DIRECTIONS 40
 #define SECTORS 64
+#define BLOCK 8
 
 typedef struct _spots_t
 {
@@ -42,7 +43,8 @@ typedef struct _near_t
   float *fine;       // what is left of the light once blurred
   _spots_t inside, around;
   float light_dev;   // of the light around the defect
-  float grain;       // and of its grain
+  float grain;       // and of its grain, or of the edges that cross it
+  float film;        // the grain the photo has everywhere
 } _near_t;
 
 static float _light(const float *rgb)
@@ -221,7 +223,7 @@ static gboolean _look(const _near_t *n,
   }
 
   // two grains side by side differ by more than each of them
-  const float grain_seam = 1.5f * n->grain;
+  const float grain_seam = MIN(n->grain, n->film);
   *cost = MAX(0.0f, seam - grain_seam) + (exact ? 1.0f : 0.25f) * shift
     + 1.5f * fabsf(grain - n->grain) + 0.5f * MAX(0.0f, dev - n->light_dev)
     + 0.5f * MAX(0.0f, peak - 4.5f * n->grain - 0.01f)
@@ -237,6 +239,40 @@ static int _by_cost(const void *a,
   // qsort() may order equals as it likes: the same defect has the same source
   if(s->dy != t->dy) return s->dy < t->dy ? -1 : 1;
   return (s->dx > t->dx) - (s->dx < t->dx);
+}
+
+// a grain is everywhere, an edge is not: what the calm parts of the map have.
+// Around the defect only, a roof would pass for a grain, and excuse anything
+static float _film(const _near_t *n)
+{
+  const dt_app_source_map_t *map = n->map;
+  const int across = map->width / BLOCK, down = map->height / BLOCK;
+  float *blocks = malloc(sizeof(float) * MAX(1, across * down));
+  if(!blocks) return 0.0f;
+  int count = 0;
+  for(int j = 0; j < down; j++)
+    for(int i = 0; i < across; i++)
+    {
+      float square = 0.0f;
+      int known = 0;
+      for(int y = BLOCK * j; y < BLOCK * (j + 1); y++)
+        for(int x = BLOCK * i; x < BLOCK * (i + 1); x++)
+        {
+          const size_t k = (size_t)y * map->width + x;
+          if(map->state[k]) continue;
+          square += n->fine[k] * n->fine[k];
+          known++;
+        }
+      if(known > BLOCK * BLOCK / 2) blocks[count++] = sqrtf(square / known);
+    }
+  float film = 0.0f;
+  if(count)
+  {
+    qsort(blocks, count, sizeof(float), _by_value);
+    film = blocks[count / 5];
+  }
+  free(blocks);
+  return film;
 }
 
 static gboolean _prepare(_near_t *n,
@@ -349,6 +385,8 @@ int dt_app_source_find(const dt_app_source_map_t *map,
   // from just beside the defect to the ends of the map, in steps that grow
   const float nearest = MAX(2.0f * radius + 1.0f, 3.0f);
   const float farthest = hypotf(map->width, map->height);
+  // a long line crosses many things: a step aside is what fits most of them
+  const float pull = count > 1 ? 0.03f : 0.004f;
   int rings = 1;
   for(float d = nearest; d < farthest; d *= 1.18f) rings++;
   dt_app_source_t *found = malloc(sizeof(dt_app_source_t) * rings * DIRECTIONS);
@@ -357,6 +395,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
   if(n.defect && n.fine && found)
   {
     _fine(map, n.fine);
+    n.film = _film(&n);
     if(_prepare(&n, points, count, radius))
     {
       float d = nearest;
@@ -369,7 +408,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
           if(!_look(&n, dx, dy, exact, &cost, &worst)) continue;
           // of two that look the same, the near one: light and focus change
           // slowly over a photo
-          cost += 0.004f * (d - nearest) / (d + 4.0f * nearest);
+          cost += pull * (d - nearest) / (d + 4.0f * nearest);
           found[n_found++] = (dt_app_source_t){ .dx = dx, .dy = dy, .cost = cost };
         }
       qsort(found, n_found, sizeof(dt_app_source_t), _by_cost);
@@ -389,7 +428,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
               const int dx = at.dx + k * step, dy = at.dy + j * step;
               if((!j && !k) || !_look(&n, dx, dy, exact, &cost, &worst)) continue;
               const float far = hypotf(dx, dy);
-              cost += 0.004f * MAX(0.0f, far - nearest) / (far + 4.0f * nearest);
+              cost += pull * MAX(0.0f, far - nearest) / (far + 4.0f * nearest);
               if(cost < found[i].cost)
                 found[i] = (dt_app_source_t){ .dx = dx, .dy = dy, .cost = cost };
             }
@@ -398,7 +437,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
       qsort(found, n_found, sizeof(dt_app_source_t), _by_cost);
 
       const float apart = MAX(radius, 2.0f);
-      const float doubtful = 0.055f + n.grain;
+      const float doubtful = 0.06f + 2.0f * n.film;
       for(int i = 0; i < n_found && kept < max; i++)
       {
         gboolean new = TRUE;
@@ -408,7 +447,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
         sources[kept] = found[i];
         float cost, worst;
         _look(&n, found[i].dx, found[i].dy, exact, &cost, &worst);
-        sources[kept++].doubt = cost + 0.5f * worst > doubtful;
+        sources[kept++].doubt = cost + worst > doubtful;
       }
     }
   }

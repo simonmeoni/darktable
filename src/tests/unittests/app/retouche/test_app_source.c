@@ -266,6 +266,16 @@ static void _test_slow_light_is_no_doubt(void **state)
   assert_false(s.doubt);
 }
 
+static void _test_grain_is_no_doubt(void **state)
+{
+  // a film pushed far: its grain is everywhere
+  _plain(0.5f, 0.2f);
+  _spot(100, 80, 6, -0.4f);
+  dt_app_source_t s;
+  assert_int_equal(_find(100, 80, 8, &s, 1), 1);
+  assert_false(s.doubt);
+}
+
 static void _test_nothing(void **state)
 {
   _plain(0.5f, 0.02f);
@@ -294,6 +304,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_doubt),
     cmocka_unit_test(_test_doubt_of_a_part),
     cmocka_unit_test(_test_slow_light_is_no_doubt),
+    cmocka_unit_test(_test_grain_is_no_doubt),
     cmocka_unit_test(_test_nothing),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
