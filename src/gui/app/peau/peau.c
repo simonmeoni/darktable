@@ -299,7 +299,7 @@ static void _found_skin(const dt_app_find_request_t *request,
                         const dt_app_find_end_t end,
                         dt_masks_form_t *form)
 {
-  const gboolean show = _s.show_found;
+  const gboolean show = _s.show_found, lost = _s.is_lost;
   const unsigned waiting = _s.pending;
   _s.asked = _s.show_found = FALSE;
   if(form || end == DT_APP_FIND_NOTHING) _s.no_skin = !form;
@@ -316,6 +316,12 @@ static void _found_skin(const dt_app_find_request_t *request,
   for(int i = 0; i < DT_APP_SKIN_SETTINGS; i++)
     if(waiting & (1u << i)) dt_app_skin_set(i, _s.v[i]);
   dt_app_masks_end();
+  // the same shape as before for darktable, that keeps the photo without it
+  if(lost)
+  {
+    dt_dev_reprocess_center(darktable.develop, 0);
+    dt_dev_reprocess_preview(darktable.develop, 0);
+  }
   _s.pending = 0;
   _reload();
   _show_zone(show);

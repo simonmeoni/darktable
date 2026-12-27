@@ -629,20 +629,33 @@ static void _put_again(const dt_app_find_request_t *request,
   const dt_app_mask_t *m = _find(request->to);
   dt_app_zone_t *zone = m && m->zone ? dt_app_zone_copy(m->zone) : NULL;
   int count = 0;
+  gboolean same = FALSE;
   for(guint i = 0; zone && i < zone->areas->len; i++)
   {
     dt_app_area_t *a = g_ptr_array_index(zone->areas, i);
     dt_app_find_t what;
     float u = 0.0f, v = 0.0f;
-    if(!dt_app_find_kind(a->form, &what) || what != request->what || !dt_app_find_is_lost(a->form))
+    if(!dt_app_find_kind(a->form, &what) || what != request->what) continue;
+    if(!dt_app_find_is_lost(a->form))
+    {
+      // the same pixels have the same name: being written was enough
+      const dt_dtdata_ref_t *old = dt_masks_pixel_ref(a->form), *new = dt_masks_pixel_ref(form);
+      same = same || !strncmp(old->entry, new->entry, sizeof(old->entry));
       continue;
+    }
     dt_app_find_place(a->form, &u, &v);
     if(u != request->u || v != request->v || a->inverse != request->rest) continue;
     dt_app_area_set_form(a, dt_masks_dup_masks_form(form));
     count++;
   }
   dt_masks_free_form(form);
-  if(count && dt_app_mask_set_zone(request->to, zone)) dt_app_toast("Zone refaite");
+  if(count ? dt_app_mask_set_zone(request->to, zone) : same)
+  {
+    dt_app_toast("Zone refaite");
+    // it may be the same shape for darktable, that keeps the photo without it
+    dt_dev_reprocess_center(darktable.develop, 0);
+    dt_dev_reprocess_preview(darktable.develop, 0);
+  }
   if(zone) dt_app_zone_free(zone);
   _reload();
 }

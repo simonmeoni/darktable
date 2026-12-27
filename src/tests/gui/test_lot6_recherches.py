@@ -6,7 +6,7 @@ import os
 
 import test_lot6_trouver as trouver
 from test_lot6_defauts import _array, _clean, _fresh, _gap, _large, _quiet, _tool
-from test_lot6_masques import _state, _tile
+from test_lot6_masques import _at, _pixels, _state, _tile
 from test_lot6_modules import RADIAL, _export, _run
 from test_lot6_peau import _peau
 
@@ -26,6 +26,12 @@ def _choose(app, row):
     x, y, width, height = app.where("app-masques-choix-%d" % row)
     app.click(x + 20, y + height // 2)
     app.send("sleep 0.4")
+
+
+def _look(app):
+    """a place of the sky, then of the ball"""
+    pixels = _pixels(app, "vue")
+    return [*_at(pixels, 0.9, 0.1), *_at(pixels, 0.5, 0.65)]
 
 
 def _damage(app, how):
@@ -58,6 +64,11 @@ def test_damaged_file(app, check):
             trouver._found(app, count + 1)
             app.send("sleep 0.5")
             _run(app, "set %d 0 -1.5" % count)
+        app.send("ready")
+        if _state(app)["zone"]:
+            app.click_on("app-masques-zone")
+            app.send("sleep 0.5")
+        shown = _look(app)
         made = _array(_export(app, "abime-avant"))
         path, data = _damage(app, how)
         _tool(app, "m")
@@ -78,6 +89,10 @@ def test_damaged_file(app, check):
         for row in range(2):
             _choose(app, row)
             check("  zone %d is there again" % row, app.where("app-masques-perdue") is None)
+        app.send("ready")
+        app.send("sleep 1")
+        gap = max(abs(a - b) for a, b in zip(_look(app), shown))
+        check("  the photo shown is as before", gap < 6, (_look(app), shown))
         again = _array(_export(app, "abime-refait", again=True))
         check("  the same pixels", _gap(again, made).max() <= 1, int(_gap(again, made).max()))
         if _export.same:
