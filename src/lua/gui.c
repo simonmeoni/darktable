@@ -102,6 +102,9 @@ static int _current_view_cb(lua_State *L)
     dt_ctl_switch_mode_to_by_view(view);
   }
   const dt_view_t *current_view = dt_view_manager_get_current_view(darktable.view_manager);
+  // scripts have their own thread: there is no view before the first one is
+  // open, nor once darktable quits
+  if(!current_view) return luaL_error(L, "no view is open");
   dt_lua_module_entry_push(L, "view", current_view->module_name);
   return 1;
 }
