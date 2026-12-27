@@ -342,3 +342,5 @@ def test_the_originals(app, check):
     check.equal("all the photos are there", len(glob.glob(app.photos + "/*.png")), 300)
     log = app.send("log")
     check("darktable said nothing", not log, log)
+    said = [line for line in open(app.log.name, errors="replace") if "CRITICAL" in line]
+    check("nor GTK", not said, said[:4])

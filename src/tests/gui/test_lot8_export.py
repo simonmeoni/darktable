@@ -396,5 +396,7 @@ def test_the_profile_of_the_paper(app, check):
 def test_darktable_is_silent(app, check):
     log = app.send("log")
     check("no message of darktable", not log, log)
+    said = [line for line in open(app.log.name, errors="replace") if "CRITICAL" in line]
+    check("nor GTK", not said, said[:4])
     conf = open(glob.glob(os.path.dirname(base(app)) + "/darktablerc")[0]).read()
     check("its own export settings are as they were", "format/tiff/bpp=16" not in conf)

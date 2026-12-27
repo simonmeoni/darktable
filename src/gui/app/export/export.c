@@ -505,6 +505,7 @@ static GtkWidget *_list_new(const char *const *labels,
 
 static GtkWidget *_build(void)
 {
+  _s.setting = TRUE; // until _opened(): nothing to update yet
   _s.presets = _named(dt_app_segmented_new(_presets, G_N_ELEMENTS(_presets), 0, _preset_chosen, NULL),
                       "app-exporter-presets");
   _s.format = _list_new(_formats, G_N_ELEMENTS(_formats), _format_chosen, "app-exporter-format");
