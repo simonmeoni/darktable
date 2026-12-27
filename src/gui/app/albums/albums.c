@@ -568,11 +568,22 @@ static gboolean _menu_is_open(void)
   return row && _a.list && gtk_widget_is_ancestor(row, _a.list);
 }
 
+// a row that goes between the press and the release takes the click with it
+static gboolean _mouse_is_down(void)
+{
+  GdkWindow *window = _a.list ? gtk_widget_get_window(_a.list) : NULL;
+  if(!window) return FALSE;
+  GdkSeat *seat = gdk_display_get_default_seat(gdk_window_get_display(window));
+  GdkModifierType state = 0;
+  gdk_window_get_device_position(window, gdk_seat_get_pointer(seat), NULL, NULL, &state);
+  return (state & (GDK_BUTTON1_MASK | GDK_BUTTON3_MASK)) != 0;
+}
+
 static gboolean _refresh(gpointer data)
 {
   _a.refresh_id = 0;
   // a menu goes with its row when the rows are built again
-  if(_menu_is_open())
+  if(_menu_is_open() || _mouse_is_down())
   {
     // after the idle that destroys a closed menu: its row must outlive it
     _a.refresh_id = g_timeout_add_full(G_PRIORITY_LOW, 100, _refresh, NULL, NULL);

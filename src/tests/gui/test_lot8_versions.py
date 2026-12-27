@@ -1,6 +1,7 @@
 """lot 8, the saved versions of a photo: hidden rows of the library, that are
 neither counted, nor exported, nor put in an album."""
 
+import os
 import sqlite3
 import sys
 
@@ -78,11 +79,20 @@ def test_hidden_before_the_start(app, check):
     check.equal("export of all", exported(app, "")[:2], (5, 0))
     check.equal("five more files", len(listing(exports(app))) - before, 5)
 
-    # the album goes whole, and comes back whole
+    # the album goes whole, and comes back whole. A .xmp of a hidden version
+    # would show it at the next import
+    name, = rows(app, "select filename from images where id = %d" % hidden)[0]
+    side = app.photos + "/" + name + ".xmp"
+    if os.path.exists(side):
+        os.remove(side)
     menu_row(app, six["id"], 5)
     until(app, lambda a: len(a["albums"]) == 1)
     tagged = "select count(*) from tagged_images where tagid = %d" % six["id"]
+    app.send("sleep 1")
+    check("no .xmp of a hidden version", not os.path.exists(side))
     check.equal("deleted, nothing left behind", (len(albums(app)["albums"]), rows(app, tagged)), (1, [(0,)]))
     app.key("ctrl+z")
     until(app, lambda a: len(a["albums"]) == 2)
     check.equal("undone, the version is still of the album", rows(app, tagged), [(6,)])
+    app.send("sleep 1")
+    check("nor after the undo", not os.path.exists(side))

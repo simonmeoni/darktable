@@ -147,6 +147,26 @@ def test_keys_of_the_sheet(app, check):
     app.wait(lambda s: not s["sheet"])
 
 
+def test_the_grid_starts_at_its_first_row(app, check):
+    """from an album in its own order to all the photos"""
+    close_messages(app)
+    # a whole row
+    pick(app, *range(app.state()["columns"]))
+    three = album(new(app, "Trois"), "Trois")["id"]
+    app.click_on("app-album-%d" % three)
+    until(app, lambda a: a["shown"] == three)
+    app.click_on("app-sort")
+    app.send("sleep 0.3")
+    app.key("Home", "Return")
+    app.send("sleep 0.5")
+    app.click_on("app-all-photos")
+    until(app, lambda a: not a["shown"])
+    app.send("sleep 0.5")
+    app.capture("premiere-ligne")
+    pick(app, 0)
+    check.equal("the first photo is at the top", app.state()["photo"], albums(app)["grid"][0])
+
+
 def test_a_menu_ends_the_typing(app, check):
     menu_row(app, app.tout, 4)
     on_screen(app, "app-album-entry")
@@ -207,6 +227,8 @@ def test_an_album_comes_behind_an_open_menu(app, check):
     check.equal("the name of the new album", app.send("text app-import-album").strip(), "Bord de mer")
     app.click_on("app-import-go")
     app.send("sheet -")
+    # the window has to be laid out without the sheet, no hand is that fast
+    app.send("sleep 0.2")
     app.click_on("app-album-menu-%d" % app.mer)
     check("the menu is open", on_screen(app, "app-menu"))
     check("the album comes", "albums|Bord de mer" in tags(until(app, lambda a: "albums|Bord de mer" in tags(a))))
@@ -218,6 +240,34 @@ def test_an_album_comes_behind_an_open_menu(app, check):
     on_screen(app, "app-menu", False)
     new_id = album(albums(app), "Bord de mer")["id"]
     check("then the list has it", on_screen(app, "app-album-%d" % new_id))
+
+
+def test_a_slow_click_during_an_import(app, check):
+    """the rows change under the hand: the click counts all the same"""
+    missed = 0
+    for turn in range(3):
+        card = app.home + "/carte%d" % turn
+        os.mkdir(card)
+        for i in range(30):
+            gui._png(card + "/L%d_%02d.png" % (turn, i), 700, 500, 40 + i + turn)
+        app.send("sheet importer")
+        app.send("importer source " + card)
+        app.wait(lambda s: s["tools"]["importer"]["chosen"] == 30)
+        app.send("sleep 0.3")
+        app.click_on("app-import-go")
+        app.send("sheet -")
+        app.send("sleep 0.2")
+        for _ in range(6):
+            x, y, width, height = app.where("app-album-menu-%d" % app.mer)
+            app.xdotool("mousemove", x + width // 2, y + height // 2, "mousedown", 1)
+            time.sleep(0.15)
+            app.xdotool("mouseup", 1)
+            missed += not on_screen(app, "app-menu", timeout=2)
+            app.key("Escape")
+            on_screen(app, "app-menu", False)
+        app.wait(lambda s: s["tools"]["importer"]["phase"] not in ("copying", "running"), timeout=30)
+    check.equal("no click is lost", missed, 0)
+    close_messages(app)
 
 
 def test_quitting_too_early(app, check):

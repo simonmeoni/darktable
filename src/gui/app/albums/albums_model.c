@@ -27,6 +27,7 @@
 #include "common/undo.h"
 #include "control/conf.h"
 #include "control/control.h"
+#include "dtgtk/thumbtable.h"
 
 #define RULE "plugins/lighttable/collect/"
 
@@ -208,8 +209,12 @@ gboolean dt_app_album_follow(void)
     return FALSE;
   dt_collection_set_tag_id((dt_collection_t *)darktable.collection, shown);
   if(!darktable.collection->params.sorts[DT_COLLECTION_SORT_CUSTOM_ORDER]) return FALSE;
+  // the grid keeps its first photo at the top, that may now be far from the start
+  dt_thumbtable_t *table = dt_ui_thumbtable(darktable.gui->ui);
+  const gboolean at_start = table->mode == DT_THUMBTABLE_MODE_FILEMANAGER && table->offset <= 1;
   dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_RELOAD,
                              DT_COLLECTION_PROP_UNDEF, NULL);
+  if(at_start) dt_thumbtable_set_offset(table, 1, TRUE);
   return TRUE;
 }
 
@@ -557,6 +562,8 @@ static void _show_step(const _state_t *from,
   else if(darktable.collection->tagid == to->album->id)
     dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_RELOAD,
                                DT_COLLECTION_PROP_UNDEF, NULL);
+  // the .xmp of a hidden version would bring it back at the next import
+  touched = dt_app_without_versions(touched);
   if(touched) dt_image_synch_xmps(touched);
   g_list_free(touched);
   g_idle_add(_raise_changed, NULL);
