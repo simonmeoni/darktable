@@ -329,7 +329,8 @@ def test_darktable_5_8(app, check):
         check("%s: the same pixels in 5.8.0" % name, found["5.8.0", name] == found["ours", name])
     # its number, and that of the library, say that 5.8.0 can open it
     base = glob.glob(app.home + "/.config/*/library.db")[0]
-    library = sqlite3.connect("file:%s?mode=ro" % base, uri=True)
+    rows(app, "select 1")
+    library = sqlite3.connect(app.home + "/library-copy.db")
     check.equal("the version of the database", library.execute(
         "select value from db_info where key = 'version'").fetchone()[0], "57")
     # and it does open it, a copy of it
@@ -351,3 +352,15 @@ def test_darktable_5_8(app, check):
     copied.close()
     check.equal("the library is whole", library.execute("pragma integrity_check").fetchone()[0], "ok")
     library.close()
+
+    # and back: ours on the library that 5.8.0 leaves
+    before, there, count = picture(app), names(app), app.state()["count"]
+    app.quit()
+    for name in ("library.db", "data.db"):
+        shutil.copy(app.home + "/copie/" + name, os.path.join(os.path.dirname(base), name))
+    app.start()
+    app.send("sleep 1.5")
+    check.equal("back from 5.8.0: one photo in the grid", app.state()["count"], count)
+    open_photo(app)
+    check.equal("  its versions", names(app), there)
+    check("  its pixels", picture(app) == before)
