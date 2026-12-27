@@ -42,6 +42,8 @@ typedef struct dt_app_import_order_t
   char *source;        // the folder they are in
   gboolean card;       // "Tu peux éjecter la carte" makes sense
   char *whole;         // the card that source is only a folder of, or NULL
+  GHashTable *seen;    // char *: photos of source that the user saw, NULL: none
+  int others;          // files that are not photos, seen there
   GList *known;        // dt_app_import_known_t *, compared before saying it
   char **unread;       // names of what could not be read in source, or NULL
   int left_behind;     // files of the card that are not in the order
@@ -71,8 +73,10 @@ typedef struct dt_app_import_state_t
   int failed;
   int unsure;          // photos known to the library that has no such file
   int unread;          // files and folders that could not be read
-  int elsewhere;       // photos of order->whole, not in source, that the library has not
-  int others;          // other files there
+  // at the last look at the card, before it may go
+  int elsewhere;       // photos the user did not see, that the library has not
+  int others;          // other files not seen
+  gboolean wide;       // some that miss are not in source, but in order->whole
   gboolean comparing;  // running, all is copied: those of the library are read
   double fraction;
   uint64_t missing;    // bytes

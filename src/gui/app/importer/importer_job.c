@@ -321,58 +321,82 @@ static gboolean _stop_scan(gpointer data)
   return _stopped(NULL);
 }
 
-// what is on the card outside the folder that was chosen, seen now
-static dt_app_scan_t *_scan_elsewhere(void)
+static gboolean _was_unread(const char *name)
+{
+  char **unread = _i.order->unread;
+  return unread && g_strv_contains((const char *const *)unread, name);
+}
+
+// a last look at the folder that was chosen, for what came there since, or at
+// the rest of the card. FALSE: nothing more can be done for now
+static gboolean _look_again(const gboolean rest)
 {
   const dt_app_import_order_t *order = _i.order;
-  if(!order->whole) return NULL;
-  dt_app_scan_t *scan = dt_app_import_scan_but(order->whole, order->source, _stop_scan, NULL);
+  const char *folder = rest ? order->whole : order->source;
+  dt_app_scan_t *scan =
+    dt_app_import_scan_but(folder, rest ? order->source : NULL, _stop_scan, NULL);
   for(guint i = 0; i < scan->unread->len; i++)
-    _add_detail(g_ptr_array_index(scan->unread, i), "illisible", &_i.state.unread);
-  g_mutex_lock(&_i.mutex);
-  _i.state.others = scan->others;
-  g_mutex_unlock(&_i.mutex);
-  const size_t root = strlen(order->whole);
-  for(guint i = 0; i < scan->photos->len; i++)
   {
-    const dt_app_found_t *found = g_ptr_array_index(scan->photos, i);
-    if(found->known) _i.bytes += _size(found->path);
-    else
-    {
-      const char *name = found->path + root;
-      while(name[0] == '/') name++;
-      _add_detail(name, "pas dans la bibliothèque", &_i.state.elsewhere);
-    }
+    const char *name = g_ptr_array_index(scan->unread, i);
+    if(rest || !_was_unread(name)) _add_detail(name, "illisible", &_i.state.unread);
   }
-  return scan;
+  g_mutex_lock(&_i.mutex);
+  _i.state.others += rest ? scan->others : MAX(0, scan->others - order->others);
+  g_mutex_unlock(&_i.mutex);
+
+  gboolean go_on = TRUE;
+  const size_t root = strlen(folder);
+  for(int pass = 0; pass < 2; pass++)
+    for(guint i = 0; i < scan->photos->len && go_on; i++)
+    {
+      const dt_app_found_t *found = g_ptr_array_index(scan->photos, i);
+      if(!rest && order->seen && g_hash_table_contains(order->seen, found->path)) continue;
+      const int before = dt_app_import_state().unsure;
+      gboolean missing = FALSE;
+      if(!found->known)
+      {
+        const char *name = found->path + root;
+        while(name[0] == '/') name++;
+        if(!pass) _add_detail(name, "pas dans la bibliothèque", &_i.state.elsewhere);
+        missing = TRUE;
+      }
+      else if(!pass)
+        _i.bytes += _size(found->path);
+      else
+      {
+        go_on = _compare(found->path, found->originals);
+        missing = dt_app_import_state().unsure > before;
+      }
+      if(!rest || !missing) continue;
+      g_mutex_lock(&_i.mutex);
+      _i.state.wide = TRUE;
+      g_mutex_unlock(&_i.mutex);
+    }
+  dt_app_scan_free(scan);
+  return go_on;
 }
 
 static gboolean _compare_known(void)
 {
   const dt_app_import_order_t *order = _i.order;
   g_mutex_lock(&_i.mutex);
-  _i.state.comparing = order->known || order->whole;
+  _i.state.comparing = order->known || order->card;
   g_mutex_unlock(&_i.mutex);
   gboolean go_on = TRUE;
-  dt_app_scan_t *scan = _scan_elsewhere();
   for(const GList *l = order->known; l && go_on; l = g_list_next(l))
   {
     const dt_app_import_known_t *known = l->data;
     go_on = _compare(known->path, known->originals);
   }
-  for(guint i = 0; scan && i < scan->photos->len && go_on; i++)
-  {
-    const dt_app_found_t *found = g_ptr_array_index(scan->photos, i);
-    if(found->known) go_on = _compare(found->path, found->originals);
-  }
-  dt_app_scan_free(scan);
-  // a scan that was stopped has not seen everything
+  if(go_on && order->whole) go_on = _look_again(TRUE);
+  if(go_on && order->card) go_on = _look_again(FALSE);
+  // a look that was stopped has not seen everything
   if(go_on && _stopped(NULL))
   {
     _finish(DT_APP_IMPORT_STOPPED, NULL);
     go_on = FALSE;
   }
-  if(go_on && order->whole && dt_app_copy_is_gone(order->source))
+  if(go_on && order->card && dt_app_copy_is_gone(order->source))
   {
     _finish(DT_APP_IMPORT_SOURCE_GONE, NULL);
     go_on = FALSE;
@@ -452,6 +476,7 @@ void dt_app_import_resume(void)
   _i.state.failed = 0;
   _i.state.unsure = 0;
   _i.state.elsewhere = _i.state.others = 0;
+  _i.state.wide = FALSE;
   _i.state.unread = _i.order->unread ? g_strv_length(_i.order->unread) : 0;
   _i.state.comparing = FALSE;
   _i.state.missing = 0;
@@ -480,6 +505,7 @@ void dt_app_import_order_free(dt_app_import_order_t *order)
   g_strfreev(order->unread);
   g_free(order->source);
   g_free(order->whole);
+  if(order->seen) g_hash_table_destroy(order->seen);
   g_free(order->folder);
   g_free(order->second_disk);
   g_free(order->second_folder);

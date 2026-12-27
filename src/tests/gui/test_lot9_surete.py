@@ -485,7 +485,7 @@ def test_the_whole_card(app, check):
     state = go(app)
     check.equal("the folder is copied", (state["phase"], state["done"]), ("finished", 2))
     check("another folder of the card is not", "éjecter" not in state["text"], state["text"])
-    check("how many", "1 photo d’un autre dossier" in state["text"], state["text"])
+    check("how many", "1 autre photo de la carte" in state["text"], state["text"])
     check("which one", "DCIM/101B/W3.PNG" in importer(app)["detail"], importer(app)["detail"])
     app.capture("autre-dossier")
     close(app)
@@ -508,6 +508,125 @@ def test_the_whole_card(app, check):
     open_source(app, folder, 2)
     state = go(app)
     check("a spoiled one elsewhere: no", "éjecter" not in state["text"], state["text"])
+    close(app)
+
+
+def import_closed(app, folder, name, big=0):
+    """started, and the sheet closed while it runs"""
+    to(app, name)
+    app.click_on("app-import-go")
+    app.send("sleep 0.1")
+    close(app)
+    until(app, lambda s: s["phase"] != "running")
+    app.send("sleep 0.5")
+
+
+def test_a_warning_stays(app, check):
+    media(app, AVERT="1", AUTRE="1")
+    first = make(app, "AVERT", ["DCIM/1/T%d.PNG" % i for i in range(3)], 300)
+    # long enough to close the sheet
+    with open(os.path.join(first, "DCIM", "1", "T0.PNG"), "wb") as f:
+        f.write(os.urandom(100 << 20))
+    warning = "N’efface pas la carte"
+
+    def said():
+        return app.send("text app-messages")
+
+    open_source(app, first, 3)
+    os.unlink(os.path.join(first, "DCIM", "1", "T1.PNG"))
+    import_closed(app, first, "avert")
+    check("a warning", warning in said(), said())
+    app.send("sleep 3")
+    second = make(app, "AUTRE", ["DCIM/1/U%d.PNG" % i for i in range(2)], 310)
+    with open(os.path.join(second, "DCIM", "1", "U0.PNG"), "wb") as f:
+        f.write(os.urandom(100 << 20))
+    app.send("sleep 6")
+    check("it stays when another card comes", warning in said(), said())
+    app.capture("avertissement")
+    for turn in ("once", "again"):
+        app.click_on("app-tool-importer")
+        app.send("sleep 0.8")
+        shown = app.send("text app-import-state") + app.send("text app-import-detail")
+        check("the sheet opened %s: the list" % turn, "T1.PNG" in shown, shown)
+        app.capture("avertissement-feuille-" + turn)
+        close(app)
+        check("closed %s: the warning is still there" % turn, warning in said(), said())
+    open_source(app, second, 2)
+    import_closed(app, second, "autre")
+    check("the other card is imported: it stays", warning in said(), said())
+    check("each message names its card", "AVERT : " in said() and "AUTRE : " in said(), said())
+    app.capture("deux-cartes")
+    away = os.path.join(app.home, "sortie")
+    os.rename(first, away)
+    app.send("sleep 6")
+    check("the card out: it stays", warning in said(), said())
+    check("but the other sentence goes", "éjecter" not in said(), said())
+    os.rename(away, first)
+    app.click_on("app-message-button")
+    app.send("sleep 0.8")
+    shown = app.send("text app-import-state") + app.send("text app-import-detail")
+    check("Ouvrir: the list", "T1.PNG" in shown, shown)
+    close(app)
+    make(app, "AVERT", ["DCIM/1/T1.PNG"], 300)
+    open_source(app, first, 3)
+    import_closed(app, first, "avert")
+    check("the same card again: gone", warning not in said(), said())
+    check("and it may go", "éjecter" in said(), said())
+    shutil.rmtree(first)
+    shutil.rmtree(second)
+
+
+def test_import_the_others(app, check):
+    """what is missing in another folder of the card, from the sheet"""
+    media(app, RESTE="1")
+    card = make(app, "RESTE", ["DCIM/100A/X1.PNG", "DCIM/101B/Y1.PNG", "DCIM/101B/Y2.PNG",
+                               "DCIM/102C/Z1.PNG"], 320)
+    before = files(card)
+    folder = os.path.join(card, "DCIM", "100A")
+    open_source(app, os.path.join(card, "DCIM", "101B"), 2)
+    to(app, "reste")
+    go(app)
+    close(app)
+    copy = os.path.join(app.home, "Pictures", "reste", "Y1.PNG")
+    stat = os.stat(copy)
+    with open(copy, "r+b") as f:
+        f.seek(100)
+        f.write(b"rot")
+    os.utime(copy, (stat.st_atime, stat.st_mtime))
+    open_source(app, folder, 1)
+    to(app, "reste")
+    state = go(app)
+    check("not all is safe", "éjecter" not in state["text"], state["text"])
+    check.equal("the button", text(app, "app-import-cancel"), "Les importer")
+    app.click_on("app-import-cancel")
+    state = until(app, lambda s: s["phase"] == "none" and not s["scanning"] and len(s["cells"]) == 4)
+    check.equal("the whole card, those that miss are ticked",
+                [c["name"] for c in state["cells"] if c["chosen"]], ["Y1.PNG", "Z1.PNG"])
+    app.capture("les-autres")
+    state = go(app)
+    check("then the card may go", "éjecter" in state["text"], state["text"])
+    check.equal("the card is unchanged", files(card), before)
+    close(app)
+
+
+def test_a_late_photo(app, check):
+    media(app, TARD="1")
+    card = make(app, "TARD", ["DCIM/1/V1.PNG", "DCIM/1/V2.PNG"], 340)
+    open_source(app, card, 2)
+    to(app, "tard")
+    late = os.path.join(card, "DCIM", "1", "V3.PNG")
+    gui._png(late, 300, 200, 343)
+    state = go(app)
+    check("a photo came since: not said", "éjecter" not in state["text"], state["text"])
+    check("it is named", "V3.PNG" in state["detail"], state["detail"])
+    app.click_on("app-import-cancel")
+    state = until(app, lambda s: s["phase"] == "none" and not s["scanning"] and len(s["cells"]) == 3)
+    check.equal("and ticked", [c["name"] for c in state["cells"] if c["chosen"]], ["V3.PNG"])
+    click_cell(app, "V3.PNG")
+    click_cell(app, "V1.PNG")
+    state = go(app)
+    check("one left out on purpose is not a surprise", "éjecter" in state["text"]
+          and "1 autre fichier" in state["text"], state["text"])
     close(app)
 
 
