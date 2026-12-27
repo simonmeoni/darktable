@@ -50,8 +50,8 @@ typedef enum dt_app_correction_tool_t
                     // off and removed
 } dt_app_correction_tool_t;
 
-/** softness of the edge at most: something has to be full */
-#define DT_APP_CORRECTION_SOFT_MAX 0.9f
+/** softness of the edge at most */
+#define DT_APP_CORRECTION_SOFT_MAX 1.0f
 
 typedef struct dt_app_correction_t
 {
@@ -62,8 +62,9 @@ typedef struct dt_app_correction_t
    *  or its corners. */
   int count;
   float *points;
-  float radius;     // to the outer edge
-  float soft;       // the part of it that fades, 0 to DT_APP_CORRECTION_SOFT_MAX
+  float radius;     // of the full part: what is inside is all replaced
+  float soft;       // how far the edge fades beyond it, as a part of radius, 0
+                    // to DT_APP_CORRECTION_SOFT_MAX (more if made in darktable)
   float opacity;    // 0 to 1
   float source[2];  // where the first point is copied from
   gboolean disabled;// kept, without effect
@@ -76,6 +77,12 @@ typedef struct dt_app_correction_t
    *  opened. */
   gboolean doubt;
 } dt_app_correction_t;
+
+/** to the outer edge: nothing is changed beyond */
+static inline float dt_app_correction_edge(const dt_app_correction_t *c)
+{
+  return c->radius * (1.0f + c->soft);
+}
 
 /** where the colors of the photo are read, to choose sources. sample() gets
  *  count places u, v and writes 3 values from 0 to 1 for each, gamma encoded,
@@ -114,7 +121,10 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
                            const dt_app_sampler_t *sampler);
 
 /** gives the correction of that id its new tool, points, radius, softness,
- *  opacity, source and state. FALSE if there is no such one. */
+ *  opacity, source and state. What is as dt_app_correction_get() gives it
+ *  stays to the byte in darktable's shape, even what c does not tell: the
+ *  widths along a brush, its density, its curve, its name. FALSE if there is
+ *  no such one. */
 gboolean dt_app_correction_change(const dt_app_correction_t *c);
 
 /** these return how many were found */

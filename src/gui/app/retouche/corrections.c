@@ -75,10 +75,18 @@ typedef struct _params_t
    names in its masks panel, and nothing else reads them. */
 static const char *const _names[] = { "effacer", "corriger", "cloner" };
 
+#define CHOSEN 32
+
 typedef struct _memory_t
 {
-  gboolean by_app; // its source was chosen by the app
-  gboolean doubt;
+  // the sources the app chose, from its first point. A source is told by its
+  // place: after an undo it may again be one chosen by hand
+  int chosen;
+  struct
+  {
+    float at[2];
+    gboolean doubt;
+  } by_app[CHOSEN];
   // those it had, from its first point: they are not proposed again
   int count;
   float had[DT_APP_SOURCE_MAX][2];
@@ -102,11 +110,25 @@ static _memory_t *_remembered(const dt_mask_id_t id)
   return m;
 }
 
+// where in by_app the source of c is, or -1
+static int _by_app(const _memory_t *m,
+                   const dt_app_correction_t *c)
+{
+  for(int i = MIN(m->chosen, CHOSEN) - 1; i >= 0; i--)
+    if(fabsf(c->source[0] - c->points[0] - m->by_app[i].at[0]) < 2e-6f
+       && fabsf(c->source[1] - c->points[1] - m->by_app[i].at[1]) < 2e-6f)
+      return i;
+  return -1;
+}
+
 static void _remember(const dt_app_correction_t *c)
 {
+  if(!c->auto_source) return;
   _memory_t *m = _remembered(c->id);
-  m->by_app = c->auto_source;
-  m->doubt = c->doubt;
+  int i = _by_app(m, c);
+  if(i < 0) i = m->chosen++ % CHOSEN;
+  for(int k = 0; k < 2; k++) m->by_app[i].at[k] = c->source[k] - c->points[k];
+  m->by_app[i].doubt = c->doubt;
 }
 
 /* ---- the passes ---- */
@@ -116,6 +138,20 @@ static dt_develop_t *_dev(void)
   dt_develop_t *dev = darktable.develop;
   return dt_app_view() == DT_APP_PHOTO && dev && !dev->gui_leaving && dev->iop
          && dt_is_valid_imgid(dev->image_storage.id) ? dev : NULL;
+}
+
+/* While a pipe reads the history, it sets each module back to its defaults and
+   replays it (dt_dev_pixelpipe_synch_all()): a module then has no shapes for
+   some milliseconds. All that looks at them does it with this lock, which the
+   pipes hold, and which may be taken again by the same thread. */
+static void _lock(dt_develop_t *dev)
+{
+  dt_pthread_mutex_lock(&dev->history_mutex);
+}
+
+static void _unlock(dt_develop_t *dev)
+{
+  dt_pthread_mutex_unlock(&dev->history_mutex);
 }
 
 // in the order they are applied
@@ -186,7 +222,23 @@ static gboolean _find(dt_develop_t *dev,
   return f->form != NULL;
 }
 
+static int _size_of(dt_develop_t *dev,
+                    const dt_iop_module_t *m)
+{
+  _lock(dev);
+  const dt_masks_form_t *group = _group(dev, m);
+  const int count = group ? g_list_length(group->points) : 0;
+  _unlock(dev);
+  return count;
+}
+
 /* ---- from a shape and to a shape ---- */
+
+// the part of the width of a brush that does not fade. darktable allows none
+static float _full(const float hardness)
+{
+  return CLAMPS(hardness, 0.05f, 1.0f);
+}
 
 static dt_app_correction_t *_read(const _found_t *f)
 {
@@ -205,6 +257,7 @@ static dt_app_correction_t *_read(const _found_t *f)
       c->tool = g_str_has_prefix(form->name, _names[DT_APP_ERASE]) ? DT_APP_ERASE : DT_APP_HEAL;
   }
 
+  float widest = 0.0f;
   for(const GList *l = form->points; l && c->count < count; l = g_list_next(l))
   {
     const float *at = NULL;
@@ -212,15 +265,20 @@ static dt_app_correction_t *_read(const _found_t *f)
     {
       const dt_masks_point_brush_t *p = l->data;
       at = p->corner;
-      c->radius = MAX(c->radius, 0.5f * (p->border[0] + p->border[1]));
-      c->soft = 1.0f - p->hardness;
+      const float edge = 0.5f * (p->border[0] + p->border[1]);
+      if(edge > widest)
+      {
+        widest = edge;
+        c->radius = edge * _full(p->hardness);
+        c->soft = 1.0f / _full(p->hardness) - 1.0f;
+      }
     }
     else if(form->type & DT_MASKS_CIRCLE)
     {
       const dt_masks_point_circle_t *p = l->data;
       at = p->center;
-      c->radius = p->radius + p->border;
-      c->soft = c->radius > 0.0f ? p->border / c->radius : 0.0f;
+      c->radius = p->radius;
+      c->soft = p->radius > 0.0f ? p->border / p->radius : 0.0f;
     }
     else if(form->type & DT_MASKS_ELLIPSE)
     {
@@ -250,8 +308,9 @@ static dt_app_correction_t *_read(const _found_t *f)
   c->disabled = f->shape->scale == SCALE_OFF;
   c->pass = f->pass;
   const _memory_t *m = _remembered(c->id);
-  c->auto_source = m->by_app;
-  c->doubt = m->doubt;
+  const int chosen = _by_app(m, c);
+  c->auto_source = chosen >= 0;
+  c->doubt = chosen >= 0 && m->by_app[chosen].doubt;
   return c;
 }
 
@@ -259,7 +318,7 @@ static void _write_points(dt_masks_form_t *form,
                           const dt_app_correction_t *c)
 {
   const float radius = MAX(c->radius, 1e-5f);
-  const float soft = CLAMPS(c->soft, 0.0f, DT_APP_CORRECTION_SOFT_MAX);
+  const float soft = MAX(c->soft, 0.0f);
   g_list_free_full(form->points, free);
   form->points = NULL;
   if(form->type & DT_MASKS_CIRCLE)
@@ -267,7 +326,7 @@ static void _write_points(dt_masks_form_t *form,
     dt_masks_point_circle_t *p = calloc(1, sizeof(dt_masks_point_circle_t));
     p->center[0] = c->points[0];
     p->center[1] = c->points[1];
-    p->radius = radius * (1.0f - soft);
+    p->radius = radius;
     p->border = radius * soft;
     form->points = g_list_append(NULL, p);
     return;
@@ -286,10 +345,10 @@ static void _write_points(dt_masks_form_t *form,
       p->corner[k] = at[k];
       p->ctrl1[k] = at[k] - (after - before) / 6.0f;
       p->ctrl2[k] = at[k] + (after - before) / 6.0f;
-      p->border[k] = radius;
+      p->border[k] = radius * (1.0f + soft);
     }
     p->density = 1.0f;
-    p->hardness = 1.0f - soft;
+    p->hardness = 1.0f / (1.0f + soft);
     p->state = DT_MASKS_POINT_STATE_NORMAL;
     form->points = g_list_prepend(form->points, p);
   }
@@ -312,42 +371,100 @@ static void _write_name(const dt_develop_t *dev,
   snprintf(form->name, sizeof(form->name), "%s %d", name, most + 1);
 }
 
+static gboolean _same(const float a,
+                      const float b)
+{
+  return fabsf(a - b) <= 1e-6f * MAX(fabsf(a), fabsf(b));
+}
+
+// as far for all of them
+static gboolean _only_moved(const dt_app_correction_t *from,
+                            const dt_app_correction_t *to)
+{
+  if(from->count != to->count) return FALSE;
+  for(int i = 2; i < 2 * to->count; i++)
+    if(fabsf((to->points[i] - from->points[i]) - (to->points[i % 2] - from->points[i % 2])) > 5e-6f)
+      return FALSE;
+  return TRUE;
+}
+
+static void _move_points(dt_masks_form_t *form,
+                         const float dx,
+                         const float dy)
+{
+  if(dx == 0.0f && dy == 0.0f) return;
+  // every point begins with a place; the corners also have two handles
+  const int places = (form->type & (DT_MASKS_PATH | DT_MASKS_BRUSH)) ? 3 : 1;
+  for(GList *l = form->points; l; l = g_list_next(l))
+  {
+    float *p = l->data;
+    for(int i = 0; i < places; i++)
+    {
+      p[2 * i] += dx;
+      p[2 * i + 1] += dy;
+    }
+  }
+}
+
+// a brush of darktable may be wider here and there: it stays so
+static void _resize(dt_masks_form_t *form,
+                    const float ratio,
+                    const gboolean soften,
+                    const float soft)
+{
+  for(GList *l = form->points; l; l = g_list_next(l))
+  {
+    if(form->type & DT_MASKS_CIRCLE)
+    {
+      dt_masks_point_circle_t *p = l->data;
+      p->radius *= ratio;
+      p->border = soften ? p->radius * soft : p->border * ratio;
+    }
+    else if(form->type & DT_MASKS_BRUSH)
+    {
+      dt_masks_point_brush_t *p = l->data;
+      const float wider = ratio * (soften ? _full(p->hardness) * (1.0f + soft) : 1.0f);
+      p->border[0] *= wider;
+      p->border[1] *= wider;
+      if(soften) p->hardness = 1.0f / (1.0f + soft);
+    }
+  }
+}
+
+/* Only what differs from what is there: a shape made in darktable has more to
+   it than c tells. */
 static void _write(const dt_develop_t *dev,
                    _found_t *f,
                    const dt_app_correction_t *c)
 {
   dt_masks_form_t *form = f->form;
-  if(c->tool != DT_APP_OTHER)
+  dt_app_correction_t *now = form->points ? _read(f) : NULL;
+  const gboolean ours = c->tool != DT_APP_OTHER;
+  if(now && (_only_moved(now, c) || !ours))
   {
+    _move_points(form, c->points[0] - now->points[0], c->points[1] - now->points[1]);
+    const gboolean resized = now->radius > 0.0f && !_same(c->radius, now->radius);
+    const gboolean softened = !_same(c->soft, now->soft);
+    if(ours && (resized || softened))
+      _resize(form, resized ? MAX(c->radius, 1e-5f) / now->radius : 1.0f, softened,
+              MAX(c->soft, 0.0f));
+  }
+  else
     _write_points(form, c);
+
+  if(ours && (!now || now->tool != c->tool))
+  {
     _write_name(dev, form, c->tool);
     f->shape->algorithm = c->tool == DT_APP_CLONE ? CLONE : HEAL;
   }
-  else
-  {
-    // its form is not ours: it only moves
-    const dt_app_correction_t *now = _read(f);
-    const float dx = c->points[0] - now->points[0], dy = c->points[1] - now->points[1];
-    for(GList *l = form->points; l; l = g_list_next(l))
-    {
-      // every point begins with a place; the corners also have two handles
-      float *p = l->data;
-      const int places = (form->type & (DT_MASKS_PATH | DT_MASKS_BRUSH)) ? 3 : 1;
-      for(int i = 0; i < places; i++)
-      {
-        p[2 * i] += dx;
-        p[2 * i + 1] += dy;
-      }
-    }
-    dt_app_correction_free((dt_app_correction_t *)now);
-  }
   form->source[0] = c->source[0];
   form->source[1] = c->source[1];
-  f->member->opacity = CLAMPS(c->opacity, 0.0f, 1.0f);
+  if(!now || c->opacity != now->opacity) f->member->opacity = CLAMPS(c->opacity, 0.0f, 1.0f);
   if(c->disabled)
     f->shape->scale = SCALE_OFF;
   else if(f->shape->scale == SCALE_OFF)
     f->shape->scale = 0;
+  dt_app_correction_free(now);
 }
 
 /* ---- the history ---- */
@@ -398,8 +515,7 @@ static void _show(dt_develop_t *dev)
 static void _commit(dt_develop_t *dev,
                     dt_iop_module_t *module)
 {
-  // off once empty: on without a shape is what darktable's own panel leaves
-  // when a shape is only chosen, and dt_app_undo() skips that step
+  // off once empty: it would still be computed, and count as a setting
   const gboolean used = dt_is_valid_maskid(module->blend_params->mask_id);
   if(!used)
   {
@@ -418,6 +534,7 @@ static void _commit(dt_develop_t *dev,
 /* ---- sources ---- */
 
 #define MAP_SIDE 420
+#define MAP_AREA 600000
 
 typedef struct _around_t
 {
@@ -433,7 +550,7 @@ static void _mark(_around_t *a,
                   const int height)
 {
   const float side = MIN(width, height);
-  const float radius = c->radius * side / a->pixel + 1.0f;
+  const float radius = dt_app_correction_edge(c) * side / a->pixel + 1.0f;
   for(int i = 0; i < c->count; i++)
   {
     const float x = (c->points[2 * i] * width - a->left) / a->pixel;
@@ -445,7 +562,7 @@ static void _mark(_around_t *a,
     {
       dx = x - (c->points[2 * i - 2] * width - a->left) / a->pixel;
       dy = y - (c->points[2 * i - 1] * height - a->top) / a->pixel;
-      steps = CLAMP((int)(hypotf(dx, dy) / MAX(1.0f, 0.5f * radius)) + 1, 1, 4 * MAP_SIDE);
+      steps = CLAMP((int)(hypotf(dx, dy) / MAX(1.0f, 0.5f * radius)) + 1, 1, 8192);
     }
     for(int s = 0; s < steps; s++)
     {
@@ -475,7 +592,7 @@ static int _sources(const dt_app_correction_t *c,
   int width, height;
   if(!dt_app_photo_size(&width, &height)) return 0;
   const float side = MIN(width, height);
-  const float radius = c->radius * side;
+  const float radius = dt_app_correction_edge(c) * side;
 
   float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
   for(int i = 0; i < c->count; i++)
@@ -485,17 +602,20 @@ static int _sources(const dt_app_correction_t *c,
     y0 = MIN(y0, c->points[2 * i + 1] * height);
     y1 = MAX(y1, c->points[2 * i + 1] * height);
   }
-  // an object is larger than a spot and stands on something: look farther
-  const float reach = MAX(24.0f, (c->tool == DT_APP_ERASE ? 12.0f : 8.0f) * radius)
-    + (c->count > 1 ? 0.4f * MAX(x1 - x0, y1 - y0) : 0.0f);
+  // an object is larger than a spot and stands on something: look farther. For
+  // a line, however long, that is beside it: the photo changes with the distance
+  const float reach = MAX(24.0f, (c->tool == DT_APP_ERASE ? 12.0f : 8.0f) * radius);
   _around_t a = { 0 };
   a.left = x0 - reach;
   a.top = y0 - reach;
   const float w = x1 - x0 + 2.0f * reach, h = y1 - y0 + 2.0f * reach;
-  a.pixel = MAX(MAX(1.0f, MIN(sampler->detail * side, 0.5f * radius)),
-                MAX(radius / 8.0f, MAX(w, h) / MAP_SIDE));
-  a.map.width = MIN(MAP_SIDE, (int)(w / a.pixel) + 1);
-  a.map.height = MIN(MAP_SIDE, (int)(h / a.pixel) + 1);
+  // a scratch is thin: on pixels as large as its length asks for, it would not
+  // be seen, nor what is beside it
+  a.pixel = MAX(1.0f, MIN(sampler->detail * side, 0.5f * radius));
+  a.pixel = c->count > 1 ? MAX(a.pixel, MAX(radius / 3.0f, sqrtf(w * h / MAP_AREA)))
+    : MAX(a.pixel, MAX(radius / 8.0f, MAX(w, h) / MAP_SIDE));
+  a.map.width = (int)(w / a.pixel) + 1;
+  a.map.height = (int)(h / a.pixel) + 1;
 
   const size_t size = (size_t)a.map.width * a.map.height;
   float *at = malloc(sizeof(float) * 2 * size);
@@ -564,7 +684,7 @@ static gboolean _choose(dt_app_correction_t *c,
     gboolean new = TRUE;
     // the photo is not quite the same once corrected, nor are the places
     for(int k = 0; m && k < m->count && new; k++)
-      new = hypotf(dx - m->had[k][0] * width, dy - m->had[k][1] * height) > 0.7f * c->radius * side;
+      new = hypotf(dx - m->had[k][0] * width, dy - m->had[k][1] * height) > 0.7f * dt_app_correction_edge(c) * side;
     if(!new) continue;
     c->source[0] = c->points[0] + dx / width;
     c->source[1] = c->points[1] + dy / height;
@@ -573,7 +693,7 @@ static gboolean _choose(dt_app_correction_t *c,
   }
   if(m) return FALSE;
   // beside it, on the side where the photo goes on
-  const float away = 3.0f * c->radius * side / width;
+  const float away = 3.0f * dt_app_correction_edge(c) * side / width;
   c->source[0] = c->points[0] + (c->points[0] > 0.5f ? -away : away);
   c->source[1] = c->points[1];
   c->doubt = TRUE;
@@ -604,6 +724,7 @@ GList *dt_app_corrections_list(void)
   if(!dev) return NULL;
   // by id at once: one lookup per shape would walk all of them each time
   GHashTable *forms = g_hash_table_new(NULL, NULL);
+  _lock(dev);
   for(GList *l = dev->forms; l; l = g_list_next(l))
     g_hash_table_insert(forms, GINT_TO_POINTER(((dt_masks_form_t *)l->data)->formid), l->data);
 
@@ -626,6 +747,7 @@ GList *dt_app_corrections_list(void)
       if(c) list = g_list_prepend(list, c);
     }
   }
+  _unlock(dev);
   g_list_free(passes);
   g_hash_table_destroy(forms);
   return g_list_reverse(list);
@@ -644,21 +766,30 @@ void dt_app_corrections_free(GList *corrections)
 dt_app_correction_t *dt_app_correction_get(const dt_mask_id_t id)
 {
   dt_develop_t *dev = _dev();
+  if(!dev) return NULL;
   _found_t f;
-  return dev && _find(dev, id, &f) ? _read(&f) : NULL;
+  _lock(dev);
+  dt_app_correction_t *c = _find(dev, id, &f) ? _read(&f) : NULL;
+  _unlock(dev);
+  return c;
 }
 
 int dt_app_corrections_count(int *passes)
 {
   int count = 0, used = 0;
   dt_develop_t *dev = _dev();
-  GList *all = dev ? _passes(dev) : NULL;
-  for(GList *l = all; l; l = g_list_next(l))
+  GList *all = NULL;
+  if(dev)
   {
-    const dt_masks_form_t *group = _group(dev, l->data);
-    const int n = group ? g_list_length(group->points) : 0;
-    count += n;
-    if(n) used++;
+    _lock(dev);
+    all = _passes(dev);
+    for(GList *l = all; l; l = g_list_next(l))
+    {
+      const int n = _size_of(dev, l->data);
+      count += n;
+      if(n) used++;
+    }
+    _unlock(dev);
   }
   g_list_free(all);
   if(passes) *passes = used;
@@ -666,13 +797,6 @@ int dt_app_corrections_count(int *passes)
 }
 
 /* ---- changing ---- */
-
-static int _size_of(dt_develop_t *dev,
-                    const dt_iop_module_t *m)
-{
-  const dt_masks_form_t *group = _group(dev, m);
-  return group ? g_list_length(group->points) : 0;
-}
 
 // the last pass, or a new one after it when it is full
 static dt_iop_module_t *_pass_with_room(dt_develop_t *dev)
@@ -756,7 +880,7 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
     pass = g_list_index(passes, module) + 1;
     g_list_free(passes);
 
-    dt_pthread_mutex_lock(&dev->history_mutex);
+    _lock(dev);
     for(int room = PER_PASS - _size_of(dev, module); room > 0 && added < count; room--, added++)
     {
       dt_app_correction_t *c = corrections + added;
@@ -765,7 +889,7 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
       _remember(c);
     }
     _commit(dev, module);
-    dt_pthread_mutex_unlock(&dev->history_mutex);
+    _unlock(dev);
   }
   _show(dev);
   dt_app_corrections_end();
@@ -776,13 +900,19 @@ gboolean dt_app_correction_change(const dt_app_correction_t *c)
 {
   dt_develop_t *dev = _dev();
   _found_t f;
-  if(!dev || c->count < 1 || !_find(dev, c->id, &f)) return FALSE;
+  if(!dev || c->count < 1) return FALSE;
+  dt_app_correction_t *there = dt_app_correction_get(c->id);
+  if(!there) return FALSE;
+  dt_app_correction_free(there);
   dt_app_corrections_begin();
   _record(dev);
-  dt_pthread_mutex_lock(&dev->history_mutex);
-  _write(dev, &f, c);
-  _commit(dev, f.module);
-  dt_pthread_mutex_unlock(&dev->history_mutex);
+  _lock(dev);
+  if(_find(dev, c->id, &f))
+  {
+    _write(dev, &f, c);
+    _commit(dev, f.module);
+  }
+  _unlock(dev);
   _remember(c);
   _show(dev);
   dt_app_corrections_end();
@@ -821,22 +951,31 @@ static int _each(const dt_mask_id_t *ids,
   dt_app_corrections_begin();
   for(int i = 0; i < count; i++)
   {
-    _found_t f;
-    if(!_find(dev, ids[i], &f)) continue;
+    dt_app_correction_t *there = dt_app_correction_get(ids[i]);
+    if(!there) continue;
     done++;
-    if(!remove && (f.shape->scale != SCALE_OFF) == enabled) continue;
+    const gboolean same = !remove && !there->disabled == !!enabled;
+    dt_app_correction_free(there);
+    if(same) continue;
+    // not under the lock: it tells others, who wait for it
     _record(dev);
-    dt_pthread_mutex_lock(&dev->history_mutex);
+    _found_t f;
+    _lock(dev);
+    if(!_find(dev, ids[i], &f))
+    {
+      _unlock(dev);
+      continue;
+    }
     if(remove)
       _remove_one(dev, &f);
     else
       f.shape->scale = enabled ? 0 : SCALE_OFF;
-    dt_pthread_mutex_unlock(&dev->history_mutex);
+    _unlock(dev);
     if(!g_list_find(changed, f.module)) changed = g_list_append(changed, f.module);
   }
-  dt_pthread_mutex_lock(&dev->history_mutex);
+  _lock(dev);
   for(GList *l = changed; l; l = g_list_next(l)) _commit(dev, l->data);
-  dt_pthread_mutex_unlock(&dev->history_mutex);
+  _unlock(dev);
   if(changed) _show(dev);
   g_list_free(changed);
   dt_app_corrections_end();
@@ -911,8 +1050,12 @@ void dt_app_correction_leave_out(const dt_mask_id_t id)
   gboolean changed = FALSE;
   for(int i = 0; i < 2 && dev; i++)
   {
-    if(!_find(dev, turn[i], &f)) continue;
-    dt_pthread_mutex_lock(&dev->history_mutex);
+    _lock(dev);
+    if(!_find(dev, turn[i], &f))
+    {
+      _unlock(dev);
+      continue;
+    }
     if(i)
     {
       _left_out_opacity = f.member->opacity;
@@ -922,7 +1065,7 @@ void dt_app_correction_leave_out(const dt_mask_id_t id)
     else if(f.member->opacity == 0.0f)
       f.member->opacity = _left_out_opacity;
     _outdate(dev, f.module);
-    dt_pthread_mutex_unlock(&dev->history_mutex);
+    _unlock(dev);
     changed = TRUE;
   }
   if(changed) _show(dev);

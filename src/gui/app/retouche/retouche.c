@@ -59,7 +59,7 @@ static struct
 
   // the gesture under way
   _gesture_t gesture;
-  GArray *stroke;           // x, y of the view, then of the photo at once
+  GArray *stroke;           // u, v: the view may move while it is painted
   dt_app_correction_t *live;// the chosen one, as the gesture makes it
   float from[2];            // u, v where the gesture began
   float start[4];           // its first point and its source, then
@@ -472,7 +472,7 @@ static _part_t _part_at(const dt_app_pointer_t *p,
     _part_t part = _NOTHING;
     if(here && there)
     {
-      const float radius = MAX(9.0f, _length(c->points, c->radius));
+      const float radius = MAX(9.0f, _length(c->points, dt_app_correction_edge(c)));
       const float to_here = _distance(here, c->count, p->x, p->y);
       const float to_there = _distance(there, c->count, p->x, p->y);
       if(MIN(to_here, to_there) <= radius) part = to_there < to_here ? _ON_SOURCE : _ON_CORRECTION;
@@ -513,8 +513,8 @@ static _part_t _part_at(const dt_app_pointer_t *p,
 
 static void _add_stroke_point(const dt_app_pointer_t *p)
 {
-  const float point[2] = { p->x, p->y };
-  g_array_append_vals(_r.stroke, point, 2);
+  float point[2] = { p->x, p->y };
+  if(dt_app_screen_to_photo(point, 1)) g_array_append_vals(_r.stroke, point, 2);
 }
 
 static gboolean _pressed(const dt_app_pointer_t *p)
@@ -586,59 +586,59 @@ static gboolean _moved(const dt_app_pointer_t *p)
 // fewer points: the curve passes through them, and each one costs
 static dt_app_correction_t *_painted(void)
 {
-  const float *raw = (const float *)_r.stroke->data;
   const int count = _r.stroke->len / 2;
+  int width = 1, height = 1;
+  dt_app_photo_size(&width, &height);
+  const float side = MIN(width, height);
+  const float unit[2] = { width / side, height / side };
   dt_app_correction_t *c = g_new0(dt_app_correction_t, 1);
   c->tool = _r.tool;
   c->radius = _radius();
   c->soft = _softness();
   c->opacity = 1.0f;
   c->auto_source = TRUE;
-
-  float length = 0.0f;
-  for(int i = 1; i < count; i++)
-    length += hypotf(raw[2 * i] - raw[2 * i - 2], raw[2 * i + 1] - raw[2 * i - 1]);
-  float center[2] = { raw[0], raw[1] };
-  dt_app_screen_to_photo(center, 1);
-  const float radius = _length(center, c->radius);
-  if(length < MAX(3.0f, 0.25f * radius))
-  {
-    c->count = 1;
-    c->points = g_new(float, 2);
-    memcpy(c->points, center, sizeof(center));
-    return c;
-  }
-
-  const float step = MAX(MAX(5.0f, 0.4f * radius), length / (STROKE_MAX - 2));
   c->points = g_new(float, 2 * (STROKE_MAX + 2));
-  c->points[0] = raw[0];
-  c->points[1] = raw[1];
+  memcpy(c->points, _r.stroke->data, 2 * sizeof(float));
   c->count = 1;
-  float since = 0.0f;
-  for(int i = 1; i < count && c->count < STROKE_MAX; i++)
+  const float pixel = 1.0f / MAX(1.0f, _length(c->points, 1.0f));
+
+  // as lengths, the same both ways
+  float *raw = g_new(float, 2 * count);
+  memcpy(raw, _r.stroke->data, 2 * count * sizeof(float));
+  float length = 0.0f;
+  for(int i = 0; i < count; i++)
   {
-    const float dx = raw[2 * i] - raw[2 * i - 2], dy = raw[2 * i + 1] - raw[2 * i - 1];
-    const float d = hypotf(dx, dy);
-    // a fast hand leaves long gaps: they are lines
-    float t = step - since;
-    for(; t <= d && c->count < STROKE_MAX; t += step)
+    for(int k = 0; k < 2; k++) raw[2 * i + k] *= unit[k];
+    if(i) length += hypotf(raw[2 * i] - raw[2 * i - 2], raw[2 * i + 1] - raw[2 * i - 1]);
+  }
+  if(length >= MAX(3.0f * pixel, 0.25f * c->radius))
+  {
+    const float step = MAX(MAX(5.0f * pixel, 0.4f * c->radius), length / (STROKE_MAX - 2));
+    float since = 0.0f;
+    for(int i = 1; i < count && c->count < STROKE_MAX; i++)
     {
-      c->points[2 * c->count] = raw[2 * i - 2] + dx * t / d;
-      c->points[2 * c->count + 1] = raw[2 * i - 1] + dy * t / d;
+      const float dx = raw[2 * i] - raw[2 * i - 2], dy = raw[2 * i + 1] - raw[2 * i - 1];
+      const float d = hypotf(dx, dy);
+      // a fast hand leaves long gaps: they are lines
+      float t = step - since;
+      for(; t <= d && c->count < STROKE_MAX; t += step)
+      {
+        c->points[2 * c->count] = (raw[2 * i - 2] + dx * t / d) / unit[0];
+        c->points[2 * c->count + 1] = (raw[2 * i - 1] + dy * t / d) / unit[1];
+        c->count++;
+      }
+      since = d - (t - step);
+    }
+    // it ends where the hand stopped
+    if(c->count > 2 && since < 0.5f * step) c->count--;
+    if(c->count > 1 || since > 0.0f)
+    {
+      memcpy(c->points + 2 * c->count, (float *)_r.stroke->data + 2 * (count - 1),
+             2 * sizeof(float));
       c->count++;
     }
-    since = d - (t - step);
   }
-  // it ends where the hand stopped
-  const float *last = raw + 2 * (count - 1);
-  if(c->count > 2 && since < 0.5f * step) c->count--;
-  if(c->count > 1 || since > 0.0f)
-  {
-    c->points[2 * c->count] = last[0];
-    c->points[2 * c->count + 1] = last[1];
-    c->count++;
-  }
-  dt_app_screen_to_photo(c->points, c->count);
+  g_free(raw);
   return c;
 }
 
@@ -812,7 +812,7 @@ static void _draw_chosen(cairo_t *cr)
   float *here = c ? _on_screen(c, FALSE) : NULL, *there = c ? _on_screen(c, TRUE) : NULL;
   if(here && there)
   {
-    const float radius = MAX(2.0f, _length(c->points, c->radius));
+    const float radius = MAX(2.0f, _length(c->points, dt_app_correction_edge(c)));
     if(_r.gesture == _NONE || _r.gesture == _SLIDER)
     {
       const double dashes[] = { 5.0, 4.0 };
@@ -839,34 +839,41 @@ static void _draw_chosen(cairo_t *cr)
 
 static void _draw_painted(cairo_t *cr)
 {
-  if(_r.stroke->len < 2) return;
-  float at[2] = { _r.pressed_x, _r.pressed_y };
-  dt_app_screen_to_photo(at, 1);
-  const float *points = (const float *)_r.stroke->data;
+  const int count = _r.stroke->len / 2;
+  if(!count) return;
+  const float *stroke = (const float *)_r.stroke->data;
+  float *points = g_new(float, 2 * count);
+  memcpy(points, stroke, 2 * count * sizeof(float));
+  if(!dt_app_photo_to_screen(points, count))
+  {
+    g_free(points);
+    return;
+  }
   cairo_save(cr);
   cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
   cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
   cairo_new_path(cr);
   cairo_move_to(cr, points[0], points[1]);
   cairo_line_to(cr, points[0], points[1]);
-  for(guint i = 2; i + 1 < _r.stroke->len; i += 2) cairo_line_to(cr, points[i], points[i + 1]);
+  for(int i = 1; i < count; i++) cairo_line_to(cr, points[2 * i], points[2 * i + 1]);
   dt_app_set_source_color(cr, dt_ui_center(darktable.gui->ui), "app_attention", 0.45);
-  cairo_set_line_width(cr, 2.0 * _length(at, _radius()));
+  cairo_set_line_width(cr, 2.0 * _length(stroke, _radius()));
   cairo_stroke(cr);
   cairo_restore(cr);
+  g_free(points);
 }
 
 static void _draw_brush(cairo_t *cr,
                         const dt_app_pointer_t *p)
 {
   const float at[2] = { p->u, p->v };
-  const float radius = _length(at, _radius());
-  if(radius <= 5.0f) return;
+  const float full = _length(at, _radius());
+  if(full <= 5.0f) return;
+  const float edge = full * (1.0f + _softness());
   cairo_new_path(cr);
-  cairo_arc(cr, p->x, p->y, radius, 0.0, 2.0 * G_PI);
+  cairo_arc(cr, p->x, p->y, edge, 0.0, 2.0 * G_PI);
   _white_on_black(cr, 1.3);
-  const float full = radius * (1.0f - _softness());
-  if(full < 2.0f || radius - full < 1.5f) return;
+  if(edge - full < 1.5f) return;
   const double dashes[] = { 3.0, 3.0 };
   cairo_save(cr);
   cairo_arc(cr, p->x, p->y, full, 0.0, 2.0 * G_PI);
@@ -876,6 +883,7 @@ static void _draw_brush(cairo_t *cr,
 }
 
 static gboolean _screen(_seen_t *s);
+static void _forget_sweep(void);
 
 // what was seen of the photo, at the bottom right
 static void _draw_map(cairo_t *cr,
@@ -883,6 +891,12 @@ static void _draw_map(cairo_t *cr,
                       const int height)
 {
   if(!_r.seen->len) return;
+  if(darktable.develop->full.zoom == DT_ZOOM_FIT)
+  {
+    // all of it is on screen: the sweep is over
+    _forget_sweep();
+    return;
+  }
   int w = 0, h = 0;
   _seen_t now;
   if(!dt_dev_get_processed_size(&darktable.develop->full, &w, &h) || w < 1 || h < 1 || !_screen(&now))
@@ -1086,6 +1100,14 @@ static void _history_changed(void)
 
 static gboolean _escape(void)
 {
+  if(_r.gesture == _PAINT)
+  {
+    // the button is still down: what follows until it is released is nothing
+    _r.gesture = _NONE;
+    g_array_set_size(_r.stroke, 0);
+    dt_app_canvas_redraw();
+    return TRUE;
+  }
   if(!dt_is_valid_maskid(_r.chosen)) return FALSE;
   _finish();
   _r.chosen = NO_MASKID;

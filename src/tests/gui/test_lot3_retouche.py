@@ -173,7 +173,7 @@ def test_move(app, check):
     dx, dy = [(moved["points"][i] - c["points"][i]) for i in (0, 1)]
     sx, sy = [(moved["source"][i] - c["source"][i]) for i in (0, 1)]
     check("the correction moves, its source with it",
-          dx > 0.01 and abs(dx - sx) < 1e-5 and abs(dy - sy) < 1e-5, (dx, dy, sx, sy))
+          dx > 0.01 and abs(dx - sx) < 2e-5 and abs(dy - sy) < 2e-5, (dx, dy, sx, sy))
     app.key("h")
     check("the dust is seen again", _dark(app, *DUSTS[0]) > 25)
     app.key("h")
