@@ -658,7 +658,8 @@ static void _opened(gpointer data)
   _s.album = GPOINTER_TO_UINT(data);
   dt_app_album_t *album = _s.album ? dt_app_album_get(_s.album) : NULL;
   if(!album) _s.album = 0;
-  _s.photos = album ? dt_app_album_photos(_s.album) : dt_app_photos();
+  _s.photos = album ? dt_app_album_photos(_s.album)
+                    : dt_app_without_versions(dt_app_photos());
   if(album) _s.what = g_strdup(dt_app_album_title(album->tag));
   dt_app_album_free(album);
   _read_photos();

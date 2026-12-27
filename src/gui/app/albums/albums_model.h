@@ -47,6 +47,10 @@ dt_app_album_t *dt_app_album_get(const guint id);
  *  From any thread. */
 GList *dt_app_album_photos(const guint id);
 
+/** the same list without the saved versions of a photo, that are hidden rows of
+ *  the library: a list may be older than they are. Takes the list. */
+GList *dt_app_without_versions(GList *photos);
+
 /** the name of its folder in "Exports": never that of another album. To free. */
 char *dt_app_album_export_folder(const guint id);
 

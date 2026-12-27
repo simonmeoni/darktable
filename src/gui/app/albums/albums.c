@@ -127,7 +127,8 @@ static void _use_name(const gboolean left)
   if(text[0] && id == NEW)
   {
     // the chosen photos of the grid go in it, as in Lightroom
-    GList *photos = dt_app_view() == DT_APP_GRID ? dt_app_photos() : NULL;
+    GList *photos = dt_app_view() == DT_APP_GRID
+                      ? dt_app_without_versions(dt_app_photos()) : NULL;
     const int n = g_list_length(photos);
     done = dt_app_album_create(text, photos, &why) != 0;
     g_list_free(photos);
@@ -332,6 +333,7 @@ static void _dropped(GtkWidget *widget,
   GList *photos = NULL;
   for(int i = bytes / (int)sizeof(dt_imgid_t) - 1; i >= 0; i--)
     photos = g_list_prepend(photos, GINT_TO_POINTER(ids[i]));
+  photos = dt_app_without_versions(photos);
   _add_photos(GPOINTER_TO_UINT(data), photos);
   g_list_free(photos);
 }
@@ -449,7 +451,10 @@ static void _update_count(void)
   int n = 0;
   sqlite3_stmt *stmt;
   DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
-                              "SELECT COUNT(*) FROM main.images", -1, &stmt, NULL);
+                              "SELECT COUNT(*) FROM main.images WHERE (flags & ?1) = 0",
+                              -1, &stmt, NULL);
+  // the saved versions of a photo are hidden rows
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, DT_IMAGE_REMOVE);
   if(sqlite3_step(stmt) == SQLITE_ROW) n = sqlite3_column_int(stmt, 0);
   sqlite3_finalize(stmt);
   gchar *text = g_strdup_printf("%d", n);
@@ -466,7 +471,7 @@ static void _into_chosen(const int index,
   const guint id = index > 0 ? ids[index - 1] : 0;
   dt_app_list_set(_a.into, 0);
   if(!id) return;
-  GList *photos = dt_app_photos();
+  GList *photos = dt_app_without_versions(dt_app_photos());
   if(photos) _add_photos(id, photos);
   g_list_free(photos);
 }

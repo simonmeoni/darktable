@@ -119,6 +119,22 @@ GList *dt_app_album_photos(const guint id)
   return g_list_reverse(photos);
 }
 
+GList *dt_app_without_versions(GList *photos)
+{
+  sqlite3_stmt *stmt = _prepare("SELECT 1 FROM main.images WHERE id = ?1 AND (flags & ?2) != 0");
+  for(GList *l = photos; l;)
+  {
+    GList *next = g_list_next(l);
+    DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, GPOINTER_TO_INT(l->data));
+    DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, DT_IMAGE_REMOVE);
+    if(sqlite3_step(stmt) == SQLITE_ROW) photos = g_list_delete_link(photos, l);
+    DT_DEBUG_SQLITE3_RESET(stmt);
+    l = next;
+  }
+  sqlite3_finalize(stmt);
+  return photos;
+}
+
 char *dt_app_album_export_folder(const guint id)
 {
   GList *albums = _read(0);
@@ -307,6 +323,7 @@ static _state_t *_state_read(const guint id)
     state->flags = sqlite3_column_int(stmt, 2);
   }
   sqlite3_finalize(stmt);
+  // hidden versions too: left behind, they would keep the tag of a deleted album
   stmt = _prepare(id ? "SELECT imgid, position FROM main.tagged_images WHERE tagid = ?1"
                      : "SELECT id, position FROM main.images WHERE ?1 = 0");
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, id);
