@@ -1178,7 +1178,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   /* On a reduced photo two dusts that are near have no pixel between them that is
      clean, and the border of the heal is on one: around both there is one. The
      others must have been corrected, as this area hides what it covers. */
-  if(done_count && had < 0.75f)
+  if(done_count && had < 0.85f)
   {
     int left = 0;
     for(int k = 0; k < around; k++)
