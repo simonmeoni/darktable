@@ -213,6 +213,24 @@ static void _click(const char *argument, GString *answer)
     g_string_append(answer, widget ? "not a button, or off" : "not on screen");
 }
 
+// where a script has no mouse: a click on the photo itself
+static void _press(const char *argument, GString *answer)
+{
+  char *end = NULL;
+  const double u = g_ascii_strtod(argument, &end), v = g_ascii_strtod(end, NULL);
+  GdkRectangle shown = { 0 };
+  dt_app_photo_shown(&shown);
+  if(shown.width <= 0)
+  {
+    g_string_append(answer, "no photo");
+    return;
+  }
+  const double x = shown.x + u * shown.width, y = shown.y + v * shown.height;
+  dt_control_mouse_moved(x, y, 1.0, 0);
+  dt_control_button_pressed(x, y, 1.0, GDK_BUTTON_PRIMARY, GDK_BUTTON_PRESS, 0);
+  dt_control_button_released(x, y, GDK_BUTTON_PRIMARY, GDK_BUTTON1_MASK);
+}
+
 static void _where(const char *argument, GString *answer)
 {
   GtkWidget *widget = _widget(argument);
@@ -549,7 +567,7 @@ void dt_app_probe_start(void)
   {
     { "show", _show }, { "tool", _tool }, { "close", _close }, { "sheet", _sheet },
     { "run", _run }, { "key", _key }, { "click", _click }, { "advanced", _advanced }, { "state", _state },
-    { "where", _where }, { "capture", _capture },
+    { "press", _press }, { "where", _where }, { "capture", _capture },
     { "cairo", _cairo }, { "font", _font }, { "text", _text }, { "log", _log }, { "toast", _toast },
     { "progress", _progress }, { "error", _error }, { "quit", _quit },
   };
