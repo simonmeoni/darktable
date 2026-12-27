@@ -16,78 +16,908 @@
     along with darktable.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "common/film.h"
-#include "control/jobs/control_jobs.h"
+#include "common/styles.h"
+#include "control/conf.h"
+#include "control/control.h"
+#include "control/jobs.h"
+#include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/importer/importer_copy.h"
+#include "gui/app/importer/importer_grid.h"
+#include "gui/app/importer/importer_job.h"
+#include "gui/app/importer/importer_names.h"
+#include "gui/app/importer/importer_scan.h"
 
-/* adds photos where they are, nothing is copied nor moved */
+#include <glib/gstdio.h>
 
-static GtkFileChooserNative *_chooser_new(const char *title,
-                                          const GtkFileChooserAction action)
+#define SECOND_DISK "app/import_second_disk"
+#define LOOK_SECONDS 2
+
+/* the sheet: where the photos come from and which ones, at the left; what is
+   done with them, at the right; how far it is, under both */
+
+static struct
+{
+  GtkWidget *source_place, *count, *all, *stack, *empty_text; // left
+  GtkWidget *form, *files_place, *folder, *album, *preset_place; // right
+  GtkWidget *second, *second_text, *second_change, *problem;
+  GtkWidget *status, *bar, *state, *detail; // under them
+  GtkWidget *cancel, *go;
+
+  char *source;        // the folder shown, NULL: none
+  gboolean scanning;
+  int scan_number;     // the last one asked for
+  GList *cards;        // dt_app_card_t
+  gboolean looking;    // for cards
+  guint timer;
+
+  gboolean copy;
+  char *second_disk;
+  gboolean with_second;
+  char **presets;      // names of the styles, in the order of the list
+  int preset;          // 0: none
+  guint pill;          // message at the bottom, once the sheet is closed
+} _s;
+
+static void _update(void);
+static void _set_source(const char *path);
+
+/* ---- small things ---- */
+
+static const char *_pictures(void)
+{
+  static char *path = NULL;
+  if(!path)
+  {
+    const char *known = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+    path = known ? g_strdup(known) : g_build_filename(g_get_home_dir(), "Pictures", NULL);
+  }
+  return path;
+}
+
+static void _set_label(GtkWidget *button,
+                       const char *text)
+{
+  gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(button))), text);
+}
+
+static void _set_text(GtkWidget *label,
+                      const char *text)
+{
+  gtk_label_set_text(GTK_LABEL(label), text ? text : "");
+  gtk_widget_set_visible(label, text && text[0]);
+}
+
+// the lists have fixed lines: another one takes the place
+static void _put_list(GtkWidget *place,
+                      GtkWidget *list,
+                      const char *name)
+{
+  GtkWidget *old = gtk_bin_get_child(GTK_BIN(place));
+  if(old) gtk_widget_destroy(old);
+  gtk_widget_set_name(list, name);
+  gtk_widget_set_hexpand(list, TRUE);
+  gtk_container_add(GTK_CONTAINER(place), list);
+}
+
+static char *_choose_folder(const char *title,
+                            const char *from)
 {
   GtkFileChooserNative *chooser = gtk_file_chooser_native_new
-    (title, GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)), action, "Ajouter", "Annuler");
-  const char *pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
-  gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(chooser),
-                                      pictures ? pictures : g_get_home_dir());
-  return chooser;
-}
-
-static void _done(void)
-{
-  dt_app_sheet_close();
-  dt_app_show_all_photos();
-}
-
-static void _folder(gpointer data)
-{
-  GtkFileChooserNative *chooser =
-    _chooser_new("Choisir un dossier", GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
+    (title, GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)),
+     GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "Choisir", "Annuler");
+  gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(chooser), from);
+  char *path = NULL;
   if(dt_gui_native_dialog_run(GTK_NATIVE_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT)
-  {
-    gchar *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
-    if(path && dt_is_valid_filmid(dt_film_import(path)))
-      _done();
-    else
-      dt_app_error("Ce dossier n’a pas pu être ouvert", path, NULL, NULL);
-    g_free(path);
-  }
+    path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
   g_object_unref(chooser);
+  return path;
 }
 
-static void _photos(gpointer data)
+/* ---- the photos of the source ---- */
+
+typedef struct _scan_job_t
 {
-  GtkFileChooserNative *chooser =
-    _chooser_new("Choisir des photos", GTK_FILE_CHOOSER_ACTION_OPEN);
-  gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(chooser), TRUE);
-  if(dt_gui_native_dialog_run(GTK_NATIVE_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT)
+  int number;
+  char *folder;
+  dt_app_scan_t *scan;
+} _scan_job_t;
+
+static void _scan_job_free(gpointer data)
+{
+  _scan_job_t *job = data;
+  dt_app_scan_free(job->scan);
+  g_free(job->folder);
+  g_free(job);
+}
+
+static gboolean _scan_stop(gpointer data)
+{
+  return !dt_control_running() || g_atomic_int_get(&_s.scan_number) != GPOINTER_TO_INT(data);
+}
+
+static gboolean _scanned(gpointer data)
+{
+  _scan_job_t *job = data;
+  if(job->number != _s.scan_number) return G_SOURCE_REMOVE;
+  _s.scanning = FALSE;
+  if(job->scan->card) _s.copy = TRUE;
+  dt_app_import_grid_set(job->scan);
+  job->scan = NULL;
+  _update();
+  return G_SOURCE_REMOVE;
+}
+
+static int32_t _scan_run(dt_job_t *control)
+{
+  _scan_job_t *job = dt_control_job_get_params(control);
+  _scan_job_t *answer = g_new0(_scan_job_t, 1);
+  answer->number = job->number;
+  answer->scan = dt_app_import_scan(job->folder, _scan_stop, GINT_TO_POINTER(job->number));
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _scanned, answer, _scan_job_free);
+  return 0;
+}
+
+static void _scan_source(void)
+{
+  dt_app_import_grid_set(NULL);
+  const int number = g_atomic_int_add(&_s.scan_number, 1) + 1;
+  _s.scanning = _s.source != NULL;
+  if(_s.source)
   {
-    GSList *chosen = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(chooser));
-    GList *paths = NULL;
-    for(const GSList *l = chosen; l; l = g_slist_next(l)) paths = g_list_append(paths, l->data);
-    g_slist_free(chosen);
-    // the job frees the list
-    if(paths)
+    _scan_job_t *job = g_new0(_scan_job_t, 1);
+    job->number = number;
+    job->folder = g_strdup(_s.source);
+    dt_job_t *control = dt_control_job_create(&_scan_run, "app import scan");
+    dt_control_job_set_params(control, job, _scan_job_free);
+    dt_control_add_job(DT_JOB_QUEUE_SYSTEM_BG, control);
+  }
+  _update();
+}
+
+/* ---- the list of sources ---- */
+
+static gboolean _is_card(const char *path)
+{
+  for(const GList *l = _s.cards; l; l = g_list_next(l))
+    if(!g_strcmp0(((dt_app_card_t *)l->data)->path, path)) return TRUE;
+  return FALSE;
+}
+
+static void _source_chosen(const int index,
+                           gpointer data);
+
+static void _fill_sources(void)
+{
+  GPtrArray *labels = g_ptr_array_new_with_free_func(g_free);
+  int active = -1;
+  for(const GList *l = _s.cards; l; l = g_list_next(l))
+  {
+    const dt_app_card_t *card = l->data;
+    if(!g_strcmp0(card->path, _s.source)) active = labels->len;
+    g_ptr_array_add(labels, g_strconcat("Carte ", card->name, NULL));
+  }
+  if(_s.source && active < 0)
+  {
+    active = labels->len;
+    g_ptr_array_add(labels, g_path_get_basename(_s.source));
+  }
+  if(!_s.source)
+  {
+    active = labels->len;
+    g_ptr_array_add(labels, g_strdup("Choisir une source"));
+  }
+  g_ptr_array_add(labels, g_strdup("Dossier…"));
+  _put_list(_s.source_place,
+            dt_app_list_new((const char *const *)labels->pdata, labels->len, active,
+                            _source_chosen, NULL),
+            "app-import-source");
+  gtk_widget_set_tooltip_text(_s.source_place, _s.source);
+  g_ptr_array_free(labels, TRUE);
+}
+
+static void _ask_folder(gpointer data)
+{
+  char *path = _choose_folder("Choisir un dossier", _s.source ? _s.source : _pictures());
+  if(path) _set_source(path);
+  else _fill_sources();
+  g_free(path);
+}
+
+// out of the handler of a list that is about to be replaced
+static gboolean _source_later(gpointer data)
+{
+  const int index = GPOINTER_TO_INT(data);
+  const int cards = g_list_length(_s.cards);
+  if(index < cards)
+    _set_source(((dt_app_card_t *)g_list_nth_data(_s.cards, index))->path);
+  else if(index > cards)
+    _ask_folder(NULL);
+  return G_SOURCE_REMOVE;
+}
+
+static void _source_chosen(const int index,
+                           gpointer data)
+{
+  g_idle_add(_source_later, GINT_TO_POINTER(index));
+}
+
+static void _set_source(const char *path)
+{
+  char *source = g_strdup(path);
+  g_free(_s.source);
+  _s.source = source;
+  _fill_sources();
+  _scan_source();
+}
+
+static gboolean _cards_found(gpointer data)
+{
+  GList *cards = data;
+  _s.looking = FALSE;
+  gboolean same = g_list_length(cards) == g_list_length(_s.cards);
+  for(const GList *l = cards; l && same; l = g_list_next(l))
+    same = _is_card(((dt_app_card_t *)l->data)->path);
+  if(same)
+  {
+    g_list_free_full(cards, dt_app_card_free);
+    return G_SOURCE_REMOVE;
+  }
+  const gboolean lost = _s.source && _is_card(_s.source);
+  g_list_free_full(_s.cards, dt_app_card_free);
+  _s.cards = cards;
+  // while an import runs, or can be resumed, its photos stay on screen
+  if(dt_app_import_state().phase != DT_APP_IMPORT_NONE)
+    _fill_sources();
+  else if(!_s.source && cards)
+    _set_source(((dt_app_card_t *)cards->data)->path);
+  else if(lost && !_is_card(_s.source))
+    _set_source(NULL);
+  else
+    _fill_sources();
+  return G_SOURCE_REMOVE;
+}
+
+static int32_t _look_run(dt_job_t *job)
+{
+  g_idle_add(_cards_found, dt_app_import_cards());
+  return 0;
+}
+
+static gboolean _look_for_cards(gpointer data)
+{
+  if(!_s.looking)
+  {
+    _s.looking = TRUE;
+    dt_control_add_job(DT_JOB_QUEUE_SYSTEM_BG, dt_control_job_create(&_look_run, "app import cards"));
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+/* ---- what to do with them ---- */
+
+static void _copy_chosen(const int index,
+                         gpointer data)
+{
+  _s.copy = index == 0;
+  _update();
+}
+
+static void _preset_chosen(const int index,
+                           gpointer data)
+{
+  _s.preset = index;
+}
+
+static void _fill_presets(void)
+{
+  char *was = _s.presets && _s.preset ? g_strdup(_s.presets[_s.preset - 1]) : NULL;
+  GPtrArray *labels = g_ptr_array_new_with_free_func(g_free);
+  GPtrArray *names = g_ptr_array_new();
+  g_ptr_array_add(labels, g_strdup("Aucun"));
+  _s.preset = 0;
+  GList *styles = dt_styles_get_list("");
+  for(const GList *l = styles; l; l = g_list_next(l))
+  {
+    const dt_style_t *style = l->data;
+    char *label = dt_app_import_preset_text(style->name);
+    if(!label) continue;
+    if(!g_strcmp0(was, style->name)) _s.preset = labels->len;
+    g_ptr_array_add(labels, label);
+    g_ptr_array_add(names, g_strdup(style->name));
+  }
+  g_list_free_full(styles, dt_style_free);
+  g_ptr_array_add(names, NULL);
+  g_strfreev(_s.presets);
+  _s.presets = (char **)g_ptr_array_free(names, FALSE);
+  _put_list(_s.preset_place,
+            dt_app_list_new((const char *const *)labels->pdata, labels->len, _s.preset,
+                            _preset_chosen, NULL),
+            "app-import-preset");
+  g_ptr_array_free(labels, TRUE);
+  g_free(was);
+}
+
+static void _set_second_disk(const char *path)
+{
+  char *disk = path && path[0] ? g_strdup(path) : NULL;
+  g_free(_s.second_disk);
+  _s.second_disk = disk;
+}
+
+static void _change_second(gpointer data)
+{
+  char *path = _choose_folder("Où garder la deuxième copie ?",
+                              _s.second_disk ? _s.second_disk : g_get_home_dir());
+  if(path)
+  {
+    _set_second_disk(path);
+    dt_conf_set_string(SECOND_DISK, path);
+  }
+  _s.with_second = _s.second_disk && (_s.with_second || path);
+  g_free(path);
+  _update();
+}
+
+static gboolean _change_second_later(gpointer data)
+{
+  _change_second(NULL);
+  return G_SOURCE_REMOVE;
+}
+
+static void _second_toggled(const int checked,
+                            gpointer data)
+{
+  _s.with_second = checked;
+  if(checked && !_s.second_disk)
+    g_idle_add(_change_second_later, NULL);
+  else
+    _update();
+}
+
+static void _folder_browse(gpointer data)
+{
+  char *path = _choose_folder("Ranger les photos dans", _pictures());
+  if(!path) return;
+  char *text = dt_app_import_folder_text(path, _pictures());
+  gtk_entry_set_text(GTK_ENTRY(_s.folder), text);
+  g_free(text);
+  g_free(path);
+}
+
+static void _edited(GtkEditable *entry,
+                    gpointer data)
+{
+  _update();
+}
+
+// where the second copies of this import go: the same folder, on the other disk
+static char *_second_folder(const char *folder)
+{
+  const char *pictures = _pictures();
+  const size_t n = strlen(pictures);
+  if(!strncmp(folder, pictures, n) && folder[n] == '/')
+    return g_build_filename(_s.second_disk, folder + n + 1, NULL);
+  char *name = g_path_get_basename(folder);
+  char *path = g_build_filename(_s.second_disk, name, NULL);
+  g_free(name);
+  return path;
+}
+
+static gboolean _same_disk(const char *a,
+                           const char *b)
+{
+  GStatBuf sa, sb;
+  char *at = g_strdup(a);
+  while(g_stat(at, &sa) && strcmp(at, "/"))
+  {
+    char *parent = g_path_get_dirname(at);
+    g_free(at);
+    at = parent;
+  }
+  g_free(at);
+  return !g_stat(b, &sb) && sa.st_dev == sb.st_dev;
+}
+
+// why it cannot start as it is asked, NULL if it can
+static const char *_problem(const char *folder,
+                            const char *second)
+{
+  const dt_app_scan_t *scan = dt_app_import_grid_scan();
+  if(!_s.copy || !scan) return NULL;
+  if(!folder) return "Ce dossier n’est pas un nom possible.";
+  if(dt_app_import_on_card(folder) || (scan->card && dt_app_copy_is_inside(folder, _s.source)))
+    return "Ce dossier est sur une carte : rien n’y est jamais écrit.";
+  if(!second) return NULL;
+  if(!g_file_test(_s.second_disk, G_FILE_TEST_IS_DIR))
+    return "Le disque de la deuxième copie n’est pas branché.";
+  if(dt_app_import_on_card(second) || (scan->card && dt_app_copy_is_inside(second, _s.source)))
+    return "La deuxième copie ne peut pas être sur une carte.";
+  if(dt_app_copy_is_inside(second, folder) || dt_app_copy_is_inside(folder, second))
+    return "La deuxième copie irait au même endroit que la première.";
+  return NULL;
+}
+
+/* ---- the import ---- */
+
+static void _changed(void);
+
+static char *_field(GtkWidget *entry,
+                    char *(*read)(const char *text))
+{
+  return read(gtk_entry_get_text(GTK_ENTRY(entry)));
+}
+
+static char *_folder_path(const char *text)
+{
+  return dt_app_import_folder_path(text, _pictures());
+}
+
+static void _start(void)
+{
+  const dt_app_scan_t *scan = dt_app_import_grid_scan();
+  dt_app_import_order_t *order = g_new0(dt_app_import_order_t, 1);
+  order->paths = dt_app_import_grid_paths();
+  order->source = g_strdup(_s.source);
+  order->card = scan->card;
+  order->left_behind = scan->others + dt_app_import_grid_new_ones() - dt_app_import_grid_chosen();
+  order->copy = _s.copy;
+  if(_s.copy)
+  {
+    order->folder = _field(_s.folder, _folder_path);
+    if(_s.with_second)
     {
-      dt_control_import(paths, NULL, TRUE);
-      _done();
+      order->second_disk = g_strdup(_s.second_disk);
+      order->second_folder = _second_folder(order->folder);
     }
   }
-  g_object_unref(chooser);
+  order->album = _field(_s.album, dt_app_import_album_name);
+  if(_s.preset) order->style = g_strdup(_s.presets[_s.preset - 1]);
+  dt_app_import_start(order, _changed);
+}
+
+static void _go(gpointer data)
+{
+  switch(dt_app_import_state().phase)
+  {
+    case DT_APP_IMPORT_NONE:
+      _start();
+      break;
+    case DT_APP_IMPORT_RUNNING:
+      break;
+    case DT_APP_IMPORT_FINISHED:
+      dt_app_import_show();
+      dt_app_sheet_close();
+      break;
+    default:
+      dt_app_import_resume();
+      break;
+  }
+}
+
+static void _cancel(gpointer data)
+{
+  const dt_app_import_state_t state = dt_app_import_state();
+  if(state.phase == DT_APP_IMPORT_RUNNING)
+    dt_app_import_stop();
+  else if(state.phase == DT_APP_IMPORT_FINISHED && state.failed)
+    dt_app_import_resume();
+  else if(state.phase == DT_APP_IMPORT_NONE || state.phase == DT_APP_IMPORT_FINISHED)
+    dt_app_sheet_close();
+  else
+  {
+    dt_app_import_forget();
+    _scan_source();
+  }
+}
+
+// what happened, in one or two sentences. To free.
+static char *_state_text(const dt_app_import_state_t *state)
+{
+  const dt_app_import_order_t *order = dt_app_import_order();
+  const gboolean one = state->failed == 1;
+  switch(state->phase)
+  {
+    case DT_APP_IMPORT_NONE:
+      return NULL;
+    case DT_APP_IMPORT_RUNNING:
+      return g_strdup(order->copy ? "Copie et vérification…" : "Ajout à la bibliothèque…");
+    case DT_APP_IMPORT_STOPPED:
+      return g_strdup_printf("Arrêté : %d photo%s sur %d. Rien n’a été effacé.", state->done,
+                             state->done > 1 ? "s" : "", state->total);
+    case DT_APP_IMPORT_FULL:
+    {
+      char *size = dt_app_copy_size_text(state->missing);
+      char *text = g_strdup_printf("Il manque %s%s. Rien n’a été effacé%s.", size,
+                                   state->second ? " sur le disque de la deuxième copie" : "",
+                                   order->card ? " de la carte" : "");
+      g_free(size);
+      return text;
+    }
+    case DT_APP_IMPORT_SOURCE_GONE:
+      return g_strdup(order->card ? "La carte n’est plus là. Remets-la pour reprendre."
+                                  : "Le dossier n’est plus là.");
+    case DT_APP_IMPORT_NOT_WRITTEN:
+      return g_strdup(state->second ? "Impossible d’écrire la deuxième copie."
+                                    : "Impossible d’écrire dans ce dossier.");
+    case DT_APP_IMPORT_FINISHED:
+      break;
+  }
+  if(state->failed)
+    return g_strdup_printf("%d photo%s n’%s pas été importée%s.%s", state->failed, one ? "" : "s",
+                           one ? "a" : "ont", one ? "" : "s",
+                           order->card ? " N’efface pas la carte." : "");
+  if(!order->copy) return g_strdup("Terminé.");
+  if(!order->card) return g_strdup("Terminé, fichiers vérifiés.");
+  if(!order->left_behind)
+    return g_strdup("Terminé, fichiers vérifiés. Tu peux éjecter la carte.");
+  return g_strdup_printf("Terminé, fichiers vérifiés. Tu peux éjecter la carte. "
+                         "%d autre%s fichier%s n’%s que sur elle : ne l’efface pas encore.",
+                         order->left_behind, order->left_behind > 1 ? "s" : "",
+                         order->left_behind > 1 ? "s" : "",
+                         order->left_behind > 1 ? "sont" : "est");
+}
+
+static gboolean _is_trouble(const dt_app_import_state_t *state)
+{
+  return state->phase > DT_APP_IMPORT_STOPPED
+         || (state->phase == DT_APP_IMPORT_FINISHED && state->failed);
+}
+
+static void _show_photos(gpointer data)
+{
+  dt_app_import_show();
+  dt_app_import_forget();
+}
+
+static void _open_sheet(gpointer data)
+{
+  dt_app_sheet_open("importer", NULL);
+}
+
+static void _stop(gpointer data)
+{
+  dt_app_import_stop();
+}
+
+// the sheet is closed: the bottom of the photo tells the rest
+static void _tell_below(void)
+{
+  const dt_app_import_state_t state = dt_app_import_state();
+  if(state.phase == DT_APP_IMPORT_RUNNING)
+  {
+    if(!_s.pill) _s.pill = dt_app_progress_start("Copie et vérification…", _stop, NULL);
+    dt_app_progress_set(_s.pill, state.fraction);
+    return;
+  }
+  if(!_s.pill) return;
+  dt_app_progress_end(_s.pill);
+  _s.pill = 0;
+  char *text = _state_text(&state);
+  const gboolean good = state.phase == DT_APP_IMPORT_FINISHED && !state.failed;
+  dt_app_message(text, _is_trouble(&state), good ? "Voir les photos" : "Ouvrir",
+                 good ? _show_photos : _open_sheet, NULL);
+  g_free(text);
+}
+
+static void _changed(void)
+{
+  if(g_strcmp0(dt_app_sheet_current(), "importer"))
+    _tell_below();
+  else
+    _update();
+}
+
+/* ---- the sheet ---- */
+
+static void _update_photos(const gboolean idle)
+{
+  const dt_app_scan_t *scan = dt_app_import_grid_scan();
+  const int total = scan ? scan->photos->len : 0;
+  const int chosen = dt_app_import_grid_chosen(), free_ones = dt_app_import_grid_new_ones();
+  char *count = !total ? NULL
+    : g_strdup_printf("%d choisie%s sur %d", chosen, chosen > 1 ? "s" : "", total);
+  gtk_label_set_text(GTK_LABEL(_s.count), count ? count : "");
+  g_free(count);
+  gtk_widget_set_visible(_s.all, free_ones > 0);
+  gtk_widget_set_sensitive(_s.all, idle);
+  _set_label(_s.all, chosen == free_ones ? "Tout décocher" : "Tout cocher");
+
+  const char *empty = !_s.source ? "Insère une carte ou choisis un dossier."
+    : _s.scanning ? "Lecture…"
+    : scan && scan->error ? "Ce dossier n’a pas pu être ouvert."
+    : "Aucune photo ici.";
+  gtk_label_set_text(GTK_LABEL(_s.empty_text), empty);
+  gtk_stack_set_visible_child_name(GTK_STACK(_s.stack), total ? "photos" : "empty");
+}
+
+static void _update(void)
+{
+  if(!_s.go) return;
+  const dt_app_import_state_t state = dt_app_import_state();
+  const gboolean idle = state.phase == DT_APP_IMPORT_NONE;
+  const dt_app_scan_t *scan = dt_app_import_grid_scan();
+  const int chosen = dt_app_import_grid_chosen();
+
+  gtk_widget_set_sensitive(_s.source_place, idle);
+  gtk_widget_set_sensitive(_s.stack, idle);
+  gtk_widget_set_sensitive(_s.form, idle);
+  _update_photos(idle);
+
+  // darktable writes a small file beside each photo it knows: not on a card
+  static const char *const files[] = { "Copier dans la bibliothèque", "Laisser sur place" };
+  const int choices = scan && scan->card ? 1 : 2;
+  GtkWidget *list = gtk_bin_get_child(GTK_BIN(_s.files_place));
+  if(!list || GPOINTER_TO_INT(g_object_get_data(G_OBJECT(list), "choices")) != choices)
+  {
+    list = dt_app_list_new(files, choices, _s.copy ? 0 : 1, _copy_chosen, NULL);
+    g_object_set_data(G_OBJECT(list), "choices", GINT_TO_POINTER(choices));
+    _put_list(_s.files_place, list, "app-import-files");
+  }
+  else
+    dt_app_list_set(list, _s.copy ? 0 : 1);
+  gtk_widget_set_sensitive(gtk_widget_get_parent(_s.folder), _s.copy);
+  gtk_widget_set_sensitive(_s.second, _s.copy);
+
+  char *folder = _s.copy ? _field(_s.folder, _folder_path) : NULL;
+  char *second = _s.copy && _s.with_second && _s.second_disk && folder ? _second_folder(folder) : NULL;
+  dt_app_check_set(_s.second, _s.copy && _s.with_second);
+  char *where = second
+    ? g_strconcat(second, _same_disk(folder, _s.second_disk)
+                  ? "\nSur le même disque que la première : elle ne protège pas d’une panne." : "",
+                  NULL)
+    : NULL;
+  _set_text(_s.second_text, where);
+  gtk_widget_set_visible(_s.second_change, second != NULL);
+  g_free(where);
+  const char *problem = idle ? _problem(folder, second) : NULL;
+  _set_text(_s.problem, problem);
+  g_free(folder);
+  g_free(second);
+
+  char *text = _state_text(&state);
+  gtk_widget_set_visible(_s.status, !idle);
+  gtk_label_set_text(GTK_LABEL(_s.state), text ? text : "");
+  g_free(text);
+  GtkStyleContext *style = gtk_widget_get_style_context(_s.state);
+  if(_is_trouble(&state)) gtk_style_context_add_class(style, "app-attention");
+  else gtk_style_context_remove_class(style, "app-attention");
+  gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(_s.bar),
+                                state.phase == DT_APP_IMPORT_FINISHED ? 1.0 : state.fraction);
+  char *detail = idle ? NULL : dt_app_import_detail();
+  _set_text(_s.detail, detail);
+  g_free(detail);
+
+  char *import = chosen ? g_strdup_printf("Importer %d photo%s", chosen, chosen > 1 ? "s" : "")
+                        : g_strdup("Importer");
+  const gboolean running = state.phase == DT_APP_IMPORT_RUNNING;
+  const gboolean finished = state.phase == DT_APP_IMPORT_FINISHED;
+  _set_label(_s.go, idle || running ? import : finished ? "Voir les photos" : "Reprendre");
+  gtk_widget_set_sensitive(_s.go, !running && (!idle || (chosen && !problem)));
+  _set_label(_s.cancel, idle ? "Annuler" : running ? "Arrêter" : !finished ? "Abandonner"
+                        : state.failed ? "Réessayer" : "Fermer");
+  g_free(import);
+}
+
+static void _toggle_all(gpointer data)
+{
+  dt_app_import_grid_choose_all(dt_app_import_grid_chosen() != dt_app_import_grid_new_ones());
+}
+
+static GtkWidget *_field_new(const char *label,
+                             GtkWidget *widget)
+{
+  GtkWidget *field = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+  dt_gui_box_add(field, dt_app_text_new(label, DT_APP_TEXT_MUTED), widget);
+  return field;
+}
+
+static GtkWidget *_place_new(void)
+{
+  // a GtkBin without a look nor a window
+  GtkWidget *place = gtk_event_box_new();
+  gtk_event_box_set_visible_window(GTK_EVENT_BOX(place), FALSE);
+  return place;
+}
+
+static GtkWidget *_entry_new(const char *name)
+{
+  GtkWidget *entry = gtk_entry_new();
+  gtk_widget_set_name(entry, name);
+  gtk_entry_set_width_chars(GTK_ENTRY(entry), 8);
+  gtk_widget_set_hexpand(entry, TRUE);
+  g_signal_connect(entry, "changed", G_CALLBACK(_edited), NULL);
+  return entry;
+}
+
+static GtkWidget *_named(GtkWidget *widget,
+                         const char *name)
+{
+  gtk_widget_set_name(widget, name);
+  return widget;
+}
+
+// a text that wraps, in a place of about chars letters: without that the sheet
+// asks for the height it would have one word wide
+static GtkWidget *_wrapped_new(const char *name,
+                               const dt_app_text_t kind,
+                               const int chars)
+{
+  GtkWidget *label = _named(dt_app_text_new("", kind), name);
+  gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+  gtk_label_set_width_chars(GTK_LABEL(label), chars);
+  gtk_label_set_max_width_chars(GTK_LABEL(label), chars);
+  return label;
+}
+
+static GtkWidget *_build_photos(void)
+{
+  _s.source_place = _place_new();
+  _s.all = _named(dt_app_button_new("Tout décocher", _toggle_all, NULL), "app-import-all");
+  _s.count = _named(dt_app_text_new("", DT_APP_TEXT_MUTED), "app-import-count");
+  gtk_label_set_xalign(GTK_LABEL(_s.count), 1.0);
+
+  GtkWidget *scrolled = gtk_scrolled_window_new(NULL, NULL);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER,
+                                 GTK_POLICY_AUTOMATIC);
+  gtk_container_add(GTK_CONTAINER(scrolled), dt_app_import_grid_new(_update));
+
+  GtkWidget *empty = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  _s.empty_text = _named(dt_app_text_new("", DT_APP_TEXT_MUTED), "app-import-empty");
+  gtk_label_set_xalign(GTK_LABEL(_s.empty_text), 0.5);
+  GtkWidget *choose = _named(dt_app_button_new("Choisir un dossier…", _ask_folder, NULL),
+                             "app-import-folder");
+  gtk_widget_set_halign(choose, GTK_ALIGN_CENTER);
+  dt_gui_box_add(empty, _s.empty_text, choose);
+  gtk_widget_set_valign(empty, GTK_ALIGN_CENTER);
+
+  _s.stack = gtk_stack_new();
+  gtk_stack_add_named(GTK_STACK(_s.stack), empty, "empty");
+  gtk_stack_add_named(GTK_STACK(_s.stack), scrolled, "photos");
+  gtk_widget_set_size_request(_s.stack, -1, 340);
+
+  GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+  dt_gui_box_add(left, _field_new("Source", _s.source_place),
+                 dt_app_row_new(_s.all, _s.count, NULL), _s.stack);
+  gtk_widget_set_hexpand(left, TRUE);
+  return left;
+}
+
+static GtkWidget *_build_form(void)
+{
+  _s.files_place = _place_new();
+  _s.preset_place = _place_new();
+  _s.folder = _entry_new("app-import-to");
+  _s.album = _entry_new("app-import-album");
+  gtk_entry_set_placeholder_text(GTK_ENTRY(_s.album), "Aucun");
+  _s.second = _named(dt_app_check_new("Deuxième copie de sécurité", FALSE, _second_toggled, NULL),
+                     "app-import-second");
+  _s.second_text = _wrapped_new("app-import-second-where", DT_APP_TEXT_MUTED, 34);
+  _s.second_change = _named(dt_app_button_new("Changer…", _change_second, NULL),
+                            "app-import-second-change");
+  gtk_widget_set_halign(_s.second_change, GTK_ALIGN_START);
+  _s.problem = _wrapped_new("app-import-problem", DT_APP_TEXT_ATTENTION, 34);
+  GtkWidget *browse = _named(dt_app_button_new("Choisir…", _folder_browse, NULL),
+                             "app-import-browse");
+
+  _s.form = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  dt_gui_box_add(_s.form, _field_new("Fichiers", _s.files_place),
+                 _field_new("Dossier", dt_app_row_new(_s.folder, browse, NULL)),
+                 _field_new("Ajouter à l’album", _s.album),
+                 _field_new("Préréglage à l’arrivée", _s.preset_place),
+                 _s.second, _s.second_text, _s.second_change, _s.problem);
+  gtk_widget_set_size_request(_s.form, 310, -1);
+  gtk_widget_set_hexpand(_s.form, FALSE);
+  return _s.form;
 }
 
 static GtkWidget *_build(void)
 {
-  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-  GtkWidget *folder = dt_app_primary_button_new("Choisir un dossier…", _folder, NULL);
-  gtk_widget_set_name(folder, "app-import-folder");
-  GtkWidget *photos = dt_app_button_new("Choisir des photos…", _photos, NULL);
-  gtk_widget_set_name(photos, "app-import-photos");
-  dt_gui_box_add(box,
-                 dt_app_text_new("Les photos sont ajoutées là où elles sont : rien n’est copié "
-                                 "ni déplacé.", DT_APP_TEXT_MUTED),
-                 dt_app_row_new(folder, photos, NULL));
+  _s.copy = TRUE;
+  char *disk = dt_conf_get_string(SECOND_DISK);
+  _set_second_disk(disk);
+  g_free(disk);
+
+  GtkWidget *columns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 22);
+  dt_gui_box_add(columns, _build_photos(), _build_form());
+
+  _s.bar = gtk_progress_bar_new();
+  _s.state = _wrapped_new("app-import-state", DT_APP_TEXT_NORMAL, 80);
+  _s.detail = _wrapped_new("app-import-detail", DT_APP_TEXT_MUTED, 80);
+  _s.status = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  dt_gui_box_add(_s.status, _s.bar, _s.state, _s.detail);
+
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
+  dt_gui_add_class(box, "app-importer");
+  dt_gui_box_add(box, columns, _s.status);
+
+  // they show and hide by themselves, whatever the sheet shows around them
+  gtk_widget_show_all(box);
+  gtk_widget_set_no_show_all(box, TRUE);
+  _fill_sources();
   return box;
+}
+
+static GtkWidget *_build_footer(void)
+{
+  _s.cancel = _named(dt_app_button_new("Annuler", _cancel, NULL), "app-import-cancel");
+  _s.go = _named(dt_app_primary_button_new("Importer", _go, NULL), "app-import-go");
+  return dt_app_row_new(_s.cancel, _s.go, NULL);
+}
+
+static void _set_day(void)
+{
+  GDateTime *now = g_date_time_new_now_local();
+  int year, month, day;
+  g_date_time_get_ymd(now, &year, &month, &day);
+  g_date_time_unref(now);
+  char *path = dt_app_import_folder_of_day(_pictures(), year, month, day);
+  char *folder = dt_app_import_folder_text(path, _pictures());
+  char *album = dt_app_import_album_of_day(month, day);
+  gtk_entry_set_text(GTK_ENTRY(_s.folder), folder);
+  gtk_entry_set_text(GTK_ENTRY(_s.album), album);
+  g_free(album);
+  g_free(folder);
+  g_free(path);
+}
+
+static void _opened(gpointer data)
+{
+  if(_s.pill) dt_app_progress_end(_s.pill);
+  _s.pill = 0;
+  if(dt_app_import_state().phase == DT_APP_IMPORT_FINISHED) dt_app_import_forget();
+  if(dt_app_import_state().phase == DT_APP_IMPORT_NONE)
+  {
+    _set_day();
+    _fill_presets();
+    _scan_source();
+  }
+  _look_for_cards(NULL);
+  if(!_s.timer) _s.timer = g_timeout_add_seconds(LOOK_SECONDS, _look_for_cards, NULL);
+  _update();
+}
+
+static void _closed(void)
+{
+  if(_s.timer) g_source_remove(_s.timer);
+  _s.timer = 0;
+  const dt_app_import_phase_t phase = dt_app_import_state().phase;
+  if(phase == DT_APP_IMPORT_RUNNING) _tell_below();
+  if(phase == DT_APP_IMPORT_FINISHED) dt_app_import_forget();
+}
+
+/* ---- for the tests ---- */
+
+static void _describe(GString *json)
+{
+  static const char *const phases[] =
+    { "none", "running", "finished", "stopped", "full", "gone", "not-written" };
+  const dt_app_import_state_t state = dt_app_import_state();
+  g_string_append_printf(json, "\"phase\":\"%s\",\"total\":%d,\"done\":%d,\"failed\":%d,"
+                         "\"scanning\":%s,\"chosen\":%d,\"text\":",
+                         phases[state.phase], state.total, state.done, state.failed,
+                         _s.scanning ? "true" : "false", dt_app_import_grid_chosen());
+  char *text = _state_text(&state);
+  dt_app_probe_string(json, text ? text : "");
+  g_free(text);
+  g_string_append(json, ",\"source\":");
+  dt_app_probe_string(json, _s.source ? _s.source : "");
+  g_string_append_c(json, ',');
+  dt_app_import_grid_describe(json);
+}
+
+// "source <folder>" or "second <folder>": without the dialog
+static void _probe(const char *argument,
+                   GString *answer)
+{
+  if(g_str_has_prefix(argument, "source "))
+    _set_source(argument + 7);
+  else if(g_str_has_prefix(argument, "second "))
+  {
+    _set_second_disk(argument + 7);
+    _s.with_second = _s.second_disk != NULL;
+    _update();
+  }
 }
 
 void dt_app_importer_register(void)
@@ -98,17 +928,23 @@ void dt_app_importer_register(void)
     .tooltip = "Importer",
     .icon = DT_APP_ICON_IMPORT,
     .place = DT_APP_LEFT_SHEET,
+    .describe = _describe,
   };
   static const dt_app_sheet_t sheet =
   {
     .id = "importer",
-    .title = "Importer",
+    .title = "Importer des photos",
     .wide = TRUE,
     .build = _build,
+    .build_footer = _build_footer,
+    .opened = _opened,
+    .closed = _closed,
   };
   dt_app_register_tool(&tool);
   dt_app_register_sheet(&sheet);
+  dt_app_probe_connect("importer", _probe);
 }
+
 
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py

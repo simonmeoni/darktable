@@ -1,0 +1,426 @@
+/*
+    This file is part of darktable,
+    Copyright (C) 2026 darktable developers.
+
+    darktable is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    darktable is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include "gui/app/importer/importer_job.h"
+#include "common/collection.h"
+#include "common/film.h"
+#include "common/image.h"
+#include "common/metadata.h"
+#include "common/styles.h"
+#include "common/tags.h"
+#include "control/conf.h"
+#include "control/control.h"
+#include "common/atomic.h"
+#include "control/jobs.h"
+#include "gui/app/app_shell.h"
+#include "gui/app/importer/importer_copy.h"
+#include "gui/app/importer/importer_scan.h"
+
+#include <glib/gstdio.h>
+
+#define TELL_MS 100
+
+typedef struct _item_t
+{
+  char *path;
+  uint64_t size;
+  uint64_t need[DT_APP_COPY_FOLDERS];
+  gboolean done;
+  char *failure;
+} _item_t;
+
+static struct
+{
+  GMutex mutex; // for state, items' failures and trouble
+  dt_app_import_state_t state;
+  char *trouble;
+  dt_app_import_order_t *order;
+  GList *items;
+  void (*changed)(void);
+  dt_atomic_int stop;
+  gint told;           // an idle is on its way
+  gint64 last_told;
+  // of the running job only
+  uint64_t bytes, bytes_done, bytes_now;
+} _i;
+
+/* ---- telling the GUI ---- */
+
+static gboolean _tell_now(gpointer data)
+{
+  g_atomic_int_set(&_i.told, 0);
+  if(_i.changed) _i.changed();
+  return G_SOURCE_REMOVE;
+}
+
+static void _tell(const gboolean at_once)
+{
+  const gint64 now = g_get_monotonic_time();
+  if(!at_once && now - _i.last_told < TELL_MS * 1000) return;
+  _i.last_told = now;
+  if(g_atomic_int_compare_and_exchange(&_i.told, 0, 1)) g_idle_add(_tell_now, NULL);
+}
+
+static void _progress(const double fraction,
+                      gpointer data)
+{
+  const double done = _i.bytes_done + fraction * _i.bytes_now;
+  g_mutex_lock(&_i.mutex);
+  _i.state.fraction = _i.bytes ? CLAMP(done / _i.bytes, 0.0, 1.0) : 0.0;
+  g_mutex_unlock(&_i.mutex);
+  _tell(FALSE);
+}
+
+static gboolean _stopped(gpointer data)
+{
+  return dt_atomic_get_int(&_i.stop) || !dt_control_running();
+}
+
+/* ---- the library ---- */
+
+gboolean dt_app_import_add(const char *path,
+                           const char *source,
+                           const char *album,
+                           const char *style)
+{
+  // found in the library already: its settings are not to be touched
+  const gboolean known = dt_is_valid_imgid(dt_image_get_id_full_path(path));
+
+  char *folder = g_path_get_dirname(path);
+  dt_film_t film;
+  dt_film_init(&film);
+  const dt_filmid_t filmid = dt_film_new(&film, folder);
+  dt_film_cleanup(&film);
+  g_free(folder);
+  const dt_imgid_t imgid = dt_is_valid_filmid(filmid)
+    ? dt_image_import(filmid, path, TRUE, FALSE) : NO_IMGID;
+  if(!dt_is_valid_imgid(imgid)) return FALSE;
+
+  GStatBuf st;
+  if(source && !g_stat(source, &st))
+  {
+    char *name = g_path_get_basename(source), *copied = g_path_get_basename(path);
+    char *mark = dt_app_import_mark(name, st.st_mtime);
+    dt_metadata_set(imgid, "Xmp.darktable.image_id", mark, FALSE);
+    if(g_strcmp0(name, copied)) dt_metadata_set(imgid, "Xmp.xmpMM.PreservedFileName", name, FALSE);
+    g_free(mark);
+    g_free(copied);
+    g_free(name);
+  }
+  if(album)
+  {
+    char *tag = g_strconcat("albums|", album, NULL);
+    guint id = 0;
+    if(dt_tag_new(tag, &id)) dt_tag_attach(id, imgid, FALSE, FALSE);
+    g_free(tag);
+  }
+  if(style && !known) dt_styles_apply_to_image(style, FALSE, FALSE, imgid);
+  dt_image_synch_xmp(imgid);
+  return TRUE;
+}
+
+void dt_app_import_refresh(void)
+{
+  dt_set_darktable_tags();
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_FILMROLLS_CHANGED);
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_TAG_CHANGED);
+  dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_RELOAD,
+                             DT_COLLECTION_PROP_UNDEF, NULL);
+  dt_app_refresh();
+}
+
+static gboolean _refresh(gpointer data)
+{
+  dt_app_import_refresh();
+  return G_SOURCE_REMOVE;
+}
+
+/* ---- the job ---- */
+
+static void _set_failure(_item_t *item,
+                         const char *why)
+{
+  char *name = g_path_get_basename(item->path);
+  g_mutex_lock(&_i.mutex);
+  item->failure = g_strdup_printf("%s : %s", name, why);
+  _i.state.failed++;
+  g_mutex_unlock(&_i.mutex);
+  g_free(name);
+}
+
+static void _finish(const dt_app_import_phase_t phase,
+                    const dt_app_copy_t *copy)
+{
+  g_mutex_lock(&_i.mutex);
+  _i.state.phase = phase;
+  _i.state.missing = copy ? copy->missing : 0;
+  _i.state.second = copy && copy->failed_folder == 1;
+  g_free(_i.trouble);
+  // for a full disk the size that is missing says it all
+  _i.trouble = copy && phase != DT_APP_IMPORT_FULL ? g_strdup(copy->detail) : NULL;
+  g_mutex_unlock(&_i.mutex);
+}
+
+// FALSE: nothing more can be done for now
+static gboolean _import_item(_item_t *item,
+                             dt_app_copy_t *copy)
+{
+  const dt_app_import_order_t *order = _i.order;
+  const char *path = item->path;
+  if(order->copy)
+  {
+    const dt_app_copy_status_t status = dt_app_copy_photo(copy, item->path);
+    switch(status)
+    {
+      case DT_APP_COPY_DONE:
+        path = copy->paths[0];
+        break;
+      case DT_APP_COPY_UNREADABLE:
+        _set_failure(item, "illisible");
+        return TRUE;
+      case DT_APP_COPY_DIFFERENT:
+        _set_failure(item, "la copie n’est pas identique");
+        return TRUE;
+      case DT_APP_COPY_STOPPED:
+        _finish(DT_APP_IMPORT_STOPPED, NULL);
+        return FALSE;
+      case DT_APP_COPY_FULL:
+        _finish(DT_APP_IMPORT_FULL, copy);
+        return FALSE;
+      case DT_APP_COPY_SOURCE_GONE:
+        _finish(DT_APP_IMPORT_SOURCE_GONE, copy);
+        return FALSE;
+      case DT_APP_COPY_NOT_WRITTEN:
+        _finish(DT_APP_IMPORT_NOT_WRITTEN, copy);
+        return FALSE;
+    }
+  }
+  if(!dt_app_import_add(path, order->copy ? item->path : NULL, order->album, order->style))
+  {
+    _set_failure(item, "impossible à ouvrir");
+    return TRUE;
+  }
+  item->done = TRUE;
+  g_mutex_lock(&_i.mutex);
+  _i.state.done++;
+  g_mutex_unlock(&_i.mutex);
+  return TRUE;
+}
+
+// FALSE, and the state says why, if a folder cannot be made
+static gboolean _make_folders(dt_app_copy_t *copy)
+{
+  const dt_app_import_order_t *order = _i.order;
+  copy->root = order->source;
+  copy->folders[0] = order->folder;
+  copy->folders[1] = order->second_folder;
+  copy->n_folders = order->second_folder ? 2 : 1;
+  for(int i = 0; i < copy->n_folders; i++)
+  {
+    // a disk that was taken out must not be replaced by a folder of its name
+    const gboolean lost = i == 1 && !g_file_test(order->second_disk, G_FILE_TEST_IS_DIR);
+    if(!lost && !g_mkdir_with_parents(copy->folders[i], 0755)) continue;
+    copy->failed_folder = i;
+    copy->detail = g_strdup(copy->folders[i]);
+    _finish(DT_APP_IMPORT_NOT_WRITTEN, copy);
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static int32_t _run(dt_job_t *job)
+{
+  dt_app_copy_t copy = { .stop = _stopped, .progress = _progress, .failed_folder = -1 };
+  gboolean go_on = !_i.order->copy || _make_folders(&copy);
+
+  _i.bytes = _i.bytes_done = 0;
+  for(GList *l = _i.items; l && go_on; l = g_list_next(l))
+  {
+    _item_t *item = l->data;
+    GStatBuf st;
+    // for the bar only: those that stay in place all weigh the same
+    item->size = _i.order->copy && !g_stat(item->path, &st) ? st.st_size : 1;
+    _i.bytes += item->size;
+    if(item->done)
+    {
+      _i.bytes_done += item->size;
+      continue;
+    }
+    for(int k = 0; k < copy.n_folders; k++)
+    {
+      item->need[k] = dt_app_copy_bytes(item->path, copy.folders[k]);
+      copy.need[k] += item->need[k];
+    }
+  }
+
+  for(GList *l = _i.items; l && go_on; l = g_list_next(l))
+  {
+    _item_t *item = l->data;
+    if(item->done) continue;
+    if(_stopped(NULL))
+    {
+      _finish(DT_APP_IMPORT_STOPPED, NULL);
+      go_on = FALSE;
+      break;
+    }
+    _i.bytes_now = item->size;
+    go_on = _import_item(item, &copy);
+    if(!go_on) break;
+    for(int k = 0; k < copy.n_folders; k++) copy.need[k] -= item->need[k];
+    _i.bytes_done += item->size;
+    _i.bytes_now = 0;
+    _progress(0.0, NULL);
+  }
+  dt_app_copy_clear(&copy);
+  if(go_on) _finish(DT_APP_IMPORT_FINISHED, NULL);
+  if(dt_control_running()) g_idle_add(_refresh, NULL);
+  _tell(TRUE);
+  return 0;
+}
+
+void dt_app_import_resume(void)
+{
+  if(!_i.order || dt_app_import_state().phase == DT_APP_IMPORT_RUNNING) return;
+  g_mutex_lock(&_i.mutex);
+  for(GList *l = _i.items; l; l = g_list_next(l))
+    g_clear_pointer(&((_item_t *)l->data)->failure, g_free);
+  _i.state.failed = 0;
+  _i.state.missing = 0;
+  _i.state.phase = DT_APP_IMPORT_RUNNING;
+  g_mutex_unlock(&_i.mutex);
+  dt_atomic_set_int(&_i.stop, 0);
+  dt_control_add_job(DT_JOB_QUEUE_USER_BG, dt_control_job_create(&_run, "app import"));
+  _tell(TRUE);
+}
+
+/* ---- the order ---- */
+
+void dt_app_import_order_free(dt_app_import_order_t *order)
+{
+  if(!order) return;
+  g_list_free_full(order->paths, g_free);
+  g_free(order->source);
+  g_free(order->folder);
+  g_free(order->second_disk);
+  g_free(order->second_folder);
+  g_free(order->album);
+  g_free(order->style);
+  g_free(order);
+}
+
+static void _item_free(gpointer data)
+{
+  _item_t *item = data;
+  g_free(item->path);
+  g_free(item->failure);
+  g_free(item);
+}
+
+void dt_app_import_forget(void)
+{
+  if(dt_app_import_state().phase == DT_APP_IMPORT_RUNNING) return;
+  g_mutex_lock(&_i.mutex);
+  g_list_free_full(_i.items, _item_free);
+  _i.items = NULL;
+  memset(&_i.state, 0, sizeof(_i.state));
+  g_mutex_unlock(&_i.mutex);
+  dt_app_import_order_free(_i.order);
+  _i.order = NULL;
+}
+
+void dt_app_import_start(dt_app_import_order_t *order,
+                         void (*changed)(void))
+{
+  if(dt_app_import_state().phase == DT_APP_IMPORT_RUNNING)
+  {
+    dt_app_import_order_free(order);
+    return;
+  }
+  dt_app_import_forget();
+  _i.order = order;
+  _i.changed = changed;
+  for(const GList *l = order->paths; l; l = g_list_next(l))
+  {
+    _item_t *item = g_new0(_item_t, 1);
+    item->path = g_strdup(l->data);
+    _i.items = g_list_prepend(_i.items, item);
+  }
+  _i.items = g_list_reverse(_i.items);
+  _i.state.total = g_list_length(_i.items);
+  dt_app_import_resume();
+}
+
+void dt_app_import_stop(void)
+{
+  dt_atomic_set_int(&_i.stop, 1);
+}
+
+dt_app_import_state_t dt_app_import_state(void)
+{
+  g_mutex_lock(&_i.mutex);
+  const dt_app_import_state_t state = _i.state;
+  g_mutex_unlock(&_i.mutex);
+  return state;
+}
+
+const dt_app_import_order_t *dt_app_import_order(void)
+{
+  return _i.order;
+}
+
+char *dt_app_import_detail(void)
+{
+  GString *text = g_string_new(NULL);
+  g_mutex_lock(&_i.mutex);
+  if(_i.trouble) g_string_append_printf(text, "%s\n", _i.trouble);
+  for(const GList *l = _i.items; l; l = g_list_next(l))
+    if(((_item_t *)l->data)->failure)
+      g_string_append_printf(text, "%s\n", ((_item_t *)l->data)->failure);
+  g_mutex_unlock(&_i.mutex);
+  if(text->len) g_string_truncate(text, text->len - 1);
+  return g_string_free(text, FALSE);
+}
+
+void dt_app_import_show(void)
+{
+  if(!_i.order) return;
+  int property = DT_COLLECTION_PROP_FOLDERS;
+  char *text = g_strconcat(_i.order->copy ? _i.order->folder : _i.order->source,
+                           _i.order->copy ? "" : "*", NULL);
+  if(_i.order->album)
+  {
+    property = DT_COLLECTION_PROP_TAG;
+    g_free(text);
+    text = g_strconcat("albums|", _i.order->album, NULL);
+  }
+  dt_conf_set_int("plugins/lighttable/collect/num_rules", 1);
+  dt_conf_set_int("plugins/lighttable/collect/item0", property);
+  dt_conf_set_int("plugins/lighttable/collect/mode0", 0);
+  dt_conf_set_string("plugins/lighttable/collect/string0", text);
+  g_free(text);
+  dt_collection_update_query(darktable.collection, DT_COLLECTION_CHANGE_NEW_QUERY,
+                             DT_COLLECTION_PROP_UNDEF, NULL);
+  dt_app_show(DT_APP_GRID);
+}
+
+
+// clang-format off
+// modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
+// vim: shiftwidth=2 expandtab tabstop=2 cindent
+// kate: tab-indents: off; indent-width 2; replace-tabs on; indent-mode cstyle; remove-trailing-spaces modified;
+// clang-format on

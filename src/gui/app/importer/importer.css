@@ -1,0 +1,36 @@
+#app .app-importer entry
+{
+  background-color: @app_card;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  color: @app_text;
+  min-height: 20px;
+  padding: 5px 9px;
+}
+
+#app .app-importer entry:focus
+{
+  border-color: @app_white;
+}
+
+#app .app-importer entry:disabled
+{
+  color: #6f6f6f;
+}
+
+#app .app-importer progressbar trough,
+#app .app-importer progressbar progress
+{
+  border-radius: 2px;
+  min-height: 4px;
+}
+
+#app .app-importer progressbar trough
+{
+  background-color: @app_rail;
+}
+
+#app .app-importer progressbar progress
+{
+  background-color: @app_rail_fill;
+}
