@@ -66,10 +66,12 @@ typedef struct _params_t
   int max_heal_iter;
 } _params_t;
 
-// a shape belongs to one scale of the wavelets, and the module only draws
-// those of the scales it has: this one, the last, turns a shape off without
-// losing anything of it
-#define SCALE_OFF 15
+/* A shape belongs to one scale: 0 is the photo itself, 1 to 15 those of the
+   wavelets, and the one after the last that is used is what remains. Ours are
+   on the photo. The module only draws the shapes of the scales it has, whatever
+   their number is set to later: this one, after all of them, turns a shape off
+   without losing anything of it (rt_process_forms() of iop/retouch.c). */
+#define SCALE_OFF 17
 
 /* The tool that made a shape is in its name: "effacer 3". darktable shows
    names in its masks panel, and nothing else reads them. */
@@ -184,6 +186,13 @@ static _shape_t *_shape(dt_iop_module_t *m,
   return NULL;
 }
 
+// those made in darktable on a scale of the wavelets correct only a part of what
+// is under them, often nothing that is seen: they are left to darktable
+static gboolean _is_ours(const _shape_t *shape)
+{
+  return shape->scale == 0 || shape->scale == SCALE_OFF;
+}
+
 typedef struct _found_t
 {
   dt_iop_module_t *module;
@@ -193,9 +202,9 @@ typedef struct _found_t
   _shape_t *shape;
 } _found_t;
 
-static gboolean _find(dt_develop_t *dev,
-                      const dt_mask_id_t id,
-                      _found_t *f)
+static gboolean _find_any(dt_develop_t *dev,
+                          const dt_mask_id_t id,
+                          _found_t *f)
 {
   *f = (_found_t){ 0 };
   if(!dt_is_valid_maskid(id)) return FALSE;
@@ -220,6 +229,13 @@ static gboolean _find(dt_develop_t *dev,
   }
   g_list_free(passes);
   return f->form != NULL;
+}
+
+static gboolean _find(dt_develop_t *dev,
+                      const dt_mask_id_t id,
+                      _found_t *f)
+{
+  return _find_any(dev, id, f) && _is_ours(f->shape);
 }
 
 static int _size_of(dt_develop_t *dev,
@@ -751,7 +767,7 @@ GList *dt_app_corrections_list(void)
         ? p->shapes + next : _shape(f.module, f.member->formid);
       if(f.shape) next = f.shape - p->shapes + 1;
       f.form = g_hash_table_lookup(forms, GINT_TO_POINTER(f.member->formid));
-      dt_app_correction_t *c = f.shape && f.form ? _read(&f) : NULL;
+      dt_app_correction_t *c = f.shape && f.form && _is_ours(f.shape) ? _read(&f) : NULL;
       if(c) list = g_list_prepend(list, c);
     }
   }
@@ -782,7 +798,10 @@ dt_app_correction_t *dt_app_correction_get(const dt_mask_id_t id)
   return c;
 }
 
-int dt_app_corrections_count(int *passes)
+// the shapes in use: ours, or those of the wavelets; ids may be NULL
+static int _count(const gboolean ours,
+                  int *passes,
+                  GArray *ids)
 {
   int count = 0, used = 0;
   dt_develop_t *dev = _dev();
@@ -793,7 +812,20 @@ int dt_app_corrections_count(int *passes)
     all = _passes(dev);
     for(GList *l = all; l; l = g_list_next(l))
     {
-      const int n = _size_of(dev, l->data);
+      const dt_masks_form_t *group = _group(dev, l->data);
+      _params_t *p = ((dt_iop_module_t *)l->data)->params;
+      int n = 0, next = 0;
+      for(const GList *k = group ? group->points : NULL; k; k = g_list_next(k))
+      {
+        const dt_mask_id_t id = ((dt_masks_point_group_t *)k->data)->formid;
+        const _shape_t *shape = next < PER_PASS && p->shapes[next].id == id
+          ? p->shapes + next : _shape(l->data, id);
+        if(!shape) continue;
+        next = shape - p->shapes + 1;
+        if(_is_ours(shape) != ours) continue;
+        n++;
+        if(ids) g_array_append_val(ids, id);
+      }
       count += n;
       if(n) used++;
     }
@@ -802,6 +834,16 @@ int dt_app_corrections_count(int *passes)
   g_list_free(all);
   if(passes) *passes = used;
   return count;
+}
+
+int dt_app_corrections_count(int *passes)
+{
+  return _count(TRUE, passes, NULL);
+}
+
+int dt_app_corrections_elsewhere(void)
+{
+  return _count(FALSE, NULL, NULL);
 }
 
 /* ---- changing ---- */
@@ -965,17 +1007,19 @@ static int _each(const dt_mask_id_t *ids,
   dt_app_corrections_begin();
   for(int i = 0; i < count; i++)
   {
-    dt_app_correction_t *there = dt_app_correction_get(ids[i]);
+    _found_t f;
+    _lock(dev);
+    // of the others only the shape is known, and all that is done is to remove it
+    const gboolean there = remove ? _find_any(dev, ids[i], &f) : _find(dev, ids[i], &f);
+    const gboolean same = there && !remove && (f.shape->scale != SCALE_OFF) == !!enabled;
+    _unlock(dev);
     if(!there) continue;
     done++;
-    const gboolean same = !remove && !there->disabled == !!enabled;
-    dt_app_correction_free(there);
     if(same) continue;
     // not under the lock: it tells others, who wait for it
     _record(dev);
-    _found_t f;
     _lock(dev);
-    if(!_find(dev, ids[i], &f))
+    if(!_find_any(dev, ids[i], &f))
     {
       _unlock(dev);
       continue;
@@ -1000,6 +1044,15 @@ int dt_app_corrections_remove(const dt_mask_id_t *ids,
                               const int count)
 {
   return _each(ids, count, TRUE, FALSE);
+}
+
+int dt_app_corrections_remove_all(const gboolean elsewhere)
+{
+  GArray *ids = g_array_new(FALSE, FALSE, sizeof(dt_mask_id_t));
+  _count(!elsewhere, NULL, ids);
+  const int done = dt_app_corrections_remove((const dt_mask_id_t *)ids->data, ids->len);
+  g_array_free(ids, TRUE);
+  return done;
 }
 
 int dt_app_corrections_enable(const dt_mask_id_t *ids,

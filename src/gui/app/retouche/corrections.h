@@ -111,6 +111,11 @@ void dt_app_correction_free(dt_app_correction_t *c);
 /** how many, and in how many passes (may be NULL) */
 int dt_app_corrections_count(int *passes);
 
+/** shapes made in darktable on a scale of the wavelets: they correct a part of
+ *  the detail only. They work as they did, and are nowhere else here: neither
+ *  in the list, nor counted, nor found by their id. */
+int dt_app_corrections_elsewhere(void);
+
 /** adds them all, in one step, over the ones already there. id, pass, source
  *  and doubt are written in the list. A source never falls on another defect
  *  of the list nor on a correction. sampler NULL: the photo as it is on
@@ -130,6 +135,8 @@ gboolean dt_app_correction_change(const dt_app_correction_t *c);
 /** these return how many were found */
 int dt_app_corrections_remove(const dt_mask_id_t *ids,
                               const int count);
+/** all of ours, or all of those of dt_app_corrections_elsewhere() */
+int dt_app_corrections_remove_all(const gboolean elsewhere);
 int dt_app_corrections_enable(const dt_mask_id_t *ids,
                               const int count,
                               const gboolean enabled);
