@@ -25,11 +25,12 @@
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
 #include "gui/app/importer/importer_scan.h"
+#include "gui/app/prereglages/prereglages.h"
 #include "gui/app/selection/selection_find.h"
 
 static struct
 {
-  GtkWidget *title, *export_button, *hdr;
+  GtkWidget *title, *export_button, *hdr, *preset;
   GtkWidget *lost, *lost_text;
   int asked;             // number of the last search for missing files
   dt_imgid_t missing;    // the one the card is about
@@ -259,6 +260,8 @@ static GtkWidget *_build(void)
   gtk_widget_set_name(_s.hdr, "app-selection-hdr");
   gtk_widget_set_tooltip_text(_s.hdr, "Crée une nouvelle photo à partir de plusieurs "
                                       "expositions RAW ; les originaux restent");
+  _s.preset = dt_app_preset_button_new();
+  gtk_widget_set_name(_s.preset, "app-selection-preset");
   _s.export_button = dt_app_primary_button_new("Exporter…", _export, NULL);
   gtk_widget_set_name(_s.export_button, "app-selection-export");
 
@@ -280,7 +283,8 @@ static GtkWidget *_build(void)
   dt_gui_box_add(pad, _s.title,
                  dt_app_text_new("Cmd + clic pour en ajouter, Maj + clic pour une plage, "
                                  "Cmd A pour toutes.", DT_APP_TEXT_MUTED),
-                 _s.lost, dt_app_row_new(_s.hdr, _s.export_button, NULL));
+                 _s.lost, dt_app_row_new(_s.preset, NULL),
+                 dt_app_row_new(_s.hdr, _s.export_button, NULL));
   return pad;
 }
 
@@ -294,6 +298,7 @@ static void _photo_changed(const dt_imgid_t imgid)
   g_free(text);
   gtk_widget_set_sensitive(_s.export_button, n > 0);
   gtk_widget_set_sensitive(_s.hdr, n > 1);
+  gtk_widget_set_sensitive(_s.preset, n > 0);
   _look(photos, FALSE);
 }
 
