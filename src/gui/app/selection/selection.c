@@ -26,10 +26,12 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/importer/importer_scan.h"
 #include "gui/app/selection/selection_find.h"
+#include "gui/app/versions/versions_copy.h"
 
 static struct
 {
   GtkWidget *title, *export_button, *hdr;
+  GtkWidget *paste;
   GtkWidget *lost, *lost_text;
   int asked;             // number of the last search for missing files
   dt_imgid_t missing;    // the one the card is about
@@ -262,6 +264,10 @@ static GtkWidget *_build(void)
   _s.export_button = dt_app_primary_button_new("Exporter…", _export, NULL);
   gtk_widget_set_name(_s.export_button, "app-selection-export");
 
+  _s.paste = dt_app_button_new("Coller les réglages", dt_app_paste_clicked, NULL);
+  gtk_widget_set_name(_s.paste, "app-selection-coller");
+  gtk_widget_set_tooltip_text(_s.paste, "Coller les réglages (Cmd Maj V)");
+
   GtkWidget *find = dt_app_button_new("Retrouver…", _find_clicked, NULL);
   gtk_widget_set_name(find, "app-selection-find");
   _s.lost_text = dt_app_text_new("", DT_APP_TEXT_MUTED);
@@ -280,7 +286,8 @@ static GtkWidget *_build(void)
   dt_gui_box_add(pad, _s.title,
                  dt_app_text_new("Cmd + clic pour en ajouter, Maj + clic pour une plage, "
                                  "Cmd A pour toutes.", DT_APP_TEXT_MUTED),
-                 _s.lost, dt_app_row_new(_s.hdr, _s.export_button, NULL));
+                 _s.lost, dt_app_row_new(_s.paste, NULL),
+                 dt_app_row_new(_s.hdr, _s.export_button, NULL));
   return pad;
 }
 
@@ -294,6 +301,7 @@ static void _photo_changed(const dt_imgid_t imgid)
   g_free(text);
   gtk_widget_set_sensitive(_s.export_button, n > 0);
   gtk_widget_set_sensitive(_s.hdr, n > 1);
+  gtk_widget_set_sensitive(_s.paste, n > 0 && dt_app_can_paste());
   _look(photos, FALSE);
 }
 
