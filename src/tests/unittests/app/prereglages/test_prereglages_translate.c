@@ -241,6 +241,84 @@ static void test_curves(void **state)
   dt_app_translation_free(t);
 }
 
+static void test_bad_curves(void **state)
+{
+  static const char *const bad[] =
+  {
+    "128, 160",                             // would be a flat gray
+    "0, 0, 128, 100, 128, 200, 255, 255",   // two at the same place
+    "0, 0, 192, 200, 64, 40, 255, 255",     // not in order
+    "0, 0, 128, 300, 255, 255",
+    "-5, 0, 128, 100, 255, 255",
+    "0, 0, 300, 255",
+  };
+  for(int i = 0; i < G_N_ELEMENTS(bad); i++)
+  {
+    char *text = g_strdup_printf("ToneCurvePV2012 = { %s }, Contrast2012 = 5", bad[i]);
+    dt_app_translation_t *t = _translate(text);
+    if(t->has_curve[DT_APP_CURVE_ALL]) fail_msg("%s is put", bad[i]);
+    assert_true(dt_app_curve_is_straight(&t->s.curve[0]));
+    _verdict(t, "Courbe", DT_APP_VERDICT_LEFT);
+    dt_app_translation_free(t);
+    g_free(text);
+  }
+}
+
+static void test_numbers(void **state)
+{
+  dt_app_translation_t *t = _translate("Exposure2012 = 0.20, Contrast2012 = -12, CameraProfile = \"v1.2 b\"");
+  assert_string_equal(_line(t, "Exposition")->value, "0,20");
+  assert_string_equal(_line(t, "Contraste")->value, "-12");
+  assert_string_equal(_line(t, "Profil d’appareil")->value, "v1.2 b");
+  dt_app_translation_free(t);
+}
+
+// a section that Lightroom shows as closed does nothing to its photo
+static void test_sections_off(void **state)
+{
+  static const struct { const char *text, *label; } cases[] =
+  {
+    { "EnableToneCurve = false, ToneCurvePV2012 = { 0, 30, 255, 220 }, ParametricDarks = 20", "Courbe" },
+    { "EnableColorAdjustments = false, HueAdjustmentRed = 10, SaturationAdjustmentBlue = -20",
+      "Mélangeur de couleurs" },
+    { "EnableSplitToning = false, SplitToningShadowHue = 200, SplitToningShadowSaturation = 30,"
+      " ColorGradeMidtoneSat = 20", "Étalonnage" },
+    { "EnableDetail = false, Sharpness = 60, LuminanceSmoothing = 20", "Détail" },
+    { "EnableEffects = false, PostCropVignetteAmount = -30, GrainAmount = 25", "Effets" },
+    { "EnableLensCorrections = false, LensProfileEnable = 1, AutoLateralCA = 1",
+      "Correction de l’objectif" },
+    { "EnableMaskGroupBasedCorrections = false, MaskGroupBasedCorrections = { \"a\" }", "Masques" },
+  };
+  for(int i = 0; i < G_N_ELEMENTS(cases); i++)
+  {
+    char *text = g_strconcat(cases[i].text, ", Contrast2012 = 5", NULL);
+    dt_app_translation_t *t = _translate(text);
+    if(dt_app_translation_parts(t) != 1u << dt_app_setting_part(DT_APP_SET_CONTRAST))
+      fail_msg("%s", text);
+    assert_int_equal(t->lines->len, 2);
+    assert_string_equal(_line(t, cases[i].label)->value, "Section éteinte");
+    dt_app_translation_free(t);
+    // on, it counts
+    char *on = strstr(text, "false");
+    memcpy(on, "true ", 5);
+    t = _translate(text);
+    assert_true(t->lines->len > 1);
+    for(guint k = 0; k < t->lines->len; k++)
+      assert_string_not_equal(((dt_app_report_line_t *)g_ptr_array_index(t->lines, k))->value,
+                              "Section éteinte");
+    dt_app_translation_free(t);
+    g_free(text);
+  }
+}
+
+// what is written in a preset of this does not turn it off
+static void test_applied_preset(void **state)
+{
+  dt_app_translation_t *t = _translate("AlreadyApplied = true, HasSettings = false, Contrast2012 = 5");
+  assert_true(t->has[DT_APP_SET_CONTRAST]);
+  dt_app_translation_free(t);
+}
+
 static void test_photo(void **state)
 {
   dt_app_translation_t *t = _translate_as("HasCrop = true, CropTop = 0.1, CropAngle = 2,"
@@ -286,6 +364,10 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_report),
     cmocka_unit_test(test_balance),
     cmocka_unit_test(test_curves),
+    cmocka_unit_test(test_bad_curves),
+    cmocka_unit_test(test_numbers),
+    cmocka_unit_test(test_sections_off),
+    cmocka_unit_test(test_applied_preset),
     cmocka_unit_test(test_photo),
     cmocka_unit_test(test_intensity),
   };

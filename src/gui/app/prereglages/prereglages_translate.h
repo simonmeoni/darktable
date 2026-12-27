@@ -57,7 +57,7 @@ typedef enum dt_app_verdict_t
 typedef struct dt_app_report_line_t
 {
   char *label; // "Hautes lumières"
-  char *value; // as in the file: "-30"
+  char *value; // of the file, as it is written here: "-0,30"
   const char *why;
   dt_app_verdict_t verdict;
 } dt_app_report_line_t;
@@ -79,10 +79,21 @@ typedef struct dt_app_translation_t
 dt_app_translation_t *dt_app_lr_translate(const dt_app_lr_file_t *file,
                                           const gboolean photo);
 
+/** the file has the switch of this section, "EnableToneCurve", and it is off */
+gboolean dt_app_lr_is_off(const dt_app_lr_file_t *file,
+                          const char *section);
+
 /** nothing in it, to be filled by hand */
 dt_app_translation_t *dt_app_translation_new(void);
 
 void dt_app_translation_free(dt_app_translation_t *t);
+
+/** adds a line to the report; a number gets its comma. why is not copied. */
+void dt_app_translation_say(dt_app_translation_t *t,
+                            const char *label,
+                            const char *value,
+                            const dt_app_verdict_t verdict,
+                            const char *why);
 
 int dt_app_translation_count(const dt_app_translation_t *t,
                              const dt_app_verdict_t verdict);

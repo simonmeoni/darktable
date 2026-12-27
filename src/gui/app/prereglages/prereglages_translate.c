@@ -72,17 +72,27 @@ const char *dt_app_verdict_text(const dt_app_verdict_t verdict)
   return texts[verdict];
 }
 
-static void _say(dt_app_translation_t *t,
-                 const char *label,
-                 const char *value,
-                 const dt_app_verdict_t verdict,
-                 const char *why)
+static gboolean _as_number(const char *text,
+                           double *number)
+{
+  char *end = NULL;
+  *number = g_ascii_strtod(text, &end);
+  return end != text && !*end && isfinite(*number);
+}
+
+void dt_app_translation_say(dt_app_translation_t *t,
+                            const char *label,
+                            const char *value,
+                            const dt_app_verdict_t verdict,
+                            const char *why)
 {
   dt_app_report_line_t *line = g_new0(dt_app_report_line_t, 1);
   line->label = g_strdup(label);
   line->value = g_strdup(value);
   line->verdict = verdict;
   line->why = why;
+  double number;
+  if(value && _as_number(value, &number)) g_strdelimit(line->value, ".", ',');
   g_ptr_array_add(t->lines, line);
 }
 
@@ -191,6 +201,18 @@ static double _parametric(const double x,
   return mid + (1.0 - mid) * pow(_param_bend(ht, 0.5, v[3]), 1.0 / hc);
 }
 
+// what Lightroom writes: two points or more, from left to right
+static gboolean _is_curve(const GArray *points)
+{
+  const int count = points->len / 2;
+  const float *p = &g_array_index(points, float, 0);
+  for(int i = 0; i < 2 * count; i++)
+    if(!(p[i] >= 0.0f && p[i] <= 255.0f)) return FALSE;
+  for(int i = 1; i < count; i++)
+    if(p[2 * i] <= p[2 * i - 2]) return FALSE;
+  return count > 1;
+}
+
 // the points of the file between the ends of our curve: straight before the
 // first and after the last one, as Lightroom does. FALSE: they are not kept
 // as they are, there are too many or they are too near
@@ -200,7 +222,6 @@ static gboolean _curve_from_points(const GArray *points,
   const int count = points->len / 2;
   const float *p = &g_array_index(points, float, 0);
   dt_app_curve_reset(c);
-  if(count < 1) return TRUE;
   c->y[0] = p[1] / 255.0f;
   c->y[1] = p[2 * count - 1] / 255.0f;
   gboolean kept = TRUE;
@@ -267,7 +288,9 @@ static void _translate_curves(const dt_app_lr_file_t *file,
     const GArray *points = file->curve[i];
     dt_app_curve_t *c = &t->s.curve[i];
     gboolean kept = TRUE;
-    if(points && points->len)
+    if(points && !_is_curve(points))
+      dt_app_translation_say(t, labels[i], NULL, DT_APP_VERDICT_LEFT, "Courbe illisible dans le fichier");
+    else if(points)
     {
       kept = _curve_from_points(points, c);
       if(!kept)
@@ -288,7 +311,7 @@ static void _translate_curves(const dt_app_lr_file_t *file,
       {
         t->has_curve[i] = TRUE;
         char *text = g_strdup_printf("%u points", points->len / 2);
-        _say(t, labels[i], text, kept ? DT_APP_VERDICT_KEPT : DT_APP_VERDICT_NEAR,
+        dt_app_translation_say(t, labels[i], text, kept ? DT_APP_VERDICT_KEPT : DT_APP_VERDICT_NEAR,
              kept ? "Même courbe" : "Même courbe, ramenée à 16 points");
         g_free(text);
       }
@@ -504,14 +527,6 @@ static gboolean _is_word(const char *name)
   return _starts(name, _word_starts, G_N_ELEMENTS(_word_starts));
 }
 
-static gboolean _as_number(const char *text,
-                           double *number)
-{
-  char *end = NULL;
-  *number = g_ascii_strtod(text, &end);
-  return end != text && !*end && isfinite(*number);
-}
-
 static gboolean _changes_nothing(const dt_app_lr_entry_t *entry)
 {
   if(!entry->value[0] || !g_ascii_strcasecmp(entry->value, "false")) return TRUE;
@@ -552,7 +567,7 @@ static void _translate_balance(const dt_app_lr_file_t *file,
   if(!strcmp(name, "WhiteBalance"))
   {
     if(automatic)
-      _say(t, "Balance des blancs", "Auto", DT_APP_VERDICT_LEFT,
+      dt_app_translation_say(t, "Balance des blancs", "Auto", DT_APP_VERDICT_LEFT,
            "Calculé par Lightroom, photo par photo");
     else if(!as_shot && !absolute)
       for(int i = 0; i < G_N_ELEMENTS(lights); i++)
@@ -560,7 +575,7 @@ static void _translate_balance(const dt_app_lr_file_t *file,
         if(strcmp(entry->value, lights[i].name)) continue;
         _set(t, DT_APP_SET_TEMPERATURE, lights[i].kelvin);
         _set(t, DT_APP_SET_TINT, lights[i].tint);
-        _say(t, "Balance des blancs", entry->value, NEAR, OTHER);
+        dt_app_translation_say(t, "Balance des blancs", entry->value, NEAR, OTHER);
         return;
       }
     if(!automatic) g_ptr_array_add(t->words, g_strdup(name));
@@ -571,18 +586,18 @@ static void _translate_balance(const dt_app_lr_file_t *file,
   const char *label = kelvin ? "Température" : "Teinte";
   double v;
   if(!_as_number(entry->value, &v))
-    _say(t, label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
+    dt_app_translation_say(t, label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
   else if(as_shot || automatic)
-    _say(t, label, entry->value, DT_APP_VERDICT_LEFT,
+    dt_app_translation_say(t, label, entry->value, DT_APP_VERDICT_LEFT,
          as_shot ? "« Telle quelle » dans Lightroom : celle de la photo est gardée"
                  : "Calculé par Lightroom, photo par photo");
   else if(!strcmp(name, "Temperature"))
   {
     if(!v) t->zero++;
     else if(_set(t, DT_APP_SET_TEMPERATURE, v))
-      _say(t, label, entry->value, NEAR, "Au-delà de notre curseur, mis au bout");
+      dt_app_translation_say(t, label, entry->value, NEAR, "Au-delà de notre curseur, mis au bout");
     else
-      _say(t, label, entry->value, KEPT, SAME);
+      dt_app_translation_say(t, label, entry->value, KEPT, SAME);
   }
   else if(!v) t->zero++;
   else if(g_str_has_prefix(name, "Incremental") && absolute)
@@ -592,12 +607,12 @@ static void _translate_balance(const dt_app_lr_file_t *file,
   {
     t->has[DT_APP_SET_TEMPERATURE] = t->relative = TRUE;
     t->s.v[DT_APP_SET_TEMPERATURE] = CLAMP(v, -100.0, 100.0);
-    _say(t, label, entry->value, NEAR, "Comptée à partir de celle de la photo, rendu à comparer");
+    dt_app_translation_say(t, label, entry->value, NEAR, "Comptée à partir de celle de la photo, rendu à comparer");
   }
   else if(_set(t, DT_APP_SET_TINT, v))
-    _say(t, label, entry->value, NEAR, "Au-delà de notre curseur, mise au bout");
+    dt_app_translation_say(t, label, entry->value, NEAR, "Au-delà de notre curseur, mise au bout");
   else
-    _say(t, label, entry->value, KEPT, SAME);
+    dt_app_translation_say(t, label, entry->value, KEPT, SAME);
 }
 
 /* ---- before the process of 2012 ---- */
@@ -639,7 +654,7 @@ static gboolean _old_process(const dt_app_lr_file_t *file,
     if(of_2012)
       g_ptr_array_add(t->words, g_strdup(entry->name));
     else if(!_as_number(entry->value, &v))
-      _say(t, olds[i].label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
+      dt_app_translation_say(t, olds[i].label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
     else if(v == olds[i].usual)
       t->zero++;
     else
@@ -648,7 +663,7 @@ static gboolean _old_process(const dt_app_lr_file_t *file,
       if(olds[i].setting == DT_APP_SET_CLARITY) ours = _clarity(ours);
       if(t->has[olds[i].setting]) ours += t->s.v[olds[i].setting];
       _set(t, olds[i].setting, ours);
-      _say(t, olds[i].label, entry->value, NEAR, "Ancienne version de Lightroom, rendu à comparer");
+      dt_app_translation_say(t, olds[i].label, entry->value, NEAR, "Ancienne version de Lightroom, rendu à comparer");
     }
     return TRUE;
   }
@@ -679,13 +694,13 @@ static gboolean _translate_slider(dt_app_translation_t *t,
   if(!label) return FALSE;
   double v;
   if(entry->structure || !_as_number(entry->value, &v))
-    _say(t, label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
+    dt_app_translation_say(t, label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
   else if(v == 0.0)
     t->zero++;
   else
   {
     const gboolean held = _set(t, slider.setting, slider.scale ? slider.scale(v) : v);
-    _say(t, label, entry->value, held ? NEAR : slider.verdict,
+    dt_app_translation_say(t, label, entry->value, held ? NEAR : slider.verdict,
          held ? "Au-delà de notre curseur, mis au bout"
               : slider.verdict == KEPT ? SAME : OTHER);
   }
@@ -704,7 +719,7 @@ static gboolean _translate_grade(const dt_app_lr_file_t *file,
     double v;
     const char *label = hue ? _grades[i].label_hue : _grades[i].label_strength;
     if(entry->structure || !_as_number(entry->value, &v))
-      _say(t, label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
+      dt_app_translation_say(t, label, entry->value, DT_APP_VERDICT_LEFT, "Valeur illisible");
     else if(!_entry_number(file, _grades[i].strength, 0.0))
       t->zero++;
     else
@@ -714,7 +729,7 @@ static gboolean _translate_grade(const dt_app_lr_file_t *file,
       // a strength without its hue is red, as in Lightroom
       if(!hue && !dt_app_lr_entry(file, _grades[i].hue))
         _set(t, DT_APP_SET_GRADE_HUE + _grades[i].place, 0.0);
-      _say(t, label, entry->value, NEAR, held ? "Au-delà de notre curseur, mis au bout" : OTHER);
+      dt_app_translation_say(t, label, entry->value, NEAR, held ? "Au-delà de notre curseur, mis au bout" : OTHER);
     }
     return TRUE;
   }
@@ -743,7 +758,7 @@ static gboolean _translate_choice(dt_app_translation_t *t,
     else
     {
       _set(t, choices[i].setting, 1.0);
-      _say(t, choices[i].label, "Oui", choices[i].verdict, choices[i].why);
+      dt_app_translation_say(t, choices[i].label, "Oui", choices[i].verdict, choices[i].why);
     }
     return TRUE;
   }
@@ -761,14 +776,14 @@ static gboolean _translate_parametric(const dt_app_lr_file_t *file,
       for(int k = 0; k < G_N_ELEMENTS(_parametrics); k++)
         used |= _entry_number(file, _parametrics[k][0], 0.0) != 0.0;
       if(!used || !strcmp(entry->value, _splits[i][1])) t->zero++;
-      else _say(t, "Courbe, limite entre deux zones", entry->value, NEAR, "Mis dans la courbe");
+      else dt_app_translation_say(t, "Courbe, limite entre deux zones", entry->value, NEAR, "Mis dans la courbe");
       return TRUE;
     }
   for(int i = 0; i < G_N_ELEMENTS(_parametrics); i++)
     if(!strcmp(entry->name, _parametrics[i][0]))
     {
       if(_changes_nothing(entry)) t->zero++;
-      else _say(t, _parametrics[i][1], entry->value, NEAR, "Mis dans la courbe");
+      else dt_app_translation_say(t, _parametrics[i][1], entry->value, NEAR, "Mis dans la courbe");
       return TRUE;
     }
   return FALSE;
@@ -790,7 +805,7 @@ static void _translate_rest(dt_app_translation_t *t,
     // four sides and an angle: one line of the report is enough for a photo
     if(nothing || (photo && g_str_has_prefix(name, "Crop"))) t->zero += nothing;
     else
-      _say(t, g_str_has_prefix(name, "Crop") ? "Cadre" : "Géométrie", entry->value,
+      dt_app_translation_say(t, g_str_has_prefix(name, "Crop") ? "Cadre" : "Géométrie", entry->value,
            DT_APP_VERDICT_LEFT,
            photo ? NOTHING : "Un préréglage ne touche pas au cadre");
     return;
@@ -803,17 +818,96 @@ static void _translate_rest(dt_app_translation_t *t,
   if(_starts(name, _retouch, G_N_ELEMENTS(_retouch)))
   {
     if(!photo)
-      _say(t, "Retouche", entry->value, DT_APP_VERDICT_LEFT,
+      dt_app_translation_say(t, "Retouche", entry->value, DT_APP_VERDICT_LEFT,
            "Un préréglage ne touche pas à la retouche");
     return;
   }
   for(int i = 0; i < G_N_ELEMENTS(_known); i++)
     if(g_str_has_prefix(name, _known[i].start))
     {
-      _say(t, _known[i].label, entry->value, DT_APP_VERDICT_LEFT, _known[i].why);
+      dt_app_translation_say(t, _known[i].label, entry->value, DT_APP_VERDICT_LEFT, _known[i].why);
       return;
     }
-  _say(t, name, entry->value, DT_APP_VERDICT_LEFT, NOTHING);
+  dt_app_translation_say(t, name, entry->value, DT_APP_VERDICT_LEFT, NOTHING);
+}
+
+// the switches of the panels of Lightroom. Those of the masks and the retouch
+// too: what is off is not missing here
+static const struct
+{
+  const char *name, *label;
+  const char *starts[9];
+} _sections[] =
+{
+  { "EnableToneCurve", "Courbe", { "Parametric" } },
+  { "EnableColorAdjustments", "Mélangeur de couleurs",
+    { "HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment", "PointColors" } },
+  { "EnableGrayscaleMix", "Mélangeur noir et blanc", { "GrayMixer" } },
+  { "EnableSplitToning", "Étalonnage", { "SplitToning", "ColorGrade" } },
+  { "EnableDetail", "Détail",
+    { "Sharp", "LuminanceSmoothing", "LuminanceNoise", "ColorNoiseReduction" } },
+  { "EnableLensCorrections", "Correction de l’objectif",
+    { "LensProfile", "LensManual", "AutoLateralCA", "Defringe", "ChromaticAberration", "Vignette" } },
+  { "EnableTransform", "Géométrie", { "Perspective", "Upright" } },
+  { "EnableEffects", "Effets", { "PostCropVignette", "Grain" } },
+  { "EnableCalibration", "Étalonnage de l’appareil",
+    { "ShadowTint", "RedHue", "RedSaturation", "GreenHue", "GreenSaturation", "BlueHue",
+      "BlueSaturation" } },
+  { "EnableMaskGroupBasedCorrections", "Masques", { "MaskGroupBasedCorrections" } },
+  { "EnableGradientBasedCorrections", "Dégradés linéaires", { "GradientBasedCorrections" } },
+  { "EnableCircularGradientBasedCorrections", "Dégradés radiaux",
+    { "CircularGradientBasedCorrections" } },
+  { "EnablePaintBasedCorrections", "Pinceaux", { "PaintBasedCorrections" } },
+  { "EnableRetouch", "Retouche", { "Retouch" } },
+  { "EnableRedEye", "Yeux rouges", { "RedEye" } },
+};
+
+#define SECTION_CURVE 0
+
+gboolean dt_app_lr_is_off(const dt_app_lr_file_t *file,
+                          const char *section)
+{
+  const dt_app_lr_entry_t *entry = dt_app_lr_entry(file, section);
+  double v;
+  return entry && (!g_ascii_strcasecmp(entry->value, "false")
+                   || (_as_number(entry->value, &v) && v == 0.0));
+}
+
+static int _section_of(const char *name)
+{
+  for(int i = 0; i < G_N_ELEMENTS(_sections); i++)
+    for(int k = 0; k < G_N_ELEMENTS(_sections[i].starts) && _sections[i].starts[k]; k++)
+      if(g_str_has_prefix(name, _sections[i].starts[k])) return i;
+  return -1;
+}
+
+// TRUE if the entry is one of a section that is off, or its switch
+static gboolean _translate_off(const dt_app_lr_file_t *file,
+                               dt_app_translation_t *t,
+                               const dt_app_lr_entry_t *entry)
+{
+  const int own = _section_of(entry->name);
+  if(own >= 0 && dt_app_lr_is_off(file, _sections[own].name))
+  {
+    t->zero++;
+    return TRUE;
+  }
+  for(int i = 0; i < G_N_ELEMENTS(_sections); i++)
+  {
+    if(strcmp(entry->name, _sections[i].name) || !dt_app_lr_is_off(file, entry->name)) continue;
+    gboolean used = FALSE;
+    for(guint k = 0; k < file->entries->len; k++)
+    {
+      const dt_app_lr_entry_t *other = g_ptr_array_index(file->entries, k);
+      used |= _section_of(other->name) == i && !_changes_nothing(other);
+    }
+    for(int k = 0; k < DT_APP_CURVES && i == SECTION_CURVE; k++) used |= file->curve[k] != NULL;
+    if(!used) return FALSE;
+    dt_app_translation_say(t, _sections[i].label, "Section éteinte", DT_APP_VERDICT_KEPT,
+                           "Sans effet dans Lightroom, ici non plus");
+    return TRUE;
+  }
+  return FALSE;
 }
 
 dt_app_translation_t *dt_app_lr_translate(const dt_app_lr_file_t *file,
@@ -823,6 +917,7 @@ dt_app_translation_t *dt_app_lr_translate(const dt_app_lr_file_t *file,
   for(guint i = 0; i < file->entries->len; i++)
   {
     const dt_app_lr_entry_t *entry = g_ptr_array_index(file->entries, i);
+    if(_translate_off(file, t, entry)) continue;
     if(_is_balance(entry->name))
       _translate_balance(file, t, entry);
     else if(!_translate_slider(t, entry) && !_translate_grade(file, t, entry)
@@ -830,7 +925,10 @@ dt_app_translation_t *dt_app_lr_translate(const dt_app_lr_file_t *file,
             && !_old_process(file, t, entry))
       _translate_rest(t, entry, photo);
   }
-  _translate_curves(file, t);
+  if(!dt_app_lr_is_off(file, _sections[SECTION_CURVE].name))
+    _translate_curves(file, t);
+  else
+    for(int i = 0; i < DT_APP_CURVES; i++) t->zero += file->curve[i] != NULL;
   return t;
 }
 

@@ -21,6 +21,7 @@
 #include <glib/gstdio.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -131,7 +132,7 @@ static gboolean _number(const char *text,
   const double v = g_ascii_strtod(text, &end);
   if(end == text) return FALSE;
   while(g_ascii_isspace(*end)) end++;
-  if(*end || !(v >= 0.0 && v <= 255.0)) return FALSE;
+  if(*end || !isfinite(v)) return FALSE;
   *value = v;
   return TRUE;
 }
