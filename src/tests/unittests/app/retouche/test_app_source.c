@@ -380,7 +380,7 @@ static void _fits(const float gap, const float light, const float dust)
   _spot(100, 80, 7, dust);
   _spot(100 + gap, 80, 7, dust);
   float radius = 22.5f, soft = 0.35f;
-  dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+  dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft);
   const float edge = radius * (1.0f + soft);
   assert_true(radius >= 7.0f && edge < 60.0f);
   assert_true(edge <= gap - 7.0f || radius >= gap + 7.0f);
@@ -405,7 +405,7 @@ static void _test_a_dust_on_the_edge(void **state)
       _plain(dark ? 0.5f : 0.08f, 0.01f);
       _spot(100 + gap, 80, 7, dark ? -0.45f : 0.8f);
       float radius = 22.5f, soft = 0.35f;
-      dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+      dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft);
       const float edge = radius * (1.0f + soft);
       assert_true(radius >= 7.0f && edge < 60.0f);
       assert_true(edge <= gap - 7.0f || radius >= gap + 7.0f);
@@ -422,7 +422,7 @@ static void _test_a_pair_of_both_kinds(void **state)
       _spot(100, 80, 7, dark ? -0.45f : 0.45f);
       _spot(100 + gap, 80, 7, dark ? 0.45f : -0.45f);
       float radius = 22.5f, soft = 0.35f;
-      dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+      dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft);
       const float edge = radius * (1.0f + soft);
       assert_true(edge <= gap - 7.0f || radius >= gap + 7.0f);
     }
@@ -438,9 +438,31 @@ static void _test_not_the_ground_between(void **state)
       _spot(100, 80, 5, 0.94f);
       _spot(100 + side * gap, 80, 5, 1.0f);
       float radius = 11.5f, soft = 0.35f;
-      dt_app_source_fit(&_map, 100 + side, 80, 3.0f, &radius, &soft);
+      dt_app_source_fit(&_map, 100 + side, 80, 3.0f, NULL, 0, &radius, &soft);
       assert_true(radius >= 5.0f && radius * (1.0f + soft) <= gap - 4.0f);
     }
+}
+
+// too near for a clean ground between them: around both, but only if the other
+// one is corrected, and all of its area with it
+static void _test_around_a_corrected_one(void **state)
+{
+  for(float gap = 15.0f; gap < 20.0f; gap += 1.0f)
+  {
+    _plain(0.08f, 0.01f);
+    _spot(100, 80, 5, 1.0f);
+    _spot(100 + gap, 80, 5, 1.0f);
+    const float done[3] = { 100 + gap, 80, 9.0f };
+    float radius = 15.0f, soft = 0.35f;
+    dt_app_source_fit(&_map, 100, 80, 5.0f, done, 1, &radius, &soft);
+    assert_true(radius >= gap + 9.0f && radius * (1.0f + soft) < 58.0f);
+    // a third one, that nobody clicked
+    _spot(100, 80 + 30, 5, 1.0f);
+    radius = 15.0f;
+    soft = 0.35f;
+    dt_app_source_fit(&_map, 100, 80, 5.0f, done, 1, &radius, &soft);
+    assert_true(radius * (1.0f + soft) <= 26.0f);
+  }
 }
 
 // a click never takes a dust that is out of the ring it shows
@@ -454,7 +476,7 @@ static void _test_leaves_the_others(void **state)
       if(kind < 2) _spot(100, 80, 7, 1.0f);
       _spot(100 + gap, 80, 7, 1.0f);
       float radius = 22.5f, soft = 0.35f;
-      dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+      dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft);
       assert_true(radius <= 1.31f * 22.5f);
       assert_true(radius * (1.0f + soft) <= MAX(22.5f, gap));
     }
@@ -465,7 +487,7 @@ static void _test_a_dust_larger_than_the_brush(void **state)
   _plain(0.1f, 0.01f);
   _spot(100, 80, 24, 1.0f);
   float radius = 22.5f, soft = 0.35f;
-  assert_true(dt_app_source_fit(&_map, 100, 80, 3.0f, &radius, &soft));
+  assert_true(dt_app_source_fit(&_map, 100, 80, 3.0f, NULL, 0, &radius, &soft));
   assert_true(radius >= 24.0f && radius < 40.0f);
 }
 
@@ -474,15 +496,15 @@ static void _test_as_asked(void **state)
 {
   float radius = 22.5f, soft = 0.35f;
   _plain(0.1f, 0.02f);
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft));
   _spot(100, 80, 7, 1.0f);
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft));
   _plain(0.1f, 0.01f);
   for(int y = 80; y < H; y++)
     for(int x = 0; x < W; x++) _set(x, y, 0.7f);
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft));
   for(int k = 0; k < W * H; k++) _state[k] = DT_APP_SOURCE_OUTSIDE;
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, NULL, 0, &radius, &soft));
   assert_true(radius == 22.5f && soft == 0.35f);
 }
 
@@ -522,6 +544,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_a_dust_on_the_edge),
     cmocka_unit_test(_test_a_pair_of_both_kinds),
     cmocka_unit_test(_test_not_the_ground_between),
+    cmocka_unit_test(_test_around_a_corrected_one),
     cmocka_unit_test(_test_leaves_the_others),
     cmocka_unit_test(_test_a_dust_larger_than_the_brush),
     cmocka_unit_test(_test_as_asked),

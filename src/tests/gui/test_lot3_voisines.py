@@ -269,6 +269,60 @@ def test_a_click_takes_one_dust(app, check):
             _look(app, check, "%s, only the dust %d" % ("100 %" if detail else "fit", d), groups)
 
 
+def _made(app):
+    return [(c["id"], c["values"], c["points"], c["source"], c["disabled"])
+            for c in _r(app)["corrections"]]
+
+
+def test_two_that_hold_together(app, check):
+    """the second one may go around the first; whatever happens to one, the other
+    is as if it had been alone, and each click or key is one step"""
+    for detail in (True, False):
+        name = "100 %" if detail else "fit"
+        for g in (GROUPS[0], GROUPS[1], GROUPS[4], GROUPS[5]):
+            _clear(app)
+            if detail:
+                _near(app, *g[0][:2])
+            _click(app, g[0])
+            first = _made(app)
+            _click(app, g[1])
+            both = _made(app)
+            check("%s, %s: the first did not change" % (name, g), both[:1] == first and len(both) == 2,
+                  (first, both))
+            app.key("ctrl+z")
+            _settle(app)
+            check.equal("%s, %s: undone" % (name, g), _made(app), first)
+            app.key("ctrl+shift+z")
+            _settle(app)
+            check.equal("%s, %s: made again" % (name, g), _made(app), both)
+            for what in ("remove", "disable"):
+                for i in (0, 1):
+                    app.send("retouche %s %d" % (what, both[i][0]))
+                    _settle(app)
+                    left = _centers(app)
+                    check("%s, %s, %s %d: the other has its own area" % (name, g, what, i),
+                          len(left) == 1 and _covered(left, g[1 - i]) and not _covered(left, g[i])
+                          and left[0][2] <= 1.31 * ASKED, left)
+                    if what == "disable":
+                        app.send("retouche enable %d" % both[i][0])
+                        _settle(app)
+                        now = _made(app)
+                        check("%s, %s: on again" % (name, g), [m[1] for m in now] == [m[1] for m in both],
+                              (now, both))
+                        app.key("ctrl+z")
+                        _settle(app)
+                    app.key("ctrl+z")
+                    _settle(app)
+                    check.equal("%s, %s, %s %d: one step" % (name, g, what, i), _made(app), both)
+            if detail:
+                _zoom(app, False)
+            # last: leaving the photo for the export forgets the steps
+            _look(app, check, "%s, both" % name, [g])
+            app.send("retouche remove %d" % both[0][0])
+            _settle(app)
+            _look(app, check, "%s, the first removed" % name, [g])
+
+
 def test_any_order_at_100(app, check):
     _orders(app, check, True)
 

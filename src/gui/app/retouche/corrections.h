@@ -130,7 +130,8 @@ void dt_app_corrections_turn_on(void);
 /** adds them all, in one step, over the ones already there. id, pass, source
  *  and doubt are written in the list. A source never falls on another defect
  *  of the list nor on a correction. The areas are fitted, as by
- *  dt_app_correction_fit() from radius and soft, where auto_source. sampler NULL: the photo as it is on
+ *  dt_app_correction_fit() from radius and soft, where auto_source. sampler
+ *  NULL: the photo as it is on
  *  screen, less precise than the photo itself unless it is shown at 100 %.
  *  Returns how many were added: all, or 0. */
 int dt_app_corrections_add(dt_app_correction_t *corrections,
@@ -155,7 +156,9 @@ int dt_app_corrections_enable(const dt_mask_id_t *ids,
 
 /** sets radius and soft near asked_radius and asked_soft, so that no dust is on
  *  the edge: it would be spread all over the area. Exactly as asked for a
- *  stroke, a clone, or where nothing is better. */
+ *  stroke, a clone, or where nothing is better. Too near to another dust for
+ *  that, the area goes around the correction of that one, if there is one
+ *  before it; it is fitted again, in the same step, when that one changes. */
 void dt_app_correction_fit(dt_app_correction_t *c,
                            const dt_app_sampler_t *sampler);
 

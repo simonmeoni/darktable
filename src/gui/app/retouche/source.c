@@ -985,6 +985,36 @@ static gboolean _takes(const float *middles,
   return FALSE;
 }
 
+static gboolean _is_done(const float *done,
+                         const int count,
+                         const float x,
+                         const float y)
+{
+  for(int i = 0; i < count; i++)
+    if(hypotf(done[3 * i] - x, done[3 * i + 1] - y) <= done[3 * i + 2]) return TRUE;
+  return FALSE;
+}
+
+// one at least of the areas is inside the circle, and none is on it
+static gboolean _goes_around(const float *done,
+                             const int count,
+                             const float x,
+                             const float y,
+                             const float edge,
+                             const float margin)
+{
+  gboolean one = FALSE;
+  for(int i = 0; i < count; i++)
+  {
+    const float d = hypotf(done[3 * i] - x, done[3 * i + 1] - y);
+    if(d + done[3 * i + 2] + 0.5f * margin <= edge)
+      one = TRUE;
+    else if(d - done[3 * i + 2] < edge)
+      return FALSE;
+  }
+  return one;
+}
+
 // the light of the spots along a circle: what is spread over the area
 static float _leak(const float *spots,
                    const int width,
@@ -1007,6 +1037,8 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
                            const float x,
                            const float y,
                            const float margin,
+                           const float *done,
+                           const int done_count,
                            float *radius,
                            float *soft)
 {
@@ -1120,7 +1152,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   // what is not under the click stays, unless the middle of it is in the area
   // asked for: a click only removes what its ring shows
   const float largest = MAX(1.3f * *radius, own_reach + 1.5f * margin);
-  float least_change = FLT_MAX, full = 0.0f, softness = 0.0f;
+  float least_change = FLT_MAX, full = 0.0f, softness = 0.0f, had = -1.0f;
   const float softs[] = { *soft, 0.5f * *soft, 0.0f };
   // with some room, but near what was asked for. When there is none, where the
   // least of them is on the edge
@@ -1141,7 +1173,32 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
         least_change = change;
         full = f;
         softness = softs[s];
+        had = room;
       }
+  /* On a reduced photo two dusts that are near have no pixel between them that is
+     clean, and the border of the heal is on one: around both there is one. The
+     others must have been corrected, as this area hides what it covers. */
+  if(done_count && had < 0.75f)
+  {
+    int left = 0;
+    for(int k = 0; k < around; k++)
+      if(!_is_done(done, done_count, middles[2 * k], middles[2 * k + 1]))
+      {
+        middles[2 * left] = middles[2 * k];
+        middles[2 * left++ + 1] = middles[2 * k + 1];
+      }
+    gboolean found = FALSE;
+    for(float room = most; room > had + 0.15f && !found; room -= 0.1f)
+      for(float e = edge; e < 2.9f * edge && !found; e *= 1.035f)
+      {
+        if(!_goes_around(done, done_count, x, y, e, margin) || _takes(middles, left, x, y, *radius, e)
+           || _on_edge(of, pixels, e, e, margin, room * margin))
+          continue;
+        found = TRUE;
+        full = e;
+        softness = 0.0f;
+      }
+  }
   if(full > 0.0f)
   {
     *radius = full;
