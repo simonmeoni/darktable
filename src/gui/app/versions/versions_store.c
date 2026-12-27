@@ -252,25 +252,35 @@ typedef struct _change_t
   char *mark[2], *name[2]; // before and after
 } _change_t;
 
-static void _remove_files(const dt_imgid_t version)
+// its .xmp, or its masks kept as pictures: never the files of the photo itself,
+// that has the number 0
+static void _remove_file(const dt_imgid_t version,
+                         const char *extension)
 {
+  sqlite3_stmt *stmt = _prepare("SELECT version FROM main.images WHERE id = ?1");
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, version);
+  const int number = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : 0;
+  sqlite3_finalize(stmt);
   char path[PATH_MAX] = { 0 };
   gboolean from_cache = FALSE;
   dt_image_full_path(version, path, sizeof(path), &from_cache);
-  dt_image_path_append_version(version, path, sizeof(path));
-  g_strlcat(path, ".xmp", sizeof(path));
+  if(number < 1 || !path[0]) return;
+  dt_image_path_append_version_no_db(number, path, sizeof(path));
+  g_strlcat(path, extension, sizeof(path));
   g_unlink(path);
 }
 
 static void _apply(const _change_t *change,
                    const int side)
 {
+  // its photo may have left the library since
+  if(!dt_image_exists(change->version)) return;
   _set_text(change->version, _v.mark, change->mark[side]);
   _set_text(change->version, _v.name, change->name[side]);
   // without its .xmp a version that was deleted does not come back with an
   // import of the folder
   if(change->mark[side][0] == '-')
-    _remove_files(change->version);
+    _remove_file(change->version, ".xmp");
   else
     dt_image_write_sidecar_file(change->version);
 }
@@ -452,9 +462,7 @@ void dt_app_versions_store_register(void (*changed)(void))
   GList *deleted = _ids(stmt);
   for(const GList *l = deleted; l; l = g_list_next(l))
   {
-    char path[PATH_MAX] = { 0 };
-    dt_dtdata_path(GPOINTER_TO_INT(l->data), path, sizeof(path));
-    if(path[0]) g_unlink(path);
+    _remove_file(GPOINTER_TO_INT(l->data), DT_DTDATA_EXT);
     dt_image_remove(GPOINTER_TO_INT(l->data));
   }
   g_list_free(deleted);

@@ -205,15 +205,15 @@ static gboolean _look(gpointer data)
   // undo and redo come back to a state that is known
   int found = -1;
   for(int i = photo->steps->len - 1; i >= 0 && found < 0; i--)
-  {
     if(((_step_t *)g_ptr_array_index(photo->steps, i))->hash == hash) found = i;
-  }
-  if(found >= 0 && found == photo->current) return G_SOURCE_REMOVE;
-  if(found >= 0)
+  if(found >= 0 && found == photo->current)
   {
-    photo->current = found;
     g_clear_pointer(&_n.next_label, g_free);
+    return G_SOURCE_REMOVE;
   }
+  // a paste, or a version, that gives a state seen before is a step all the same
+  if(found >= 0 && !_n.next_label)
+    photo->current = found;
   else
     _add_step(photo, hash);
   if(_n.changed) _n.changed();

@@ -112,11 +112,23 @@ static gboolean _settled(gpointer data)
 
 /* ---- on the photo ---- */
 
+static gboolean _give_way(gpointer data)
+{
+  dt_app_versions_compare_end();
+  return G_SOURCE_REMOVE;
+}
+
 static void _draw(cairo_t *cr,
                   const int width,
                   const int height,
                   const dt_app_pointer_t *p)
 {
+  // "Avant / après" was asked for since: one line at a time
+  if(dt_app_comparing())
+  {
+    g_idle_add(_give_way, NULL);
+    return;
+  }
   const dt_view_context_t context = dt_view_get_context_hash();
   if(context != _p.seen || width != _p.width || height != _p.height)
   {
