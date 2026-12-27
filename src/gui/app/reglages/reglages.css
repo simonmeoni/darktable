@@ -1,0 +1,15 @@
+/* the colors of the mixer: the circle and its ring are drawn, nothing else */
+#app .app-reglages .app-reglages-swatch
+{
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+#app .app-reglages .app-reglages-swatches
+{
+  margin-bottom: 8px;
+}

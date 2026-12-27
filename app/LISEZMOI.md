@@ -36,12 +36,12 @@ Le détecteur reste dans sa version actuelle, celle de `essai-poussieres/`. Ne p
 
 ### Avant de fusionner
 
-1. Le workflow « DMG Mac » est vert sur la branche et sa capture d'écran a été regardée. Si GitHub répond « The job was not acquired by Runner », aucune machine Mac n'était libre : relancer le même passage, sans toucher au code.
+1. Tous les tests passent sous Linux, et le code est relu avec les règles du compilateur du Mac. Le DMG ne se fabrique plus à chaque lot, mais seulement sur un tag de version `app-v…`.
 2. Un agent neuf, qui n'a pas écrit le code, vérifie le lot avec les deux carnets et cherche ce qui ne marche pas.
 3. `SUIVI.md` reçoit une ligne par exigence : validé avec sa preuve (test, mesure ou capture), refusé, ou à juger par l'utilisateur. Une exigence sans preuve n'est pas validée.
 4. Les branches sont fusionnées une par une dans `app/socle`. Après chaque fusion, on recompile et on relance les tests.
 
-On n'attend pas l'utilisateur entre deux lots. Il reçoit le DMG et la liste de ce qui reste à juger, et ses retours passent avant le lot suivant.
+On n'attend pas l'utilisateur entre deux lots. Il reçoit la liste de ce qui reste à juger, et le lien du DMG seulement pour la version finale. Ses retours passent avant le lot suivant.
 
 S'arrêter et demander dans ces cas :
 
