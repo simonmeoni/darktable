@@ -21,6 +21,7 @@
 #include "common/image.h"
 #include "control/signal.h"
 #include "develop/develop.h"
+#include "gui/app/app_module.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
 
@@ -668,7 +669,7 @@ static void _probe_set(const char *argument,
 static void _probe_save(const char *argument,
                         GString *answer)
 {
-  if(!_r.loaded) return;
+  if(!dt_app_module("exposure")) return;
   dt_dev_write_history(darktable.develop);
   dt_image_write_sidecar_file(darktable.develop->image_storage.id);
 }
