@@ -114,6 +114,19 @@ def test_quick_notes_are_undone_one_by_one(app, check):
     check.equal("that comes next", app.wait(lambda s: s["stars"] == 0)["stars"], 0)
 
 
+def test_the_same_key_again_and_again(app, check):
+    _grid(app)
+    app.click(*_cell(app, 0)[:2])
+    flags = []
+    for key in ("p", "x", "p", "x", "p", "x"):
+        app.key(key)
+        app.send("ready")
+        flags.append(app.state()["flag"])
+    check.equal("P and X answer every time", flags, [1, 2] * 3)
+    app.key("u")
+    app.send("ready")
+
+
 def test_nothing_to_undo_at_first(app, check):
     check.equal("quits", app.quit(), 0)
     app.start()
