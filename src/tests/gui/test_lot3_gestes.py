@@ -105,14 +105,9 @@ def test_escape_held_does_one_thing(app, check):
     check.equal("and the photo stays", app.state()["view"], "photo")
     app.key("Escape")
     app.send("ready")
-    check.equal("the next one: the tool closes, the photo stays",
-                (bool(app.where("app-retouche-tiles")), app.state()["view"]), (False, "photo"))
-    app.key("Escape")
-    app.send("ready")
-    check.equal("then the grid", app.state()["view"], "grid")
+    check.equal("the next one: the grid", app.state()["view"], "grid")
     app.key("d")
     app.send("ready")
-    app.key("t")
     _settle(app)
 
 

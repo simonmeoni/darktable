@@ -265,11 +265,13 @@ static void _tool_chosen(const int index,
   dt_app_canvas_redraw();
 }
 
-// the chosen correction, else the brush
+// the chosen correction, else the brush. The size is kept for the next one, but
+// not the rest: a faded brush would leave half of the dust, and nobody sees why
 static void _slid(GtkWidget *slider,
                   gpointer data)
 {
   const float value = dt_app_slider_get(slider);
+  if(slider == _r.size) _r.brush[0] = value;
   if(!_begin(_SLIDER))
   {
     _r.brush[slider == _r.size ? 0 : slider == _r.soft ? 1 : 2] = value;
@@ -1320,10 +1322,7 @@ static gboolean _escape(void)
     _reload();
     return TRUE;
   }
-  // then the tool, where it can be seen to close
-  if(darktable.control->button_down || !gtk_widget_get_mapped(_r.tiles)) return FALSE;
-  dt_app_tool_close("retouche");
-  return TRUE;
+  return FALSE;
 }
 
 static gboolean _used(const dt_imgid_t imgid)
@@ -1357,6 +1356,8 @@ static void _describe(GString *json)
   dt_app_probe_number(json, _r.brush[0]);
   g_string_append(json, ",\"soft\":");
   dt_app_probe_number(json, _r.brush[1]);
+  g_string_append(json, ",\"opacity\":");
+  dt_app_probe_number(json, _r.brush[2]);
   g_string_append_printf(json, ",\"elsewhere\":%d", dt_app_corrections_elsewhere());
   g_string_append(json, ",\"corrections\":[");
   GList *list = dt_app_corrections_list();

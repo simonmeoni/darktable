@@ -187,8 +187,14 @@ def test_one_set_of_sliders(app, check):
     app.key("ctrl+z", "ctrl+z")
     _settle(app)
     check.equal("a step each", _r(app)["corrections"][0]["values"], c["values"])
-    check("the brush is left as it was", _r(app)["size"] == 30, _r(app)["size"])
+    kept = _r(app)
+    check("the brush keeps the size, not the opacity",
+          kept["size"] > 50 and kept["opacity"] == 100, kept)
     app.key("Escape")
+    x, y, w, h = places[0]
+    app.xdotool("mousemove", x + w // 2, y + h - 10, "click", "--repeat", 2, "--delay", 60, 1)
+    app.send("sleep 0.3")
+    check("double click: the size of the start", _r(app)["size"] == 30, _r(app)["size"])
     _click(app, *DUSTS[1][:2])
     _settle(app)
     x, y, w, h = app.where("app-retouche-tiles")
@@ -273,10 +279,10 @@ def test_brackets(app, check):
     app.send("sleep 1")
     _settle(app)
     check.equal("away from it: the brush alone", app.state()["history_hash"], hashed)
-    check("larger", _r(app)["size"] > r["size"])
+    check("larger", _r(app)["size"] > r["size"], (r["size"], _r(app)["size"]))
 
 
-def test_escape_leaves_the_tool(app, check):
+def test_escape_lets_go_then_leaves_the_photo(app, check):
     _click(app, *DUSTS[1][:2])
     _settle(app)
     check("chosen", _r(app)["chosen"] > 0)
@@ -284,11 +290,27 @@ def test_escape_leaves_the_tool(app, check):
     check.equal("let go, the tool stays", (_r(app)["chosen"] > 0, bool(app.where("app-retouche-size"))),
                 (False, True))
     app.key("Escape")
-    app.send("sleep 0.2")
-    check.equal("then the tool, not the photo",
-                (bool(app.where("app-retouche-size")), app.state()["view"]), (False, "photo"))
-    app.key("t")
+    check("then the grid", app.wait(lambda s: s["view"] == "grid"))
+    app.key("d")
+    app.wait(lambda s: s["view"] == "photo")
+    app.send("ready")
+    check("the tool is still open", app.state()["tools"]["retouche"]["shown"])
+    _clear(app)
+
+
+def test_the_next_one_is_made_like_the_last(app, check):
+    _click(app, *DUSTS[1][:2])
     _settle(app)
+    before = _r(app)["size"]
+    for _ in range(3):
+        app.key("bracketright")
+    _settle(app)
+    size = _r(app)["size"]
+    check("the chosen one is larger", size > before, (before, size))
+    app.key("Escape")
+    check.equal("so is the brush", _r(app)["size"], size)
+    for _ in range(3):
+        app.key("bracketleft")
     _clear(app)
 
 
