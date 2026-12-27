@@ -673,3 +673,11 @@ popover.app-menu .app-menu-line
 {
   font-size: 13px;
 }
+
+/* ---- text ---- */
+
+#app entry selection
+{
+  background-color: @app_text;
+  color: @app_on_active;
+}

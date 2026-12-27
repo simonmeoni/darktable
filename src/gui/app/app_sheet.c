@@ -23,6 +23,7 @@ typedef struct _sheet_t
 {
   dt_app_sheet_t def;
   GtkWidget *box, *title;
+  GtkWidget *focus; // the last one inside, a weak pointer
 } _sheet_t;
 
 static GList *_sheets = NULL;
@@ -87,6 +88,27 @@ static void _ensure_built(_sheet_t *s)
   dt_gui_box_add(_place, s->box);
 }
 
+static void _remember_focus(_sheet_t *s,
+                            GtkWidget *focus)
+{
+  if(focus == s->focus) return;
+  if(s->focus) g_object_remove_weak_pointer(G_OBJECT(s->focus), (gpointer *)&s->focus);
+  s->focus = focus;
+  if(focus) g_object_add_weak_pointer(G_OBJECT(focus), (gpointer *)&s->focus);
+}
+
+void dt_app_sheet_keep_focus(void)
+{
+  if(!_open) return;
+  GtkWindow *window = GTK_WINDOW(dt_ui_main_window(darktable.gui->ui));
+  GtkWidget *focus = gtk_window_get_focus(window);
+  if(!focus) return;
+  if(gtk_widget_is_ancestor(focus, _open->box))
+    _remember_focus(_open, focus);
+  else
+    gtk_window_set_focus(window, _open->focus);
+}
+
 void dt_app_sheet_open(const char *id,
                        gpointer data)
 {
@@ -98,7 +120,9 @@ void dt_app_sheet_open(const char *id,
   gtk_widget_show(s->box);
   gtk_widget_show(_layer);
   dt_app_release_focus();
+  _remember_focus(s, NULL);
   if(s->def.opened) s->def.opened(data);
+  dt_app_sheet_keep_focus();
   dt_app_refresh();
 }
 

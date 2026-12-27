@@ -548,7 +548,8 @@ void dt_print_file(const dt_imgid_t imgid,
     const int num_dests = cupsGetDests(&dests);
     cups_dest_t *dest = cupsGetDest(pinfo->printer.name, NULL, num_dests, dests);
 
-    for(int j = 0; j < dest->num_options; j ++)
+    // the printer may be gone: cupsPrintFile() tells it
+    for(int j = 0; dest && j < dest->num_options; j ++)
       if(cupsGetOption(dest->options[j].name, num_options,
                         options) == NULL)
         num_options = cupsAddOption(dest->options[j].name,

@@ -23,6 +23,7 @@
 #include "common/file_location.h"
 #include "common/grealpath.h"
 #include "common/image_cache.h"
+#include "common/ratings.h"
 #include "control/conf.h"
 #include "control/jobs.h"
 #include "develop/imageop_math.h"
@@ -876,6 +877,42 @@ static dt_mipmap_cache_one_t *_get_cache(dt_mipmap_cache_t *cache,
   }
 }
 
+// loading takes a while, without a lock: what was changed in now since before
+// (a rating, a location, a move...) is kept, unless the loader wrote it too
+static void _keep_changes(const dt_image_t *now,
+                          const dt_image_t *before,
+                          dt_image_t *loaded)
+{
+  int32_t by_loader = before->flags ^ loaded->flags;
+  // a rating is one number, never half of one and half of another. The one
+  // the user just gave wins
+  const int32_t rating = DT_VIEW_RATINGS_MASK | DT_IMAGE_REJECTED;
+  if((now->flags ^ before->flags) & rating)
+    by_loader &= ~rating;
+  else
+    by_loader |= rating;
+  loaded->flags = (loaded->flags & by_loader) | (now->flags & ~by_loader);
+#define KEEP(field)                                                          \
+  if(!memcmp(&loaded->field, &before->field, sizeof(before->field)))         \
+    memcpy(&loaded->field, &now->field, sizeof(before->field))
+  KEEP(filename);
+  KEEP(num);
+  KEEP(version);
+  KEEP(film_id);
+  KEEP(group_id);
+  KEEP(import_timestamp);
+  KEEP(change_timestamp);
+  KEEP(export_timestamp);
+  KEEP(print_timestamp);
+  KEEP(exif_datetime_taken);
+  KEEP(geoloc);
+  KEEP(color_harmony_guide);
+  KEEP(final_width);
+  KEEP(final_height);
+  KEEP(aspect_ratio);
+#undef KEEP
+}
+
 void dt_mipmap_cache_get_with_caller(dt_mipmap_buffer_t *buf,
                                     const dt_imgid_t imgid,
                                     const dt_mipmap_size_t mip,
@@ -983,6 +1020,7 @@ void dt_mipmap_cache_get_with_caller(dt_mipmap_buffer_t *buf,
         // dt_image_t *img = dt_image_cache_write_get(cimg);
         // dt_image_cache_write_release(img, DT_IMAGE_CACHE_RELAXED);
         dt_image_cache_read_release(cimg);
+        const dt_image_t before = buffered_image;
 
         char filename[PATH_MAX] = { 0 };
         gboolean from_cache = TRUE;
@@ -1016,6 +1054,7 @@ void dt_mipmap_cache_get_with_caller(dt_mipmap_buffer_t *buf,
             buffered_image.profile_hsm_val_div = img->profile_hsm_val_div;
             buffered_image.profile_hsm_encoding = img->profile_hsm_encoding;
           }
+          _keep_changes(img, &before, &buffered_image);
           *img = buffered_image;
           img->load_status = DT_IMAGEIO_OK;
           // dt_print(DT_DEBUG_ALWAYS, "[mipmap read get] initializing full buffer img %u with %u %u -> %d %d (%p)",

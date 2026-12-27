@@ -133,9 +133,12 @@ def open_first(app):
     app.key("Home")
     app.send("show photo")
     app.send("ready")
-    while app.state()["photo"] != 1:
+    for _ in range(60):
+        if app.state()["photo"] == 1:
+            return
         app.key("Left")
         app.send("ready")
+    raise AssertionError("the first photo does not open")
 
 
 def copy(app, what):
@@ -267,6 +270,20 @@ def test_illisible(app, check):
         for path, data in zip(broken, kept):
             open(path, "wb").write(data)
     close_messages(app)
+
+
+def test_clic_pendant_l_ouverture(app, check):
+    """a click made as the sheet opens goes to the grid, that takes the keyboard"""
+    grid(app)
+    app.key("Home")
+    app.key("ctrl+shift+c")
+    app.wait(lambda s: s["sheet"] == "copier", 20)
+    app.send("focus-behind")
+    check.equal("the grid has the keyboard", app.state()["focus"], "GtkDrawingArea")
+    app.key("Return")
+    check.equal("Return still copies", app.wait(lambda s: not s["sheet"], 5)["sheet"], "")
+    if app.state()["sheet"]:
+        app.key("Escape")
 
 
 def test_depuis_la_grille(app, check):

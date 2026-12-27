@@ -104,18 +104,38 @@ static dt_app_warp_t _warp(const dt_iop_module_t *ashift,
 
 /* ---- sizes ---- */
 
+// what enters and leaves a module in a pipe, FALSE when it is not there. The
+// nodes are freed by the thread of the pipe when a module is added or removed
+// (dt_dev_pixelpipe_change()): they are read under the same lock, and copied
+static gboolean _sizes(dt_dev_pixelpipe_t *pipe,
+                       dt_iop_module_t *module,
+                       dt_iop_roi_t *in,
+                       dt_iop_roi_t *out)
+{
+  dt_develop_t *dev = darktable.develop;
+  if(!pipe || !module) return FALSE;
+  dt_pthread_mutex_lock(&dev->history_mutex);
+  const dt_dev_pixelpipe_iop_t *piece = dt_dev_distort_get_iop_pipe(dev, pipe, module);
+  if(piece)
+  {
+    *in = piece->buf_in;
+    *out = piece->buf_out;
+  }
+  dt_pthread_mutex_unlock(&dev->history_mutex);
+  return piece != NULL;
+}
+
 // of the photo that enters a module, in the full size of the file
 static void _size_before(dt_iop_module_t *module,
                          double *width,
                          double *height)
 {
   dt_develop_t *dev = darktable.develop;
-  const dt_dev_pixelpipe_iop_t *piece =
-    module && dev->full.pipe ? dt_dev_distort_get_iop_pipe(dev, dev->full.pipe, module) : NULL;
-  if(piece && piece->buf_in.width > 0 && piece->buf_in.height > 0)
+  dt_iop_roi_t in, out;
+  if(_sizes(dev->full.pipe, module, &in, &out) && in.width > 0 && in.height > 0)
   {
-    *width = piece->buf_in.width;
-    *height = piece->buf_in.height;
+    *width = in.width;
+    *height = in.height;
     return;
   }
   *width = MAX(1, dev->image_storage.p_width);
@@ -419,11 +439,9 @@ gboolean dt_app_geometry_whole_is_shown(void)
 {
   dt_iop_module_t *crop = dt_app_module("crop");
   dt_develop_t *dev = darktable.develop;
-  if(!crop || !dev->preview_pipe) return FALSE;
-  const dt_dev_pixelpipe_iop_t *piece =
-    dt_dev_distort_get_iop_pipe(dev, dev->preview_pipe, crop);
-  return piece && piece->buf_in.width == piece->buf_out.width
-         && piece->buf_in.height == piece->buf_out.height;
+  dt_iop_roi_t in, out;
+  return _sizes(dev->preview_pipe, crop, &in, &out) && in.width == out.width
+         && in.height == out.height;
 }
 
 gboolean dt_app_geometry_place(double *x,
@@ -434,9 +452,9 @@ gboolean dt_app_geometry_place(double *x,
   dt_iop_module_t *crop = dt_app_module("crop");
   dt_develop_t *dev = darktable.develop;
   dt_dev_pixelpipe_t *pipe = crop ? dev->preview_pipe : NULL;
-  const dt_dev_pixelpipe_iop_t *piece = pipe ? dt_dev_distort_get_iop_pipe(dev, pipe, crop) : NULL;
-  if(!piece || pipe->iwidth < 1 || pipe->iheight < 1 || piece->buf_in.width < 1
-     || piece->buf_in.height < 1)
+  dt_iop_roi_t in, out;
+  if(!_sizes(pipe, crop, &in, &out) || pipe->iwidth < 1 || pipe->iheight < 1 || in.width < 1
+     || in.height < 1)
     return FALSE;
 
   // two points of the original, seen by the crop and seen in the view: between
@@ -453,8 +471,8 @@ gboolean dt_app_geometry_place(double *x,
   if(!(sx > 0.0) || !(sy > 0.0) || !isfinite(sx) || !isfinite(sy)) return FALSE;
   *x = view[0] - before[0] * sx;
   *y = view[1] - before[1] * sy;
-  *width = piece->buf_in.width * sx;
-  *height = piece->buf_in.height * sy;
+  *width = in.width * sx;
+  *height = in.height * sy;
   return TRUE;
 }
 
