@@ -1,0 +1,6 @@
+#app .app-filtres
+{
+  background-color: @app_panel;
+  border-bottom: 1px solid #000000;
+  padding: 7px 12px;
+}
