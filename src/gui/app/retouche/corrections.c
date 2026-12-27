@@ -692,7 +692,9 @@ static void _fit(dt_app_correction_t *c,
                  const dt_app_sampler_t *sampler)
 {
   int width, height;
-  if(c->count > 1 || !sampler || !dt_app_photo_size(&width, &height)) return;
+  // a copy as it is spreads nothing from its edge
+  if(c->count > 1 || c->tool == DT_APP_CLONE || !sampler || !dt_app_photo_size(&width, &height))
+    return;
   const float side = MIN(width, height);
   const float edge = dt_app_correction_edge(c) * side;
   // finer than the screen: between two of its pixels the edge of a spot is known

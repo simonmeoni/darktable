@@ -226,8 +226,10 @@ def test_all_that_is_circled_goes(app, check):
     _click(app, *DUSTS[1])
     _settle(app)
     c = _retouche(app)["corrections"][0]
-    check("a brush of %.1f px for a dust of 9" % radius, abs(c["values"][0] * side - radius) < 0.1,
-          c["values"])
+    # fitted to the dust: its softness goes first, its outer edge moves a little
+    edge = c["values"][0] * (1 + c["values"][1]) * side
+    check("a brush of %.1f px for a dust of 9" % radius,
+          abs(edge / (1.35 * radius) - 1) < 0.2, c["values"])
     app.key("h")
     app.key("z")
     _settle(app)

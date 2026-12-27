@@ -56,6 +56,10 @@ def test_open(app, check):
     app.key("t")
     app.send("sleep 0.3")
     _settle(app)
+    # those of the sidecar are off: the first click would bring them back too
+    check("some are turned off", app.where("app-retouche-off"))
+    app.click_on("app-retouche-on")
+    _settle(app)
     x, y, w, h = app.where("app-retouche-soft")
     app.drag(x + w // 2, y + h - 10, x - 40, y + h - 10)
     x, y, w, h = app.where("app-retouche-tiles")

@@ -806,7 +806,7 @@ static gboolean _is_there(const dt_app_correction_t *c)
   for(const GList *l = _r.corrections; l; l = g_list_next(l))
   {
     const dt_app_correction_t *old = l->data;
-    if(old->count == 1
+    if(old->count == 1 && old->tool != DT_APP_OTHER
        && hypotf((old->points[0] - c->points[0]) * width / side,
                  (old->points[1] - c->points[1]) * height / side) <= old->radius)
       return TRUE;
