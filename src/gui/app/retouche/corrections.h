@@ -1,0 +1,150 @@
+/*
+    This file is part of darktable,
+    Copyright (C) 2026 darktable developers.
+
+    darktable is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    darktable is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#pragma once
+
+#include "common/darktable.h"
+
+G_BEGIN_DECLS
+
+/* The corrections of the photo in the photo view: discs and strokes, each
+   copied from its source. They are darktable's own: shapes of its "retouch"
+   module, that darktable 5.8.0 reads and shows. The module holds 300 of them;
+   beyond, another instance of it is opened: a pass.
+
+   For the GUI thread, in the photo view only (dt_app_photo()); elsewhere
+   nothing is done. The list and the ids come from the history in memory: they
+   stay the same after undo and redo.
+
+   Each change is one undo step. To make one of several:
+
+     dt_app_corrections_begin();
+     dt_app_corrections_add(list, count, NULL);
+     dt_app_corrections_remove(ids, n);
+     dt_app_corrections_end();
+
+   Places are u, v and lengths a fraction of the smallest side: see
+   app_shell.h. */
+
+typedef enum dt_app_correction_tool_t
+{
+  DT_APP_ERASE = 0, // an object painted over: heals, from a source looked for farther
+  DT_APP_HEAL,      // copies the texture and matches the light at the edges
+  DT_APP_CLONE,     // copies as it is
+  DT_APP_OTHER,     // made in advanced mode (blur, fill): can be moved, turned
+                    // off and removed
+} dt_app_correction_tool_t;
+
+/** softness of the edge at most: something has to be full */
+#define DT_APP_CORRECTION_SOFT_MAX 0.9f
+
+typedef struct dt_app_correction_t
+{
+  dt_mask_id_t id;
+  dt_app_correction_tool_t tool;
+  /** 1: a disc. More: the line followed by a stroke, a hair or a scratch.
+   *  2 * count floats. Of an ellipse or a path of advanced mode: its center,
+   *  or its corners. */
+  int count;
+  float *points;
+  float radius;     // to the outer edge
+  float soft;       // the part of it that fades, 0 to DT_APP_CORRECTION_SOFT_MAX
+  float opacity;    // 0 to 1
+  float source[2];  // where the first point is copied from
+  gboolean disabled;// kept, without effect
+  int pass;         // 1 for the first instance of the module
+
+  /** the source was chosen by the app, not by hand. When adding: TRUE looks
+   *  for one, FALSE takes source as given. */
+  gboolean auto_source;
+  /** and nothing good was found: "À vérifier". Known until another photo is
+   *  opened. */
+  gboolean doubt;
+} dt_app_correction_t;
+
+/** where the colors of the photo are read, to choose sources. sample() gets
+ *  count places u, v and writes 3 values from 0 to 1 for each, gamma encoded,
+ *  and 0 in state, or 1 where nothing is known. */
+typedef struct dt_app_sampler_t
+{
+  void (*sample)(gpointer data,
+                 const float *points,
+                 const size_t count,
+                 float *rgb,
+                 uint8_t *state);
+  gpointer data;
+  float detail; // its smallest detail (a pixel), as a length
+} dt_app_sampler_t;
+
+/** all of them, in the order they are applied: dt_app_correction_t, to free
+ *  with dt_app_corrections_free() */
+GList *dt_app_corrections_list(void);
+void dt_app_corrections_free(GList *corrections);
+
+/** NULL if there is no such one; free with dt_app_correction_free() */
+dt_app_correction_t *dt_app_correction_get(const dt_mask_id_t id);
+dt_app_correction_t *dt_app_correction_copy(const dt_app_correction_t *c);
+void dt_app_correction_free(dt_app_correction_t *c);
+
+/** how many, and in how many passes (may be NULL) */
+int dt_app_corrections_count(int *passes);
+
+/** adds them all, in one step, over the ones already there. id, pass, source
+ *  and doubt are written in the list. A source never falls on another defect
+ *  of the list nor on a correction. sampler NULL: the photo as it is on
+ *  screen, less precise than the photo itself unless it is shown at 100 %.
+ *  Returns how many were added: all, or 0. */
+int dt_app_corrections_add(dt_app_correction_t *corrections,
+                           const int count,
+                           const dt_app_sampler_t *sampler);
+
+/** gives the correction of that id its new tool, points, radius, softness,
+ *  opacity, source and state. FALSE if there is no such one. */
+gboolean dt_app_correction_change(const dt_app_correction_t *c);
+
+/** these return how many were found */
+int dt_app_corrections_remove(const dt_mask_id_t *ids,
+                              const int count);
+int dt_app_corrections_enable(const dt_mask_id_t *ids,
+                              const int count,
+                              const gboolean enabled);
+
+/** proposes another source, each time a new one, then the first again.
+ *  FALSE: there is no other. */
+gboolean dt_app_correction_other_source(const dt_mask_id_t id,
+                                        const dt_app_sampler_t *sampler);
+
+/** shows the photo without that correction, and changes nothing else: no
+ *  history, no undo step. NO_MASKID: with all of them again. */
+void dt_app_correction_leave_out(const dt_mask_id_t id);
+
+/** several changes in one undo step; may be nested. The photo follows each
+ *  change. */
+void dt_app_corrections_begin(void);
+void dt_app_corrections_end(void);
+
+/** what is only remembered (sources chosen, doubts) belongs to one photo */
+void dt_app_corrections_forget(void);
+
+G_END_DECLS
+
+// clang-format off
+// modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
+// vim: shiftwidth=2 expandtab tabstop=2 cindent
+// kate: tab-indents: off; indent-width 2; replace-tabs on; indent-mode cstyle; remove-trailing-spaces modified;
+// clang-format on
