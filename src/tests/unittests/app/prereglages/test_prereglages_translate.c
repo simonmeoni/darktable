@@ -191,7 +191,14 @@ static void test_balance(void **state)
   dt_app_settings_t base, s;
   dt_app_settings_neutral(&base, &_camera);
   dt_app_translation_mix(t, 100, &base, &_camera, &s);
-  assert_float_equal(s.v[DT_APP_SET_TEMPERATURE], (_camera.shown + 10000) / 2, 1e-6);
+  const double warm = 1e6 / _camera.shown - 1e6 / s.v[DT_APP_SET_TEMPERATURE];
+  dt_app_translation_free(t);
+  // as far on the other side for the eye: what counts is 1 / K
+  t = _translate("WhiteBalance = \"Custom\", IncrementalTemperature = -50");
+  dt_app_translation_mix(t, 100, &base, &_camera, &s);
+  const double cold = 1e6 / s.v[DT_APP_SET_TEMPERATURE] - 1e6 / _camera.shown;
+  assert_true(warm > 20.0 && warm < 32.0);
+  assert_float_equal(warm, cold, 3.0);
   dt_app_translation_free(t);
 
   t = _translate("Temperature = 4000, IncrementalTemperature = 50");

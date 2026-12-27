@@ -21,6 +21,9 @@
 #include <math.h>
 #include <string.h>
 
+// from 6500 K to 10000 K
+#define FULL_MIRED 53.85
+
 #define SAME "Même réglage dans l’app, échelle à calibrer"
 #define OTHER "Calcul différent, rendu à comparer"
 #define ADOBE "Profil d’Adobe, non repris"
@@ -878,8 +881,8 @@ void dt_app_translation_mix(const dt_app_translation_t *t,
     const dt_app_setting_info_t *info = dt_app_setting_info(i);
     double to = t->s.v[i];
     if(i == DT_APP_SET_TEMPERATURE && t->relative)
-      to = camera->shown + to / 100.0 * (to < 0.0 ? camera->shown - info->min
-                                                  : info->max - camera->shown);
+      to = round(1e6 / fmax(1e6 / camera->shown - to / 100.0 * FULL_MIRED, 1.0) / info->step)
+           * info->step;
     const gboolean whole = i == DT_APP_SET_PROFILE || i == DT_APP_SET_BW || i == DT_APP_SET_LENS
       || i == DT_APP_SET_FRINGES
       || (i >= DT_APP_SET_GRADE_HUE && i < DT_APP_SET_GRADE_HUE + 3);

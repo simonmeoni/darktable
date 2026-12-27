@@ -36,6 +36,10 @@ G_BEGIN_DECLS
      put in the curve with its points
    - exposure: 1 for 1, both are in EV; temperature: 1 for 1, both are in K
    - the hues of the grading: 1 for 1, both are degrees with red at 0
+   - the temperature of a file that is not raw, -100 to 100: the same distance
+     on both sides for the eye, which goes by 1 / K. Our choice, develop/
+     lightroom.c has none: a full slider is the way from the light of the day to
+     the end of our slider, 54 mired, about the 9 steps of a camera
    - all the others: 1 for 1, our sliders have the range of Lightroom's by
      design (app/DESIGN.md)
    - the process versions before 2012: from the values of their neutral sliders,
