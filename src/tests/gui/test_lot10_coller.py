@@ -71,6 +71,16 @@ def differ(a, b):
     return sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))
 
 
+def export(app, name):
+    """the pixels of a photo with its .xmp"""
+    out = os.path.join(app.home, "export.ppm")
+    # darktable-cli does not write over a file, it takes another name
+    if os.path.exists(out):
+        os.unlink(out)
+    path = os.path.join(app.photos, name)
+    return app.export(path, path + ".xmp", "export")
+
+
 def settled(app, timeout=60):
     """no .xmp waits to be written any more"""
     end = time.time() + timeout
@@ -96,6 +106,9 @@ def open_first(app):
     app.key("Home")
     app.send("show photo")
     app.send("ready")
+    while app.state()["photo"] != 1:
+        app.key("Left")
+        app.send("ready")
 
 
 def copy(app, what):
@@ -226,4 +239,50 @@ def test_illisible(app, check):
     finally:
         for path, data in zip(broken, kept):
             open(path, "wb").write(data)
+    close_messages(app)
+
+
+def test_depuis_la_grille(app, check):
+    """copied from the photo chosen in the grid, that is not opened"""
+    grid(app)
+    app.key("Home")
+    app.send("sleep 0.3")
+    before, files = histories(app), settled(app)
+    app.key("ctrl+shift+c")
+    state = app.wait(lambda s: s["sheet"] == "copier", 20)
+    check.equal("the sheet opens", state["sheet"], "copier")
+    check.equal("what was changed is chosen", versions(app)["copy_chosen"], ["Lumière", "Couleur"])
+    # the light alone
+    app.click_on("app-copier-3")
+    app.key("Return")
+    app.wait(lambda s: not s["sheet"])
+    check.equal("copying changes nothing", differ(histories(app), before), [])
+    check.equal("  and writes nothing", differ(settled(app), files), [])
+
+
+def test_modifiee_depuis(app, check):
+    """a photo changed after the paste keeps that work when the paste is undone"""
+    before = histories(app)
+    choose_all(app)
+    app.key("ctrl+shift+v")
+    pasted(app)
+    app.send("sleep 0.5")
+    colors = rows(app, "select count(*) from history where operation = 'colorbalancergb'"
+                  " and multi_name = 'Couleur' and imgid > 1")[0][0]
+    check.equal("only the section that was chosen", colors, 0)
+    open_first(app)
+    app.key("Right")
+    app.send("ready")
+    app.send("reglages-set con 50")
+    app.send("ready")
+    app.send("sleep 0.4")
+    grid(app)
+    changed = histories(app)["photo_01.png"]
+    app.key("ctrl+z")
+    app.send("sleep 0.8")
+    now = histories(app)
+    said = app.send("text app-messages")
+    check.equal("the others are undone", differ(now, before), ["photo_01.png"])
+    check.equal("this one is not touched", now["photo_01.png"], changed)
+    check("and it is said", "1 photo a été modifiée depuis" in said, said)
     close_messages(app)
