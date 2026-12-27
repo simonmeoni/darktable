@@ -27,6 +27,7 @@
 #include "develop/develop.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
+#include "gui/app/masques/masques.h"
 #include "gui/gtk.h"
 
 #include <math.h>
@@ -318,6 +319,7 @@ static gboolean _done_elsewhere(const dt_app_part_t part,
   {
     const dt_iop_module_t *module = l->data;
     if(!module->enabled || !dt_iop_module_is(module, info->op)) continue;
+    if(dt_app_masques_is_ours(module)) continue;
     gboolean ours = FALSE;
     for(int p = 0; p < DT_APP_PARTS && !ours; p++) ours = _is_part(module, p);
     if(ours) continue;
