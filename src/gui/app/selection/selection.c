@@ -24,6 +24,7 @@
 #include "control/jobs/control_jobs.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/importer/importer_scan.h"
 #include "gui/app/selection/selection_find.h"
 
 static struct
@@ -210,6 +211,7 @@ static void _find_at(const dt_imgid_t imgid,
   _search_t *search = g_new0(_search_t, 1);
   search->imgid = imgid;
   search->path = g_strdup(path);
+  dt_app_import_look_at_disks();
   _start_job(_find_run, "app find originals", search);
 }
 

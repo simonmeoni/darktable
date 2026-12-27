@@ -30,6 +30,7 @@
 #include "common/undo.h"
 #include "control/control.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/importer/importer_scan.h"
 
 #include <gio/gio.h>
 #include <string.h>
@@ -131,7 +132,11 @@ GList *dt_app_find_moves(const dt_imgid_t imgid,
   char *old_root = NULL, *new_root = NULL;
   GList *moves = NULL;
   *why = NULL;
-  if(!_is_that_photo(imgid, old_name, path))
+  // the settings of a photo are written beside it: never on a card
+  if(dt_app_import_disk(path) == DT_APP_DISK_CARD)
+    *why = "Ce fichier est sur une carte, une clé USB ou un disque en lecture seule. "
+           "Importe d’abord la photo.";
+  else if(!_is_that_photo(imgid, old_name, path))
     *why = "Ce fichier n’est pas cette photo.";
   else if(dt_is_valid_imgid(dt_image_get_id_full_path(path)))
     *why = "Ce fichier est déjà dans la bibliothèque, comme une autre photo.";
@@ -157,8 +162,10 @@ GList *dt_app_find_moves(const dt_imgid_t imgid,
     const gboolean itself = !strcmp(folder, old_folder) && !strcmp(name, old_name);
     char *to = itself ? g_strdup(path)
                       : g_strconcat(new_root, folder + strlen(old_root), "/", name, NULL);
+    // a folder among them may be a link to a card
     char *missing = itself ? g_strdup(from)
-      : g_file_test(to, G_FILE_TEST_IS_REGULAR) ? dt_app_missing_path(id) : NULL;
+      : g_file_test(to, G_FILE_TEST_IS_REGULAR) && dt_app_import_disk(to) != DT_APP_DISK_CARD
+      ? dt_app_missing_path(id) : NULL;
     if(missing && (itself || (_is_that_photo(id, name, to)
                               && !dt_is_valid_imgid(dt_image_get_id_full_path(to)))))
     {
