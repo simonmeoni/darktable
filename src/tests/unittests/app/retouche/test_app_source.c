@@ -241,6 +241,31 @@ static void _test_doubt(void **state)
   assert_true(s.doubt);
 }
 
+static void _test_doubt_of_a_part(void **state)
+{
+  // the sky with a line of roofs on one side only, that no other place has:
+  // most of the seam fits
+  _plain(0.7f, 0.01f);
+  for(int y = 80; y < 100; y++)
+    for(int x = 88; x < 97; x++) _add(x, y, -0.3f);
+  _spot(100, 80, 6, 0.2f);
+  dt_app_source_t s;
+  assert_int_equal(_find(100, 80, 8, &s, 1), 1);
+  assert_true(s.doubt);
+}
+
+static void _test_slow_light_is_no_doubt(void **state)
+{
+  // a sky: the light changes across the defect, and heals
+  _plain(0.5f, 0.02f);
+  for(int y = 0; y < H; y++)
+    for(int x = 0; x < W; x++) _add(x, y, 0.001f * y);
+  _spot(100, 80, 5, -0.3f);
+  dt_app_source_t s;
+  assert_int_equal(_find(100, 80, 7, &s, 1), 1);
+  assert_false(s.doubt);
+}
+
 static void _test_nothing(void **state)
 {
   _plain(0.5f, 0.02f);
@@ -267,6 +292,8 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_others_are_elsewhere),
     cmocka_unit_test(_test_same_answer_twice),
     cmocka_unit_test(_test_doubt),
+    cmocka_unit_test(_test_doubt_of_a_part),
+    cmocka_unit_test(_test_slow_light_is_no_doubt),
     cmocka_unit_test(_test_nothing),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

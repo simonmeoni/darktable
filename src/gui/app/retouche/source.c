@@ -27,10 +27,11 @@
 // enough to judge a place; a large defect is only looked at more loosely
 #define MAX_LOOKED 900
 #define DIRECTIONS 40
+#define SECTORS 64
 
 typedef struct _spots_t
 {
-  int *at; // x, y of pixels of the map
+  int *at; // x, y of pixels of the map, and the part of the seam they are in
   int count;
 } _spots_t;
 
@@ -49,22 +50,48 @@ static float _light(const float *rgb)
   return 0.25f * rgb[0] + 0.6f * rgb[1] + 0.15f * rgb[2];
 }
 
-static float _distance(const float *points,
-                       const int count,
-                       const float x,
-                       const float y)
+// one pixel of what the defect takes and of what is around it
+typedef struct _place_t
 {
-  if(count == 1) return hypotf(x - points[0], y - points[1]);
-  float best = FLT_MAX;
-  for(int i = 0; i < count - 1; i++)
+  float distance; // to the line
+  float along;    // where on the line, in pixels from its beginning
+  gboolean left;  // the side of it
+} _place_t;
+
+// the places up to out from the line. Only looks near each of its lengths: a
+// scratch may cross a map of a million pixels
+static float _places(const float *points,
+                     const int count,
+                     const float out,
+                     const int left,
+                     const int top,
+                     const int width,
+                     const int height,
+                     _place_t *places)
+{
+  for(size_t k = 0; k < (size_t)width * height; k++) places[k] = (_place_t){ .distance = FLT_MAX };
+  float before = 0.0f;
+  for(int i = 0; i < MAX(1, count - 1); i++)
   {
-    const float ax = points[2 * i], ay = points[2 * i + 1];
-    const float bx = points[2 * i + 2] - ax, by = points[2 * i + 3] - ay;
-    const float along = bx * bx + by * by;
-    const float t = along > 0.0f ? CLAMPS(((x - ax) * bx + (y - ay) * by) / along, 0.0f, 1.0f) : 0.0f;
-    best = MIN(best, hypotf(x - ax - t * bx, y - ay - t * by));
+    const float px = points[2 * i] - left, py = points[2 * i + 1] - top;
+    const float bx = count > 1 ? points[2 * i + 2] - points[2 * i] : 0.0f;
+    const float by = count > 1 ? points[2 * i + 3] - points[2 * i + 1] : 0.0f;
+    const float square = bx * bx + by * by, length = sqrtf(square);
+    const int x1 = MIN(width - 1, (int)ceilf(px + MAX(0.0f, bx) + out));
+    const int y1 = MIN(height - 1, (int)ceilf(py + MAX(0.0f, by) + out));
+    for(int y = MAX(0, (int)(py + MIN(0.0f, by) - out)); y <= y1; y++)
+      for(int x = MAX(0, (int)(px + MIN(0.0f, bx) - out)); x <= x1; x++)
+      {
+        const float ax = x - px, ay = y - py;
+        const float t = square > 0.0f ? CLAMPS((ax * bx + ay * by) / square, 0.0f, 1.0f) : 0.0f;
+        const float d = hypotf(ax - t * bx, ay - t * by);
+        _place_t *at = places + (size_t)y * width + x;
+        if(d < at->distance)
+          *at = (_place_t){ d, before + t * length, ax * by - ay * bx > 0.0f };
+      }
+    before += length;
   }
-  return best;
+  return before;
 }
 
 // keeps one pixel out of several, evenly
@@ -74,8 +101,7 @@ static void _thin(_spots_t *s)
   for(int i = 0; i < MAX_LOOKED; i++)
   {
     const int from = (int)((int64_t)i * s->count / MAX_LOOKED);
-    s->at[2 * i] = s->at[2 * from];
-    s->at[2 * i + 1] = s->at[2 * from + 1];
+    memmove(s->at + 3 * i, s->at + 3 * from, 3 * sizeof(int));
   }
   s->count = MAX_LOOKED;
 }
@@ -122,12 +148,15 @@ static float _usual(float *values,
 }
 
 // FALSE: not to be copied. The cost says how much it would be seen: the seam,
-// the change of light, another grain, an edge or a spot in what is copied
+// the change of light, another grain, an edge or a spot in what is copied.
+// worst: how much the part of the seam that fits least differs, which the mean
+// of the whole hides: a roof on a skyline, a notch in an edge
 static gboolean _look(const _near_t *n,
                       const int dx,
                       const int dy,
                       const gboolean exact,
-                      float *cost)
+                      float *cost,
+                      float *worst)
 {
   const dt_app_source_map_t *map = n->map;
   const int w = map->width, h = map->height;
@@ -135,7 +164,7 @@ static gboolean _look(const _near_t *n,
   float light = 0.0f, light2 = 0.0f, fine2 = 0.0f, peak = 0.0f;
   for(int i = 0; i < n->inside.count; i++)
   {
-    const int x = n->inside.at[2 * i] + dx, y = n->inside.at[2 * i + 1] + dy;
+    const int x = n->inside.at[3 * i] + dx, y = n->inside.at[3 * i + 1] + dy;
     if(x < 0 || y < 0 || x >= w || y >= h) return FALSE;
     const size_t k = (size_t)y * w + x;
     if(map->state[k] || n->defect[k]) return FALSE;
@@ -150,20 +179,25 @@ static gboolean _look(const _near_t *n,
   const float grain = sqrtf(fine2 / n->inside.count);
 
   float mean[3] = { 0.0f }, square = 0.0f;
+  float part[SECTORS][3] = { { 0.0f } };
+  int part_count[SECTORS] = { 0 };
   int count = 0;
   for(int i = 0; i < n->around.count; i++)
   {
-    const int x = n->around.at[2 * i], y = n->around.at[2 * i + 1];
+    const int x = n->around.at[3 * i], y = n->around.at[3 * i + 1];
     const int sx = x + dx, sy = y + dy;
     if(sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
     const size_t k = (size_t)y * w + x, s = (size_t)sy * w + sx;
     if(map->state[s] || n->defect[s]) continue;
+    const int sector = n->around.at[3 * i + 2];
     for(int c = 0; c < 3; c++)
     {
       const float d = map->rgb[3 * k + c] - map->rgb[3 * s + c];
       mean[c] += d;
+      part[sector][c] += d;
       square += d * d;
     }
+    part_count[sector]++;
     count++;
   }
   // its surroundings are out of the photo, or are the defect itself
@@ -172,6 +206,19 @@ static gboolean _look(const _near_t *n,
   for(int c = 0; c < 3; c++) shift += (mean[c] / count) * (mean[c] / count) / 3.0f;
   const float seam = sqrtf(MAX(0.0f, square / (3 * count) - shift));
   shift = sqrtf(shift);
+
+  *worst = 0.0f;
+  for(int i = 0; i < SECTORS; i++)
+  {
+    if(part_count[i] < 4) continue;
+    float g = 0.0f;
+    for(int c = 0; c < 3; c++)
+    {
+      const float d = part[i][c] / part_count[i] - (exact ? 0.0f : mean[c] / count);
+      g += d * d / 3.0f;
+    }
+    *worst = MAX(*worst, sqrtf(g));
+  }
 
   // two grains side by side differ by more than each of them
   const float grain_seam = 1.5f * n->grain;
@@ -215,9 +262,19 @@ static gboolean _prepare(_near_t *n,
   if(right <= left || bottom <= top) return FALSE;
 
   const size_t area = (size_t)(right - left) * (bottom - top);
-  n->inside.at = malloc(sizeof(int) * 2 * area);
-  n->around.at = malloc(sizeof(int) * 2 * area);
-  if(!n->inside.at || !n->around.at) return FALSE;
+  n->inside.at = malloc(sizeof(int) * 3 * area);
+  n->around.at = malloc(sizeof(int) * 3 * area);
+  _place_t *places = malloc(sizeof(_place_t) * area);
+  if(!n->inside.at || !n->around.at || !places)
+  {
+    free(places);
+    return FALSE;
+  }
+
+  // the parts of what is around: like the hours of a clock around a disc, the
+  // lengths of each side along a line
+  const float length = _places(points, count, out, left, top, right - left, bottom - top, places);
+  const int parts = count > 1 ? CLAMP((int)(length / (3.0f * radius)), 1, SECTORS / 2) : 12;
 
   // what is around is judged without the other defects, unless there is hardly
   // anything else
@@ -228,7 +285,8 @@ static gboolean _prepare(_near_t *n,
     for(int y = top; y < bottom; y++)
       for(int x = left; x < right; x++)
       {
-        const float d = _distance(points, count, x, y);
+        const _place_t *place = places + (size_t)(y - top) * (right - left) + x - left;
+        const float d = place->distance;
         const size_t k = (size_t)y * w + x;
         _spots_t *s = NULL;
         if(d <= MAX(radius, 0.75f))
@@ -242,12 +300,16 @@ static gboolean _prepare(_near_t *n,
           if(!map->state[k] || (dirty && map->state[k] == DT_APP_SOURCE_DIRTY)) s = &n->around;
         }
         if(!s) continue;
-        s->at[2 * s->count] = x;
-        s->at[2 * s->count + 1] = y;
+        int *at = s->at + 3 * s->count;
+        at[0] = x;
+        at[1] = y;
+        at[2] = count > 1 ? 2 * MIN(parts - 1, (int)(place->along / MAX(length, 1e-3f) * parts)) + place->left
+          : (int)((atan2f(y - points[1], x - points[0]) / (2.0f * (float)M_PI) + 0.5f) * parts) % parts;
         s->count++;
       }
     if(3 * n->around.count > ring_size) break;
   }
+  free(places);
   if(!n->inside.count || !n->around.count) return FALSE;
   _thin(&n->inside);
   _thin(&n->around);
@@ -257,7 +319,7 @@ static gboolean _prepare(_near_t *n,
   if(!fine) return FALSE;
   for(int i = 0; i < n->around.count; i++)
   {
-    const size_t k = (size_t)n->around.at[2 * i + 1] * w + n->around.at[2 * i];
+    const size_t k = (size_t)n->around.at[3 * i + 1] * w + n->around.at[3 * i];
     const float l = _light(map->rgb + 3 * k);
     light += l;
     light2 += l * l;
@@ -303,8 +365,8 @@ int dt_app_source_find(const dt_app_source_map_t *map,
         {
           const float angle = 2.0f * (float)M_PI * a / DIRECTIONS;
           const int dx = lroundf(d * cosf(angle)), dy = lroundf(d * sinf(angle));
-          float cost;
-          if(!_look(&n, dx, dy, exact, &cost)) continue;
+          float cost, worst;
+          if(!_look(&n, dx, dy, exact, &cost, &worst)) continue;
           // of two that look the same, the near one: light and focus change
           // slowly over a photo
           cost += 0.004f * (d - nearest) / (d + 4.0f * nearest);
@@ -323,9 +385,9 @@ int dt_app_source_find(const dt_app_source_map_t *map,
           for(int j = -1; j <= 1; j++)
             for(int k = -1; k <= 1; k++)
             {
-              float cost;
+              float cost, worst;
               const int dx = at.dx + k * step, dy = at.dy + j * step;
-              if((!j && !k) || !_look(&n, dx, dy, exact, &cost)) continue;
+              if((!j && !k) || !_look(&n, dx, dy, exact, &cost, &worst)) continue;
               const float far = hypotf(dx, dy);
               cost += 0.004f * MAX(0.0f, far - nearest) / (far + 4.0f * nearest);
               if(cost < found[i].cost)
@@ -336,7 +398,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
       qsort(found, n_found, sizeof(dt_app_source_t), _by_cost);
 
       const float apart = MAX(radius, 2.0f);
-      const float doubtful = 0.035f + n.grain;
+      const float doubtful = 0.055f + n.grain;
       for(int i = 0; i < n_found && kept < max; i++)
       {
         gboolean new = TRUE;
@@ -344,7 +406,9 @@ int dt_app_source_find(const dt_app_source_map_t *map,
           new = hypotf(found[i].dx - sources[j].dx, found[i].dy - sources[j].dy) >= apart;
         if(!new) continue;
         sources[kept] = found[i];
-        sources[kept++].doubt = found[i].cost > doubtful;
+        float cost, worst;
+        _look(&n, found[i].dx, found[i].dy, exact, &cost, &worst);
+        sources[kept++].doubt = cost + 0.5f * worst > doubtful;
       }
     }
   }
