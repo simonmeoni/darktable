@@ -130,15 +130,34 @@ void dt_app_tilt_from_module(const float rotation,
                              const int orientation,
                              dt_app_tilt_t *t);
 
-/** the biggest box of the proportions of the photo without a black corner:
- *  left, top, right, bottom in fractions of what ashift gives. width and
- *  height: of the photo that enters it. */
-void dt_app_tilt_box(const double width,
-                     const double height,
-                     const float rotation,
-                     const float vertical,
-                     const float horizontal,
-                     double box[4]);
+typedef enum dt_app_cut_t // as dt_iop_ashift_crop_t
+{
+  DT_APP_CUT_NONE = 0,     // black corners and all
+  DT_APP_CUT_LARGEST,
+  DT_APP_CUT_PROPORTIONS,  // the biggest one with those of the photo
+} dt_app_cut_t;
+
+/** all that ashift does. This tool changes the first three, the others are
+ *  darktable's: focal is 28, compression 0 and aspect 1 without lens model. */
+typedef struct dt_app_warp_t
+{
+  float rotation, vertical, horizontal;
+  float shear;
+  float focal;       // f_length by crop_factor
+  float compression; // orthocorr
+  float aspect;
+  dt_app_cut_t cut;
+} dt_app_warp_t;
+
+gboolean dt_app_warp_is_neutral(const dt_app_warp_t *w);
+
+/** the box without a black corner: left, top, right, bottom in fractions of
+ *  what ashift gives. width and height: of the photo that enters it. Returns
+ *  the proportions of what is left, width over height. */
+double dt_app_warp_box(const double width,
+                       const double height,
+                       const dt_app_warp_t *w,
+                       double box[4]);
 
 G_END_DECLS
 

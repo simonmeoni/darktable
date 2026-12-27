@@ -145,17 +145,36 @@ static void _tilt_and_back(void **state)
   }
 }
 
+static dt_app_warp_t _generic(const float r,
+                              const float v,
+                              const float h)
+{
+  return (dt_app_warp_t){ .rotation = r, .vertical = v, .horizontal = h, .focal = 28.0f,
+                          .aspect = 1.0f, .cut = DT_APP_CUT_PROPORTIONS };
+}
+
+static void _box_of(const double width,
+                    const double height,
+                    const float r,
+                    const float v,
+                    const float h,
+                    double box[4])
+{
+  const dt_app_warp_t w = _generic(r, v, h);
+  assert_true(fabs(dt_app_warp_box(width, height, &w, box) - width / height) < 1e-3);
+}
+
 static void _box(void **state)
 {
   double b[4];
-  dt_app_tilt_box(6000, 4000, 0, 0, 0, b);
+  _box_of(6000, 4000, 0, 0, 0, b);
   assert_true(b[0] == 0 && b[1] == 0 && b[2] == 1 && b[3] == 1);
 
   // turned only: the known answer, in the middle
   const double phi = 5.0 * G_PI / 180.0, W = 6000, H = 4000;
   const double out_w = W * cos(phi) + H * sin(phi), out_h = W * sin(phi) + H * cos(phi);
   const double t = MIN(W / out_w, H / out_h);
-  dt_app_tilt_box(W, H, 5.0, 0, 0, b);
+  _box_of(W, H, 5.0, 0, 0, b);
   assert_true(fabs((b[2] - b[0]) * out_w - (t * W - 2)) < 0.1);
   assert_true(fabs((b[3] - b[1]) * out_h - (t * H - 2 * H / W)) < 0.1);
   assert_true(fabs(b[0] + b[2] - 1) < 1e-6);
@@ -165,10 +184,41 @@ static void _box(void **state)
     for(double v = -0.6; v <= 0.6; v += 0.3)
       for(double h = -0.6; h <= 0.6; h += 0.3)
       {
-        dt_app_tilt_box(W, H, r, v, h, b);
+        _box_of(W, H, r, v, h, b);
         assert_true(b[0] >= 0 && b[1] >= 0 && b[2] <= 1 && b[3] <= 1);
         assert_true(b[2] - b[0] > 0.15 && b[3] - b[1] > 0.15);
       }
+}
+
+static void _other_boxes(void **state)
+{
+  const double phi = 10.0 * G_PI / 180.0, W = 6000, H = 4000;
+  const double out_w = W * cos(phi) + H * sin(phi), out_h = W * sin(phi) + H * cos(phi);
+  double b[4];
+  dt_app_warp_t w = _generic(10.0f, 0.0f, 0.0f);
+
+  w.cut = DT_APP_CUT_NONE;
+  NEAR(dt_app_warp_box(W, H, &w, b), out_w / out_h);
+  assert_true(b[0] == 0 && b[1] == 0 && b[2] == 1 && b[3] == 1);
+
+  // the largest one in a turned rectangle is known too
+  w.cut = DT_APP_CUT_LARGEST;
+  const double ratio = dt_app_warp_box(W, H, &w, b), c2 = cos(2.0 * phi);
+  const double best_w = (W * cos(phi) - H * sin(phi)) / c2;
+  const double best_h = (H * cos(phi) - W * sin(phi)) / c2;
+  assert_true(fabs((b[2] - b[0]) * out_w - best_w) < 0.01 * best_w);
+  assert_true(fabs((b[3] - b[1]) * out_h - best_h) < 0.01 * best_h);
+  assert_true(fabs(ratio - best_w / best_h) < 0.02);
+
+  // shear and the aspect alone are not neutral, the lens model alone is
+  w = _generic(0.0f, 0.0f, 0.0f);
+  w.focal = 50.0f;
+  w.compression = 100.0f;
+  assert_true(dt_app_warp_is_neutral(&w));
+  w.shear = 0.1f;
+  assert_false(dt_app_warp_is_neutral(&w));
+  dt_app_warp_box(W, H, &w, b);
+  assert_true(b[0] > 0.01 && b[3] < 0.99);
 }
 
 int main(int argc, char *argv[])
@@ -181,6 +231,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_drags),
     cmocka_unit_test(_tilt_and_back),
     cmocka_unit_test(_box),
+    cmocka_unit_test(_other_boxes),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

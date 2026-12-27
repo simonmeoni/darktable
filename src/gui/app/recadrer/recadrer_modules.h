@@ -37,7 +37,8 @@ typedef struct dt_app_geometry_t
   dt_app_format_t format;
   gboolean turned;
   double aspect;     // width over height, of what the frame is cut in
-  gboolean elsewhere; // ashift does something that this tool does not know
+  gboolean warped;    // ashift was at work: what this tool does not know of it is kept
+  gboolean elsewhere; // and there is something of that
 } dt_app_geometry_t;
 
 enum
@@ -56,9 +57,11 @@ gboolean dt_app_geometry_is_mirrored(const dt_app_geometry_t *g);
 /** as the file is */
 void dt_app_geometry_reset(dt_app_geometry_t *g);
 
-/** what is neutral switches its module off. FALSE: nothing had to change. */
-gboolean dt_app_geometry_write(const dt_app_geometry_t *g,
-                               const guint32 what);
+/** what is neutral switches its module off. A tilt may change the proportions
+ *  of the photo: aspect follows, and a frame that has a format with it.
+ *  FALSE: nothing had to change. */
+gboolean dt_app_geometry_write(dt_app_geometry_t *g,
+                               guint32 what);
 
 /** all that is written before the end is one undo step */
 void dt_app_geometry_end(void);

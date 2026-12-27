@@ -79,6 +79,25 @@ static void _set_int(const dt_iop_module_t *module,
   if(p) *p = value;
 }
 
+static dt_app_warp_t _warp(const dt_iop_module_t *ashift,
+                           const void *p)
+{
+  const gboolean model = _get_int(ashift, p, "mode") != 0;
+  return (dt_app_warp_t)
+  {
+    .rotation = _get_float(ashift, p, "rotation"),
+    .vertical = _get_float(ashift, p, "lensshift_v"),
+    .horizontal = _get_float(ashift, p, "lensshift_h"),
+    .shear = _get_float(ashift, p, "shear"),
+    // iop/ashift.c, commit_params()
+    .focal = model ? _get_float(ashift, p, "f_length") * _get_float(ashift, p, "crop_factor")
+                   : 28.0f,
+    .compression = model ? _get_float(ashift, p, "orthocorr") : 0.0f,
+    .aspect = model ? _get_float(ashift, p, "aspect") : 1.0f,
+    .cut = _get_int(ashift, p, "cropmode"),
+  };
+}
+
 /* ---- sizes ---- */
 
 // of the photo that enters a module, in the full size of the file
@@ -126,17 +145,16 @@ gboolean dt_app_geometry_read(dt_app_geometry_t *g)
   if(ashift->enabled)
   {
     const void *p = ashift->params;
-    const float rotation = _get_float(ashift, p, "rotation");
-    const float vertical = _get_float(ashift, p, "lensshift_v");
-    const float horizontal = _get_float(ashift, p, "lensshift_h");
-    dt_app_tilt_from_module(rotation, vertical, horizontal, g->orientation, &g->tilt);
-    g->elsewhere = _get_int(ashift, p, "mode") != 0 || _get_float(ashift, p, "shear") != 0.0f
-      || fabs(g->tilt.angle) > 15.0 || fabs(g->tilt.vertical) > 100.0
-      || fabs(g->tilt.horizontal) > 100.0;
+    const dt_app_warp_t w = _warp(ashift, p);
+    dt_app_tilt_from_module(w.rotation, w.vertical, w.horizontal, g->orientation, &g->tilt);
+    g->warped = TRUE;
+    g->elsewhere = _get_int(ashift, p, "mode") != 0 || w.shear != 0.0f
+      || w.cut != DT_APP_CUT_PROPORTIONS || fabs(g->tilt.angle) > 15.0
+      || fabs(g->tilt.vertical) > 100.0 || fabs(g->tilt.horizontal) > 100.0;
     // its box may have other proportions than ours
     double width, height;
     _size_before(crop, &width, &height);
-    if(_get_int(ashift, p, "cropmode") != 2) g->aspect = width / height;
+    if(w.cut != DT_APP_CUT_PROPORTIONS) g->aspect = width / height;
   }
 
   g->frame = dt_app_frame_biggest(0.0);
@@ -167,7 +185,7 @@ void dt_app_geometry_reset(dt_app_geometry_t *g)
   g->orientation = g->straight;
   g->frame = dt_app_frame_biggest(0.0);
   g->format = DT_APP_FORMAT_FREE;
-  g->turned = g->elsewhere = FALSE;
+  g->turned = g->warped = g->elsewhere = FALSE;
   g->aspect = _aspect(g);
 }
 
@@ -206,23 +224,44 @@ static void *_defaults(const dt_iop_module_t *module)
   return params;
 }
 
-static gboolean _write_tilt(const dt_app_geometry_t *g)
+static gboolean _write_tilt(dt_app_geometry_t *g)
 {
   dt_iop_module_t *module = dt_app_module("ashift");
-  float rotation, vertical, horizontal;
-  dt_app_tilt_to_module(&g->tilt, g->orientation, &rotation, &vertical, &horizontal);
   void *params = _defaults(module);
-  _set_float(module, params, "rotation", rotation);
-  _set_float(module, params, "lensshift_v", vertical);
-  _set_float(module, params, "lensshift_h", horizontal);
-  _set_int(module, params, "mode", 0);
-  _set_int(module, params, "cropmode", 2); // the proportions of the photo
+  if(g->warped)
+    memcpy(params, module->params, module->params_size);
+  else
+    _set_int(module, params, "cropmode", DT_APP_CUT_PROPORTIONS);
+
+  // only what has moved: the values of darktable are finer than ours
+  dt_app_warp_t w = _warp(module, params);
+  dt_app_tilt_t tilt;
+  dt_app_tilt_from_module(w.rotation, w.vertical, w.horizontal, g->orientation, &tilt);
+  float before[3], after[3];
+  dt_app_tilt_to_module(&tilt, g->orientation, &before[0], &before[1], &before[2]);
+  dt_app_tilt_to_module(&g->tilt, g->orientation, &after[0], &after[1], &after[2]);
+  static const char *const names[3] = { "rotation", "lensshift_v", "lensshift_h" };
+  gboolean moved = FALSE;
+  for(int i = 0; i < 3; i++)
+  {
+    if(after[i] == before[i]) continue;
+    _set_float(module, params, names[i], after[i]);
+    moved = TRUE;
+  }
+  if(!moved && g->warped)
+  {
+    free(params);
+    return FALSE;
+  }
+
+  w = _warp(module, params);
   double width, height, box[4];
   _size_before(module, &width, &height);
-  dt_app_tilt_box(width, height, rotation, vertical, horizontal, box);
-  static const char *const names[4] = { "cl", "ct", "cr", "cb" };
-  for(int i = 0; i < 4; i++) _set_float(module, params, names[i], box[i]);
-  return _write(module, params, rotation != 0.0f || vertical != 0.0f || horizontal != 0.0f, 0);
+  const double aspect = dt_app_warp_box(width, height, &w, box);
+  static const char *const sides[4] = { "cl", "ct", "cr", "cb" };
+  for(int i = 0; i < 4; i++) _set_float(module, params, sides[i], box[i]);
+  g->aspect = g->orientation & ORIENTATION_SWAP_XY ? 1.0 / aspect : aspect;
+  return _write(module, params, !dt_app_warp_is_neutral(&w), 0);
 }
 
 static gboolean _write_mirror(const dt_app_geometry_t *g)
@@ -249,15 +288,25 @@ static gboolean _write_frame(const dt_app_geometry_t *g)
                 g->format != DT_APP_FORMAT_FREE || !dt_app_frame_is_whole(&g->frame), 2);
 }
 
-gboolean dt_app_geometry_write(const dt_app_geometry_t *g,
-                               const guint32 what)
+gboolean dt_app_geometry_write(dt_app_geometry_t *g,
+                               guint32 what)
 {
   if(!dt_app_module("ashift") || !dt_app_module("flip") || !dt_app_module("crop")
      || g->imgid != darktable.develop->image_storage.id)
     return FALSE;
   gboolean changed = FALSE;
   if(what & DT_APP_GEOMETRY_MIRROR) changed |= _write_mirror(g);
-  if(what & DT_APP_GEOMETRY_TILT) changed |= _write_tilt(g);
+  if(what & DT_APP_GEOMETRY_TILT)
+  {
+    const double aspect = g->aspect;
+    changed |= _write_tilt(g);
+    if(g->format != DT_APP_FORMAT_FREE && fabs(g->aspect - aspect) > 1e-3 * aspect)
+    {
+      const double ratio = dt_app_format_ratio(g->format, g->turned, g->aspect);
+      g->frame = dt_app_frame_drag(&g->frame, DT_APP_GRIP_RIGHT, 0.0, 0.0, ratio);
+      what |= DT_APP_GEOMETRY_FRAME;
+    }
+  }
   if(what & DT_APP_GEOMETRY_FRAME) changed |= _write_frame(g);
   return changed;
 }

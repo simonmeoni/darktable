@@ -168,7 +168,6 @@ static void _slider_changed(GtkWidget *slider,
 {
   if(!_r.loaded) return;
   *_tilt(GPOINTER_TO_INT(data)) = dt_app_slider_get(slider);
-  _r.g.elsewhere = FALSE;
   _move();
 }
 
@@ -330,7 +329,6 @@ static gboolean _moved(const dt_app_pointer_t *p)
     round(CLAMP(_r.angle + (p->x - _r.from_x) * TURN * way, -15.0, 15.0) * 10.0) / 10.0;
   if(angle == _r.g.tilt.angle) return TRUE;
   _r.g.tilt.angle = angle;
-  _r.g.elsewhere = FALSE;
   _move();
   _show();
   return TRUE;
