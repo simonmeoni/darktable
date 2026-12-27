@@ -34,7 +34,6 @@ typedef struct _photo_t
 {
   dt_imgid_t imgid;
   dt_app_state_t before, after;
-  guint64 before_hash, after_hash;
 } _photo_t;
 
 typedef struct _run_t
@@ -104,10 +103,9 @@ static void _pop(gpointer user_data,
     const _photo_t *photo = g_ptr_array_index(photos, i);
     if(!dt_image_exists(photo->imgid)) continue;
     // changed since: that work is not thrown away
-    if(dt_app_state_hash(photo->imgid) != (undo ? photo->after_hash : photo->before_hash))
+    if(!dt_app_state_replace(photo->imgid, undo ? &photo->after : &photo->before,
+                             undo ? &photo->before : &photo->after))
       newer++;
-    else
-      dt_app_state_write(photo->imgid, undo ? &photo->before : &photo->after);
   }
   dt_database_release_transaction(darktable.db);
   _reload_open(photos);
@@ -221,12 +219,10 @@ static int32_t _work(dt_job_t *job)
     _photo_t *photo = g_new0(_photo_t, 1);
     photo->imgid = imgid;
     photo->before = dt_app_state_read(imgid);
-    photo->before_hash = dt_app_state_hash(imgid);
     if(dt_app_dev_write(imgid, &run->copied))
     {
       dt_app_state_changed(imgid);
       photo->after = dt_app_state_read(imgid);
-      photo->after_hash = dt_app_state_hash(imgid);
       g_ptr_array_add(run->done, photo);
     }
     else

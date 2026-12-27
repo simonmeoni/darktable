@@ -60,6 +60,8 @@ static char *_xmp_path(const dt_imgid_t imgid)
 dt_app_state_t dt_app_state_read(const dt_imgid_t imgid)
 {
   dt_app_state_t state = { 0 };
+  dt_lock_image(imgid);
+  state.settings = dt_app_state_hash(imgid);
   dt_history_snapshot_undo_create(imgid, &state.snapshot, &state.history_end);
   dt_history_hash_read(imgid, &state.hash);
   state.tags = _tags(imgid);
@@ -73,6 +75,7 @@ dt_app_state_t dt_app_state_read(const dt_imgid_t imgid)
   char *path = _xmp_path(imgid);
   state.file = path != NULL;
   if(path) g_file_get_contents(path, &state.xmp, &state.xmp_size, NULL);
+  dt_unlock_image(imgid);
   g_free(path);
   return state;
 }
@@ -116,8 +119,8 @@ static void _show(const dt_imgid_t imgid)
   DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_MIPMAP_UPDATED, imgid);
 }
 
-void dt_app_state_write(const dt_imgid_t imgid,
-                        const dt_app_state_t *state)
+static void _write(const dt_imgid_t imgid,
+                   const dt_app_state_t *state)
 {
   // takes the tags of _tags() away too
   dt_history_snapshot_restore(imgid, imgid, state->snapshot, state->history_end);
@@ -155,6 +158,25 @@ void dt_app_state_write(const dt_imgid_t imgid,
   g_free(path);
 }
 
+void dt_app_state_write(const dt_imgid_t imgid,
+                        const dt_app_state_t *state)
+{
+  dt_lock_image(imgid);
+  _write(imgid, state);
+  dt_unlock_image(imgid);
+}
+
+gboolean dt_app_state_replace(const dt_imgid_t imgid,
+                              const dt_app_state_t *expected,
+                              const dt_app_state_t *state)
+{
+  dt_lock_image(imgid);
+  const gboolean same = dt_app_state_hash(imgid) == expected->settings;
+  if(same) _write(imgid, state);
+  dt_unlock_image(imgid);
+  return same;
+}
+
 void dt_app_state_changed(const dt_imgid_t imgid)
 {
   guint tag = 0;
@@ -162,7 +184,9 @@ void dt_app_state_changed(const dt_imgid_t imgid)
   dt_image_cache_set_change_timestamp(imgid);
   _show(imgid);
   // not left to the queue: it would write over the file of a quick undo
+  dt_lock_image(imgid);
   dt_image_write_sidecar_file(imgid);
+  dt_unlock_image(imgid);
 }
 
 guint64 dt_app_state_hash(const dt_imgid_t imgid)
@@ -178,6 +202,7 @@ guint64 dt_app_state_hash(const dt_imgid_t imgid)
     " ORDER BY formid",
   };
   dt_hash_t hash = DT_INITHASH;
+  dt_lock_image(imgid);
   for(int q = 0; q < G_N_ELEMENTS(queries); q++)
   {
     sqlite3_stmt *stmt;
@@ -194,6 +219,7 @@ guint64 dt_app_state_hash(const dt_imgid_t imgid)
       }
     sqlite3_finalize(stmt);
   }
+  dt_unlock_image(imgid);
   return hash;
 }
 

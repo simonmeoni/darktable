@@ -23,10 +23,14 @@
 G_BEGIN_DECLS
 
 /* all that settings are in the library, and the file .xmp beside the photo: to
-   put a photo back exactly as it was. From any thread. */
+   put a photo back exactly as it was. From any thread.
+
+   Each thumbnail that is made writes the history of its photo again, from its
+   own thread: all is read and written under dt_lock_image(). */
 
 typedef struct dt_app_state_t
 {
+  guint64 settings; // see dt_app_state_hash()
   int snapshot, history_end;
   int32_t flags;
   GTimeSpan changed;
@@ -43,6 +47,12 @@ dt_app_state_t dt_app_state_read(const dt_imgid_t imgid);
 /** the thumbnail, and the photo view if the photo is there, follow */
 void dt_app_state_write(const dt_imgid_t imgid,
                         const dt_app_state_t *state);
+
+/** the same, unless the settings are not those of expected any more: then
+ *  nothing is written, and FALSE */
+gboolean dt_app_state_replace(const dt_imgid_t imgid,
+                              const dt_app_state_t *expected,
+                              const dt_app_state_t *state);
 
 void dt_app_state_clear(const dt_imgid_t imgid,
                         dt_app_state_t *state);

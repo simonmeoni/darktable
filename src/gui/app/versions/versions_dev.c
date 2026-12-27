@@ -190,7 +190,6 @@ gboolean dt_app_dev_read(const dt_imgid_t imgid,
 {
   // reading a photo that was never opened gives it darktable's first modules
   dt_app_state_t before = dt_app_state_read(imgid);
-  const guint64 hash = dt_app_state_hash(imgid);
   dt_develop_t dev;
   const gboolean read = _open(&dev, imgid);
   if(read)
@@ -198,7 +197,7 @@ gboolean dt_app_dev_read(const dt_imgid_t imgid,
     _read(&dev, imgid, p);
     *masked = _masked(&dev);
     dt_dev_cleanup(&dev);
-    if(hash != dt_app_state_hash(imgid)) dt_app_state_write(imgid, &before);
+    if(before.settings != dt_app_state_hash(imgid)) dt_app_state_write(imgid, &before);
   }
   dt_app_state_clear(imgid, &before);
   return read;
