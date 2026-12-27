@@ -110,6 +110,11 @@ def test_double_click_and_typing(app, check):
     app.xdotool("type", "--", "-1,25")
     app.key("Return")
     check("a typed value", _values(app)["exp"] == -1.25, _values(app)["exp"])
+    app.send("ready")
+    app.key("ctrl+z")
+    app.send("ready")
+    check("Return gives the keys back: undo is for the photo", _values(app)["exp"] == 1,
+          _values(app)["exp"])
     app.send("reglages-set exp 0")
 
 

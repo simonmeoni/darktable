@@ -278,7 +278,7 @@ static gboolean _entry_key(GtkEventControllerKey *controller,
     case GDK_KEY_Return:
     case GDK_KEY_KP_Enter:
       _read_entry(s);
-      gtk_editable_select_region(GTK_EDITABLE(s->entry), 0, -1);
+      dt_app_release_focus();
       return TRUE;
     case GDK_KEY_Escape:
       _show_value(s);
