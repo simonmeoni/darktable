@@ -161,6 +161,12 @@ static void _sheet(const char *argument, GString *answer)
     dt_app_sheet_close();
 }
 
+// as a click that arrives while a sheet opens
+static void _focus_behind(const char *argument, GString *answer)
+{
+  gtk_widget_grab_focus(dt_ui_center(darktable.gui->ui));
+}
+
 static void _run(const char *argument, GString *answer)
 {
   g_string_append(answer, dt_app_command_run(argument) ? "ok" : "refused");
@@ -566,6 +572,7 @@ void dt_app_probe_start(void)
   static const _probe_t own[] =
   {
     { "show", _show }, { "tool", _tool }, { "close", _close }, { "sheet", _sheet },
+    { "focus-behind", _focus_behind },
     { "run", _run }, { "key", _key }, { "click", _click }, { "advanced", _advanced }, { "state", _state },
     { "press", _press }, { "where", _where }, { "capture", _capture },
     { "cairo", _cairo }, { "font", _font }, { "text", _text }, { "log", _log }, { "toast", _toast },

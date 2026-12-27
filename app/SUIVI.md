@@ -12,9 +12,9 @@
 | 5. Réglages simples | validé sous Linux, vitesse à mesurer sur Mac | rien | `app/lot-5-reglages` | détail ci-dessous |
 | 6. Masques et peau | à faire | 3, 5 | | |
 | 7. Presets Lightroom | validé sous Linux, ressemblance avec Lightroom à juger | rien | `app/lot-7-presets` | détail ci-dessous |
-| 8. Albums et export | en cours | rien | `app/lot-8-albums` | |
+| 8. Albums et export | validé sous Linux, papier et imprimante à juger | rien | `app/lot-8-albums` | détail ci-dessous |
 | 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
-| 10. Copier et versions | en cours | rien | `app/lot-10-versions` | |
+| 10. Copier et versions | validé sous Linux | rien | `app/lot-10-versions` | détail ci-dessous |
 | 11. Finition | à faire | 4, 6, 7, 8, 10 | | |
 
 ## Lot 0, exigences
@@ -122,6 +122,57 @@ Limites connues :
 - À l'import, un RAW abîmé arrive sans son préréglage, sans message.
 - `test_lot7_photo.py` a échoué deux fois chez son auteur, machine très chargée, cause non trouvée ; quatre passages complets sans échec depuis.
 
+## Lot 8, exigences
+
+Lots 7, 8 et 10 réunis, sous Linux : 73 tests unitaires sans échec, 1683 contrôles d'interface en 40 fichiers, 4 tests d'images sur 4. Un agent neuf a vérifié le lot trois fois ; plus aucun défaut grave ni moyen.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Un album exporté en un clic | validé | `test_lot8_export.py`, relu sur le disque |
+| Albums : créer, remplir, ordonner, renommer, supprimer, tout annulable | validé | `test_lot8_albums.py`, `test_lot8_annuler.py`, `test_albums_names` |
+| Aucun fichier perdu, remplacé ni annoncé avant d'être entier | validé | `test_lot8_surete.py` : disque plein, photo absente ou illisible, arrêt |
+| Mêmes pixels que darktable 5.8.0 | validé | `test_lot8_pixels.py` |
+| Taille juste après un recadrage | validé | `test_lot8_taille.py` ; agent neuf : 15 tailles sur 17 égales à celles de 5.8.0, les 2 autres par le calcul seulement |
+| Imprimer une photo | validé jusqu'au PDF | `test_lot8_impression.py` ; agent neuf : 7 PDF sur 7 à 0,1 mm près. Aucune imprimante ici |
+| Quitter pendant un export ou une impression demande d'abord | validé | `test_lot8_reprises.py`, agent neuf |
+| Les versions d'une photo ne sont ni comptées ni exportées | validé | `test_lot8_versions.py` |
+| Rendu sur papier, épreuve à l'écran | à juger par l'utilisateur | ni papier ni écran calibré ici |
+
+Limites connues, à reprendre dans le lot 11 :
+
+- Quand il ne reste que l'impression, la question parle encore de l'export.
+- « Quitter quand même » peut laisser partir l'impression en cours.
+
+## Lot 10, exigences
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Un réglage copié sur 50 photos, puis annulé | validé | `test_lot10_coller.py` : historiques et `.xmp` comparés avant et après ; agent neuf : 65 annulations justes |
+| Cadre, retouche et masques jamais copiés | validé | `test_lot10_exclus.py` |
+| D'un appareil à l'autre, d'un RAW à un TIFF | validé | `test_lot10_appareils.py` |
+| Arrêt, fermeture ou photo illisible au milieu : dit, rien à moitié | validé | `test_lot10_raws.py`, `test_lot10_coller.py` ; coupures brutales essayées par l'agent neuf |
+| Versions : enregistrer, nommer, comparer, revenir, supprimer | validé | `test_lot10_versions.py`, `test_versions_calc` |
+| Une photo qui a des versions reste une seule photo | validé | `test_lot10_partout.py`, `test_lot10_voisines.py` |
+| Historique de la séance en français, retour annulable | validé | `test_lot10_versions.py` |
+
+Trouvé après la fusion et corrigé dans `7d568e0` : un clic donné pendant l'ouverture d'une fenêtre partait vers la grille, et Entrée ne répondait plus dans la fenêtre.
+
+Trouvé par AddressSanitizer après environ 5000 gestes au hasard et corrigé dans `9ad908f` : Recadrer lisait des données déjà libérées. Pas repassé sous AddressSanitizer depuis. Un agent neuf a relu ces corrections et n'y a trouvé que des défauts mineurs ; celui des étoiles mélangées est corrigé, sans nouveau contrôle.
+
+Trois contrôles ont échoué sur la machine très chargée, puis réussi aux répétitions :
+
+- `lot5_reglages`, la photo suit la main : 3 sur 3 ensuite, et même vitesse que sans le lot 8 à charge égale.
+- `lot8_reprises`, clic pendant un import : 4 sur 4 ensuite.
+- `lot7_grille`, un `.xmp` sur 50 différent après « Annuler » : 6 sur 6 ensuite. Cause non trouvée, à surveiller au lot 11.
+
+Limites connues :
+
+- Les versions sont des doubles cachés dans la bibliothèque de darktable. Une version supprimée est effacée au démarrage suivant.
+- Si `b_01.png` a disparu mais pas son `.xmp`, ce fichier peut être pris pour une version de `b.png`, et supprimé avec elle. Darktable fait pareil.
+- Un vrai double à côté d'une version : au premier redémarrage, la version peut apparaître une vingtaine de secondes.
+- Un nom avec des crochets, `s[1].png` : ses versions ne sont pas relues dans une nouvelle bibliothèque.
+- Annuler un collage sur une photo jamais ouverte réécrit son `.xmp` : même contenu, autre ordre.
+
 ## Lot 1, mesures sur les photos de contrôle
 
 Première approche : relevé des taches à plusieurs tailles, puis score par somme pondérée. Mesures refaites à l'identique sur une copie propre, 37 tests passent.
@@ -153,6 +204,10 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `src/dtgtk/thumbnail.[ch]`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
 | `src/control/jobs/control_jobs.c`, `src/views/darkroom.c` | fusion HDR : échecs et messages ; photo introuvable : message du cadre |
 | `src/common/darktable.c`, `src/control/jobs/sidecar_jobs.[ch]` | fermer l'app juste après une action pouvait laisser l'ancien `.xmp`, relu à l'ouverture suivante. Prouvé en allongeant la fermeture de 1,5 s : 3 pertes sur 3 sans la correction, 0 avec. Sans allonger, `test_lot11_quitter.py` ne montre pas la perte |
+| `src/common/image.c`, `src/common/dtdata.c` | le `.xmp` de `scan_01.png` n'est plus pris pour un double de `scan.png` ; une version cachée ne compte pas quand on supprime une photo du disque |
+| `src/common/cups_print.c` | plantage quand l'imprimante a disparu |
+| `src/common/mipmap_cache.c` | une étoile donnée pendant la lecture d'une photo n'est plus perdue |
+| `src/gui/gtk.c` | quitter pendant un export demande d'abord |
 | `src/iop/hazeremoval.c` | voile : la photo attendait une mesure qui ne venait jamais |
 | `data/darktableconfig.xml.in` | réglages du cadre, aucune étoile sur une photo neuve |
 | `src/CMakeLists.txt`, `data/CMakeLists.txt`, `src/tests/unittests/CMakeLists.txt` | nos fichiers et nos tests |
@@ -162,6 +217,8 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 
 - Agrément des curseurs, et leur vitesse sur son Mac (lot 5).
 - Ressemblance des presets avec Lightroom, sur ses propres presets et photos (lot 7).
+- Tirage sur papier et impression sur sa vraie imprimante (lot 8).
+- Présentation des versions et de la fenêtre « Copier les réglages » (lot 10).
 - Import d'une vraie carte et d'un vrai SSD, capture avec un vrai boîtier (lot 9).
 - Marquage des poussières sur les RAW, `essai-poussieres/marquage_raw.json`.
 
