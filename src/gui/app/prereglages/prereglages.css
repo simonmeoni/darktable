@@ -1,0 +1,55 @@
+#app .app-prereglages .app-preset
+{
+  margin: 0;
+  min-height: 20px;
+  padding: 7px 8px;
+}
+
+#app .app-prereglages .app-preset:hover
+{
+  background-color: @app_hover;
+}
+
+/* light, with dark text: the preset of this photo */
+#app .app-prereglages .app-preset.app-active,
+#app .app-prereglages .app-preset.app-active:hover
+{
+  background-color: @app_active;
+}
+
+#app .app-prereglages .app-preset-note
+{
+  color: @app_muted;
+}
+
+#app .app-prereglages .app-active .app-preset-note
+{
+  color: inherit;
+}
+
+#app .app-prereglages .app-preset-title
+{
+  padding-top: 8px;
+}
+
+#app .app-prereglages .app-report-number
+{
+  color: @app_white;
+  font-size: 30px;
+}
+
+#app .app-prereglages .app-report-cell
+{
+  border-bottom: 1px solid #2f2f2f;
+  padding: 6px 0;
+}
+
+#app .app-prereglages .app-report-near
+{
+  color: @app_white;
+}
+
+#app .app-prereglages .app-report-left
+{
+  color: @app_attention;
+}
