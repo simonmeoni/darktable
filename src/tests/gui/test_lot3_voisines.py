@@ -301,7 +301,7 @@ def test_moved_off_its_dust(app, check):
             at = c["points"][0] * WIDTH, c["points"][1] * HEIGHT
             check("moved by %d: it is there" % by, math.hypot(at[0] - x - by, at[1] - y) < 4, at)
             edge = [v[0] * (1 + v[1]) for v in (c["values"], asked)]
-            check("moved by %d: about as large" % by, 0.4 < edge[0] / edge[1] < 1.8,
+            check("moved by %d: about as large" % by, 0.3 < edge[0] / edge[1] < 1.31,
                   (c["values"], asked))
             app.key("ctrl+z")
             _settle(app)
