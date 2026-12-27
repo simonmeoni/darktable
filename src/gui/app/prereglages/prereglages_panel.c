@@ -90,6 +90,24 @@ GtkWidget *dt_app_list_title_new(const char *text)
   return label;
 }
 
+static char *_last_place;
+
+void dt_app_chooser_begin(GtkFileChooserNative *chooser)
+{
+  const char *pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+  gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(chooser),
+                                      _last_place ? _last_place
+                                      : pictures ? pictures : g_get_home_dir());
+}
+
+void dt_app_chooser_end(GtkFileChooserNative *chooser)
+{
+  char *place = gtk_file_chooser_get_current_folder(GTK_FILE_CHOOSER(chooser));
+  if(!place) return;
+  g_free(_last_place);
+  _last_place = place;
+}
+
 /* ---- what is applied ---- */
 
 static void _show(void)

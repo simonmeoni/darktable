@@ -170,5 +170,52 @@ def test_replace(app, check):
     check("the other one comes back in one undo", off <= 1, off)
     app.key("ctrl+z")
     check("then the photo", shown(app, "r3") == before)
+
+
+def test_grid_and_back(app, check):
+    before = shown(app, "g0")
+    app.send("show grid")
+    app.send("prereglages-lire")
+    app.send("sheet lr")
+    app.send("sleep 0.5")
+    app.click_on("app-lr-0")
+    app.wait(lambda s: s["sheet"] == "lr-bilan")
+    app.click_on("app-report-try")
+    app.wait(lambda s: s["tools"]["prereglages"]["applied"], 20)
+    app.move(app.size()[0] // 2, 3)
+    state = app.state()
+    check("tried on the photo", state["view"] == "photo" and presets(app)["applied"] == "Ancien 2003",
+          presets(app)["applied"])
+    tried = shown(app, "g1")
+    check("it shows", tried != before)
+    app.send("show grid")
+    app.send("sleep 0.5")
+    app.send("show photo")
+    app.send("ready")
+    app.send("sleep 0.5")
+    check("the photo still has it", presets(app)["applied"] == "Ancien 2003")
+    bring(app, "app-preset-remove")
+    app.click_on("app-preset-remove")
+    check("and it can still be taken away", shown(app, "g2") == before)
+
+
+def test_fast_pointer(app, check):
+    """previews asked for faster than they come, and left behind"""
+    bring(app, "app-preset-0")
+    history = app.state()["history_hash"]
+    for turn in range(12):
+        for i in range(5):
+            x, y, width, height = app.where("app-preset-%d" % i)
+            app.move(x + 40, y + height // 2)
+            app.send("sleep %.2f" % (0.02 + 0.05 * (turn % 5)))
+        if turn % 3 == 0:
+            app.key("Right")
+            app.send("sleep 0.1")
+            app.key("Left")
+    app.move(app.size()[0] // 2, 3)
+    app.send("ready")
+    app.send("sleep 1.5")
+    check("nothing is left over the photo", presets(app)["preview"] is None)
+    check("nor in its history", app.state()["history_hash"] == history)
     log = app.send("log")
     check("darktable had nothing to say", not log.strip("[]\" "), log)

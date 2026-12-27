@@ -394,12 +394,14 @@ static void _choose(gpointer data)
     gtk_file_filter_set_name(filter, "Presets Lightroom");
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser), filter);
   }
+  dt_app_chooser_begin(chooser);
   GList *paths = NULL;
   if(dt_gui_native_dialog_run(GTK_NATIVE_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT)
   {
     GSList *names = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(chooser));
     for(GSList *l = names; l; l = g_slist_next(l)) paths = g_list_append(paths, l->data);
     g_slist_free(names);
+    dt_app_chooser_end(chooser);
   }
   g_object_unref(chooser);
   _start(paths, NULL);

@@ -336,9 +336,13 @@ static void _choose(gpointer data)
   GtkFileChooserNative *chooser = gtk_file_chooser_native_new
     ("Choisir le dossier exporté de Lightroom", GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)),
      GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "Choisir", "Annuler");
+  dt_app_chooser_begin(chooser);
   char *folder = NULL;
   if(dt_gui_native_dialog_run(GTK_NATIVE_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT)
+  {
     folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
+    dt_app_chooser_end(chooser);
+  }
   g_object_unref(chooser);
   _start(folder);
 }

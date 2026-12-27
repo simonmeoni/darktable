@@ -48,6 +48,10 @@ GtkWidget *dt_app_preset_row_new(const char *name,
 /** takes everything out of a box */
 void dt_app_box_clear(GtkWidget *box);
 
+/** the place where the last file or folder was chosen, or that of the pictures */
+void dt_app_chooser_begin(GtkFileChooserNative *chooser);
+void dt_app_chooser_end(GtkFileChooserNative *chooser);
+
 /** a small title over a list */
 GtkWidget *dt_app_list_title_new(const char *text);
 
