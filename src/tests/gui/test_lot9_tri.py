@@ -189,7 +189,8 @@ def test_hdr(app, check):
     app.click_on("app-filter-clear")
     app.click_on("app-tool-filtres")
     check.equal("13 photos", app.wait(lambda s: s["count"] == 13)["count"], 13)
-    app.send("sleep 1")
+    check("said in the words of the app only", "HDR" not in app.send("log"), app.send("log"))
+    app.send("sleep 0.2")
     app.capture("hdr")
 
 
