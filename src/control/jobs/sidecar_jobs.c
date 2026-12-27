@@ -182,6 +182,15 @@ void dt_sidecar_synch_enqueue_list(const GList *imgs)
 #endif
 }
 
+void dt_control_sidecar_synch_finish(void)
+{
+  background_running = FALSE;
+  GSList *imgs = _take_pending();
+  for(const GSList *l = imgs; l; l = g_slist_next(l))
+    if(g_slist_find(imgs, l->data) == l) dt_image_write_sidecar_file(GPOINTER_TO_INT(l->data));
+  g_slist_free(imgs);
+}
+
 void dt_control_sidecar_synch_start()
 {
   dt_job_t *job = dt_control_job_create(_control_write_sidecars_job_run, "%s", N_("synchronize sidecars"));

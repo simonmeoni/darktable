@@ -28,6 +28,7 @@
 #include "gui/app/importer/importer_names.h"
 #include "gui/app/importer/importer_scan.h"
 #include "gui/app/importer/importer_tether.h"
+#include "gui/app/prereglages/prereglages.h"
 
 #include <glib/gstdio.h>
 
@@ -58,7 +59,7 @@ static struct
   gboolean copy;
   char *second_disk;
   gboolean with_second;
-  char **presets;      // names of the styles, in the order of the list
+  char **presets;      // names of the styles and of our presets, in the order of the list
   int preset;          // 0: none
   guint pill;          // message at the bottom, once the sheet is closed
   guint capture_pill;
@@ -423,6 +424,15 @@ static void _fill_presets(void)
     g_ptr_array_add(names, g_strdup(style->name));
   }
   g_list_free_full(styles, dt_style_free);
+  char **own = dt_app_preset_names();
+  for(char **name = own; *name; name++)
+  {
+    char *key = g_strconcat(DT_APP_PRESET_OWN, *name, NULL);
+    if(!g_strcmp0(was, key)) _s.preset = labels->len;
+    g_ptr_array_add(labels, g_strdup(*name));
+    g_ptr_array_add(names, key);
+  }
+  g_strfreev(own);
   g_ptr_array_add(names, NULL);
   g_strfreev(_s.presets);
   _s.presets = (char **)g_ptr_array_free(names, FALSE);
@@ -1255,6 +1265,11 @@ static GtkWidget *_wrapped_new(const char *name,
   return label;
 }
 
+static void _open_resume(gpointer data)
+{
+  dt_app_sheet_open("reprise", NULL);
+}
+
 static GtkWidget *_build_photos(void)
 {
   _s.source_place = _place_new();
@@ -1283,7 +1298,10 @@ static GtkWidget *_build_photos(void)
 
   GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   dt_gui_box_add(left, _field_new("Source", _s.source_place),
-                 dt_app_row_new(_s.all, _s.count, NULL), _s.stack);
+                 dt_app_row_new(_s.all, _s.count, NULL), _s.stack,
+                 dt_app_row_new(_named(dt_app_button_new("Reprendre un dossier de Lightroom…",
+                                                         _open_resume, NULL),
+                                       "app-import-lightroom"), NULL));
   gtk_widget_set_hexpand(left, TRUE);
   return left;
 }

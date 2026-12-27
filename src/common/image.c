@@ -827,9 +827,12 @@ int dt_image_count_same_file(const dt_imgid_t imgid)
      " WHERE filename IN (SELECT filename"
      "                    FROM main.images"
      "                    WHERE id = ?1)"
-     "       AND film_id IN (SELECT film_id FROM main.images WHERE id = ?1)",
+     "       AND film_id IN (SELECT film_id FROM main.images WHERE id = ?1)"
+     // the versions of the app are hidden, and go with their photo
+     "       AND (id = ?1 OR (flags & ?2) = 0)",
      -1, &stmt, NULL);
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, DT_IMAGE_REMOVE);
   if(sqlite3_step(stmt) == SQLITE_ROW)
     count = sqlite3_column_int(stmt, 0);
   sqlite3_finalize(stmt);
@@ -2077,7 +2080,12 @@ GList* dt_image_find_duplicates(const char* filename)
       // for each match of the pattern
       for(size_t i = 0; i < globbuf.gl_pathc; i++)
       {
-        if(_valid_glob_match(globbuf.gl_pathv[i], ext_offset))
+        // scan_01.png.xmp is the sidecar of scan_01.png if there is one, not
+        // that of a duplicate of scan.png
+        gchar *image = g_strndup(globbuf.gl_pathv[i], strlen(globbuf.gl_pathv[i]) - xmp_len);
+        const gboolean other = g_file_test(image, G_FILE_TEST_EXISTS);
+        g_free(image);
+        if(!other && _valid_glob_match(globbuf.gl_pathv[i], ext_offset))
         {
           // it's not a false positive, so add it to the list of sidecars
           files = g_list_prepend(files, g_strdup(globbuf.gl_pathv[i]));
