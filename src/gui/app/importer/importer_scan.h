@@ -40,15 +40,23 @@ GList *dt_app_import_cards(void);
 
 void dt_app_card_free(gpointer card);
 
-/** the disks that can be taken out, for dt_app_import_is_removable(): to call
- *  now and then, on the GUI thread */
+/** the disks that are there, for the functions below: to call now and then, on
+ *  the GUI thread */
 void dt_app_import_look_at_disks(void);
 
-/** is this folder on the card of a camera? Nothing may be written there. */
-gboolean dt_app_import_on_card(const char *path);
+typedef enum dt_app_disk_t
+{
+  DT_APP_DISK_ORDINARY = 0, // in the computer, an external SSD, on the network
+  DT_APP_DISK_UNKNOWN,      // external, and the system does not say more
+  // of a camera, or its media leaves its reader, or it can only be read:
+  // nothing may be written there
+  DT_APP_DISK_CARD,
+} dt_app_disk_t;
 
-/** or on a disk that can be taken out, or only read: it is treated as a card,
- *  that has no DCIM folder when it is new or was in another device */
+/** what this folder is on */
+dt_app_disk_t dt_app_import_disk(const char *path);
+
+/** can it be taken out of the computer, whatever it is? */
 gboolean dt_app_import_is_removable(const char *path);
 
 /** are these folders on the same disk? path may be still to make. */
@@ -71,7 +79,8 @@ typedef struct dt_app_scan_t
   int others;        // files that are not photos: films, sounds...
   GPtrArray *unread; // char *, from the folder: what could not be read there
   GPtrArray *cards;  // char *, a folder of each card they are on
-  gboolean card;     // there is one
+  GPtrArray *disks;  // the same for all that can be taken out, cards included
+  gboolean unknown;  // there is a DT_APP_DISK_UNKNOWN
   gboolean error;    // the folder could not be opened
 } dt_app_scan_t;
 

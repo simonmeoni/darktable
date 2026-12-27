@@ -96,8 +96,7 @@ def test_card(app, check):
     click_cell(app, "IMG_0001.CR2")
     app.key("ctrl+a")
     check.equal("Cmd A ticks them all", importer(app)["chosen"], 12)
-    check.equal("nothing may be left on a card",
-                "Laisser" in app.send("text app-import-files"), False)
+    check.equal("nothing may be left on a card", importer(app)["in_place"], False)
 
 
 def test_import(app, check):

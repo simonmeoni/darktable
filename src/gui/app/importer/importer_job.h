@@ -38,7 +38,7 @@ typedef struct dt_app_import_known_t
 
 typedef struct dt_app_import_order_t
 {
-  GList *paths;        // char *
+  GList *paths;        // char *, NULL: nothing to copy, known is compared
   char *source;        // the folder they are in
   gboolean card;       // "Tu peux éjecter la carte" makes sense
   GList *known;        // dt_app_import_known_t *, compared before saying it

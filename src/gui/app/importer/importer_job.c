@@ -322,8 +322,10 @@ static int32_t _run(dt_job_t *job)
   char *journal = dt_app_import_journal("copie");
   dt_app_copy_t copy = { .stop = _stopped, .progress = _progress, .failed_folder = -1,
                          .journal = journal };
-  gboolean go_on = !_i.order->copy || _make_folders(&copy);
-  if(go_on && _i.order->copy) dt_app_copy_clean(&copy);
+  // without photos the card is only checked: no folder is made for that
+  const gboolean copies = _i.order->copy && _i.order->paths;
+  gboolean go_on = !copies || _make_folders(&copy);
+  if(go_on && copies) dt_app_copy_clean(&copy);
 
   _i.bytes = _i.bytes_done = 0;
   for(GList *l = _i.items; l && go_on; l = g_list_next(l))

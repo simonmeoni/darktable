@@ -37,6 +37,11 @@ def open_source(app, folder, cells):
     return until(app, lambda s: not s["scanning"] and len(s["cells"]) == cells)
 
 
+def photos(folder):
+    """without the small files that darktable writes when it likes"""
+    return {name: v for name, v in files(folder).items() if not name.endswith(".xmp")}
+
+
 def to(app, folder):
     app.click_on("app-import-to")
     app.key("ctrl+a")
@@ -55,6 +60,33 @@ def close(app):
     while app.state()["sheet"]:
         app.key("Escape")
         app.send("sleep 0.2")
+
+
+def media(app, **disks):
+    """what the system says of each disk: "1" if its media can be taken out of
+    its reader, "0" if not. It says nothing of the others."""
+    top = os.path.join(app.home, "media")
+    for disk, removable in disks.items():
+        os.makedirs(os.path.join(top, disk), exist_ok=True)
+        with open(os.path.join(top, disk, "removable"), "w") as f:
+            f.write(removable + "\n")
+    os.makedirs(top, exist_ok=True)
+    app.quit()
+    app.start({"app/import_disks": os.path.join(app.home, "disks"), "app/import_media": top})
+
+
+def files_choice(app, *keys):
+    if keys:
+        # the list was just made again for this source
+        app.send("sleep 0.5")
+        app.click_on("app-import-files")
+        app.key(*keys)
+        app.send("sleep 0.3")
+    return "copies" if importer(app)["copy"] else "in place"
+
+
+def text(app, name):
+    return app.send("text " + name).strip()
 
 
 def test_unreadable_folder(app, check):
@@ -144,6 +176,7 @@ def test_tick_a_known_one(app, check):
 
 
 def test_nothing_on_a_card(app, check):
+    media(app, SANSDCIM="1")
     plain = make(app, "SANSDCIM", ["MISC/P1.PNG", "MISC/P2.PNG"], 40)
     card = make(app, "LIEN", ["DCIM/1/L1.PNG"], 50)
     link = os.path.join(app.home, "raccourci")
@@ -152,7 +185,7 @@ def test_nothing_on_a_card(app, check):
         open_source(app, folder, cells)
         check.equal("%s: copies only" % what, importer(app)["in_place"], False)
         to(app, folder + "/x")
-        check("%s: not onto it" % what, app.send("text app-import-problem") != "")
+        check("%s: not onto it" % what, text(app, "app-import-problem") != "")
     app.capture("sans-dcim")
     small = os.path.join(app.home, "lecture")
     os.mkdir(small)
@@ -170,6 +203,116 @@ def test_nothing_on_a_card(app, check):
     gui._png(folder + "/O1.PNG", 300, 200, 61)
     open_source(app, folder, 1)
     check.equal("an ordinary folder may stay", importer(app)["in_place"], True)
+    close(app)
+
+
+def test_external_disk(app, check):
+    media(app, SSD="0", CLE="1", BOITIER="0")
+    ssd = make(app, "SSD", ["Photos/E1.PNG", "Photos/E2.PNG"], 100)
+    # the copy of a card, in a folder of that disk
+    make(app, "SSD", ["Sauvegarde/DCIM/1/S1.PNG"], 104)
+    stick = make(app, "CLE", ["Photos/F1.PNG"], 110)
+    body = make(app, "BOITIER", ["DCIM/1/G1.PNG"], 120)
+    mute = make(app, "MUET", ["Photos/H1.PNG"], 130)
+    place = os.path.join(ssd, "Photos")
+    before = files(place)
+
+    for what, folder in (("a USB stick", stick), ("a disk with a DCIM folder", body)):
+        open_source(app, folder, 1)
+        check.equal("%s: copies only" % what, importer(app)["in_place"], False)
+        to(app, folder + "/x")
+        check("%s: not onto it" % what, "carte" in text(app, "app-import-problem"))
+        open_source(app, place, 2)
+        check("%s: not onto it either from elsewhere" % what,
+              "carte" in text(app, "app-import-problem"))
+        close(app)
+
+    open_source(app, os.path.join(ssd, "Sauvegarde"), 1)
+    check.equal("the copy of a card is an ordinary folder", importer(app)["in_place"], True)
+    open_source(app, place, 2)
+    to(app, ssd + "/Rangees")
+    check.equal("to another folder of the disk", text(app, "app-import-problem"), "")
+    app.capture("disque-externe")
+    state = go(app)
+    check.equal("copied", (state["phase"], state["done"]), ("finished", 2))
+    check.equal("no word of taking out the disk they are on", state["text"], "Terminé, fichiers vérifiés.")
+    check.equal("whole", {k: v[0] for k, v in files(ssd + "/Rangees").items() if k in before},
+                {k: v[0] for k, v in before.items()})
+    check.equal("the originals are as before", files(place), before)
+    close(app)
+
+    make(app, "SSD", ["Autres/E3.PNG"], 140)
+    open_source(app, ssd + "/Autres", 1)
+    check.equal("copies at first", files_choice(app), "copies")
+    check.equal("they may stay", files_choice(app, "Down", "Return"), "in place")
+    check.equal("nothing to say of a known disk", text(app, "app-import-stay"), "")
+    state = go(app)
+    check.equal("in the library", (state["phase"], state["done"], state["text"]),
+                ("finished", 1, "Terminé."))
+    check.equal("from where it is",
+                rows(app, "select count(*) from images i join film_rolls f on f.id = i.film_id"
+                          " where f.folder = '%s/Autres'" % ssd), [(1,)])
+    close(app)
+
+    open_source(app, mute, 1)
+    check.equal("a disk nobody knows: copies at first", files_choice(app), "copies")
+    check.equal("nothing to say of copies", text(app, "app-import-stay"), "")
+    check.equal("they may stay too", files_choice(app, "Down", "Return"), "in place")
+    check(".xmp files are told", ".xmp" in text(app, "app-import-stay"))
+    app.capture("disque-inconnu")
+    close(app)
+
+
+def test_check_the_card(app, check):
+    media(app, VERIF="1")
+    card = make(app, "VERIF", ["DCIM/1/V%d.PNG" % i for i in range(3)], 150)
+    label = "Vérifier la carte"
+    open_source(app, card, 3)
+    check("not while there is something to import", text(app, "app-import-go") != label)
+    to(app, "verif")
+    go(app)
+    close(app)
+    before = files(card)
+    folder = os.path.join(app.home, "Pictures", "verif")
+    copies = photos(folder)
+
+    state = open_source(app, card, 3)
+    check.equal("all known", [c["known"] for c in state["cells"]], [True] * 3)
+    check.equal("the button", text(app, "app-import-go"), label)
+    to(app, "jamais")
+    app.capture("verifier-la-carte")
+    state = go(app)
+    check.equal("same message", (state["phase"], state["text"]),
+                ("finished", "Terminé, fichiers vérifiés. Tu peux éjecter la carte."))
+    check.equal("nothing was copied", (photos(folder), os.path.exists(folder + "/../jamais")),
+                (copies, False))
+    app.capture("carte-verifiee")
+    close(app)
+
+    open_source(app, card, 3)
+    click_cell(app, "V1.PNG")
+    check.equal("one is ticked: imported", text(app, "app-import-go"), "Importer 1 photo")
+    click_cell(app, "V1.PNG")
+    check.equal("no more", text(app, "app-import-go"), label)
+    rotten = os.path.join(folder, "V1.PNG")
+    stat = os.stat(rotten)
+    with open(rotten, "r+b") as f:
+        f.seek(100)
+        f.write(b"rot")
+    os.utime(rotten, (stat.st_atime, stat.st_mtime))
+    state = go(app)
+    check("a spoiled copy: the card may not go", "éjecter" not in state["text"], state["text"])
+    check("it is named", "V1.PNG" in importer(app)["detail"], importer(app)["detail"])
+    app.click_on("app-import-cancel")
+    state = until(app, lambda s: s["phase"] == "none" and not s["scanning"] and len(s["cells"]) == 3)
+    check.equal("and can be imported", text(app, "app-import-go"), "Importer 1 photo")
+    check.equal("the card is unchanged", files(card), before)
+    close(app)
+    plain = os.path.join(app.home, "deja")
+    shutil.copytree(os.path.join(card, "DCIM", "1"), plain)
+    open_source(app, plain, 3)
+    check("an ordinary folder has nothing to be checked for",
+          text(app, "app-import-go") != label)
     close(app)
 
 
