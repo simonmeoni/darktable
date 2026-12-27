@@ -119,8 +119,9 @@ static void test_no_crop(void **state)
 
 static void test_taken(void **state)
 {
-  static const char *const ours = "<x:xmpmeta xmlns:darktable=\"http://darktable.sf.net/\"/>";
+  static const char *const ours = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" xmlns:darktable=\"http://darktable.sf.net/\"/>";
   static const char *const theirs = "<x:xmpmeta xmlns:crs=\"http://ns.adobe.com/\"/>";
+  static const char *const cut = "<x:xmpmeta xmlns:darktable=\"http://darktable.sf.net/\"><rdf:RDF";
   static const struct { const char *name, *text; gboolean taken; } cases[] =
   {
     { "a.xmp", "theirs", FALSE },
@@ -129,18 +130,23 @@ static void test_taken(void **state)
     { "A.CR2.XMP", "theirs", TRUE },
     { "a_02.cr2.xmp", "theirs", TRUE },
     { "ab.cr2.xmp", "theirs", FALSE },
+    { "a.cr2.xmp", "cut", TRUE },
+    { "a_02.cr2.xmp", "cut", TRUE },
+    { "a.cr2.xmp", "", FALSE },
   };
   char *folder = g_dir_make_tmp("resume-XXXXXX", NULL);
   char *photo = g_build_filename(folder, "a.cr2", NULL);
   for(int i = 0; i < G_N_ELEMENTS(cases); i++)
   {
     char *path = g_build_filename(folder, cases[i].name, NULL);
-    g_file_set_contents(path, !strcmp(cases[i].text, "ours") ? ours : theirs, -1, NULL);
-    assert_int_equal(dt_app_resume_is_taken(photo), cases[i].taken);
+    g_file_set_contents(path, !strcmp(cases[i].text, "ours") ? ours
+                        : !strcmp(cases[i].text, "theirs") ? theirs
+                        : !strcmp(cases[i].text, "cut") ? cut : "", -1, NULL);
+    assert_int_equal(dt_app_resume_obstacle(photo) != NULL, cases[i].taken);
     g_unlink(path);
     g_free(path);
   }
-  assert_false(dt_app_resume_is_taken(photo));
+  assert_null(dt_app_resume_obstacle(photo));
   g_rmdir(folder);
   g_free(photo);
   g_free(folder);

@@ -29,6 +29,7 @@
 #include "imageio/imageio_common.h"
 
 #include <glib/gstdio.h>
+#include <libxml/parser.h>
 #include <math.h>
 #include <string.h>
 
@@ -58,15 +59,48 @@ char *dt_app_resume_album(const char *top,
   return album;
 }
 
-// one of darktable begins with its own name space
-static gboolean _is_foreign(const char *path)
+typedef enum _own_t
+{
+  _OWN_NONE = 0, // as if it were not there
+  _OWN_GOOD,
+  _OWN_DAMAGED,
+  _OWN_FOREIGN,
+} _own_t;
+
+static void _quiet(void *data,
+                   const char *text,
+                   ...)
+{
+}
+
+static _own_t _kind_of(const char *path)
 {
   dt_app_lr_error_t error = DT_APP_LR_OK;
   gsize size = 0;
   char *text = dt_app_lr_load(path, DT_APP_LR_PHOTO_MAX, &size, &error);
-  const gboolean ours = text && g_strstr_len(text, size, "http://darktable.sf.net/");
+  if(!text) return _OWN_DAMAGED;
+  if(!size)
+  {
+    g_free(text);
+    return _OWN_NONE;
+  }
+  xmlParserCtxtPtr parser = xmlNewParserCtxt();
+  if(parser && parser->sax)
+  {
+    parser->sax->error = _quiet;
+    parser->sax->warning = _quiet;
+    parser->sax->serror = NULL;
+  }
+  xmlDocPtr doc = parser
+    ? xmlCtxtReadMemory(parser, text, size, NULL, NULL,
+                        XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING) : NULL;
+  // one of darktable begins with its own name space
+  const _own_t kind = !doc ? _OWN_DAMAGED
+    : g_strstr_len(text, size, "http://darktable.sf.net/") ? _OWN_GOOD : _OWN_FOREIGN;
+  if(doc) xmlFreeDoc(doc);
+  if(parser) xmlFreeParserCtxt(parser);
   g_free(text);
-  return !ours;
+  return kind;
 }
 
 // "a.cr2.xmp" and, for the versions, "a_01.cr2.xmp", in any case: that is how a
@@ -99,14 +133,25 @@ static GPtrArray *_own_files(const char *path)
   return files;
 }
 
-gboolean dt_app_resume_is_taken(const char *path)
+const char *dt_app_resume_obstacle(const char *path)
 {
   GPtrArray *files = _own_files(path);
-  gboolean taken = FALSE;
-  for(guint i = 0; i < files->len && !taken; i++) taken = _is_foreign(g_ptr_array_index(files, i));
+  const char *why = NULL;
+  for(guint i = 0; i < files->len && !why; i++)
+  {
+    const _own_t kind = _kind_of(g_ptr_array_index(files, i));
+    if(kind == _OWN_FOREIGN)
+      why = "un fichier .xmp d’un autre logiciel est à la place du nôtre ; rien n’a été écrit";
+    else if(kind == _OWN_DAMAGED)
+      why = "son fichier .xmp d’ici est abîmé ou illisible ; il est laissé tel quel, et la photo de côté";
+  }
   g_ptr_array_unref(files);
-  return taken;
+  return why;
 }
+
+// the ids of a photo and of its versions, from any of them
+#define VERSIONS "SELECT v.id FROM main.images AS v JOIN main.images AS o" \
+                 " ON o.film_id = v.film_id AND o.filename = v.filename WHERE o.id = ?1"
 
 /* ---- our own files that stay as they were ---- */
 
@@ -145,7 +190,8 @@ static GPtrArray *_keep_files(const char *path)
     _kept_t *kept = g_new0(_kept_t, 1);
     kept->path = g_strdup(g_ptr_array_index(files, i));
     kept->info = _info(kept->path);
-    if(kept->info && g_file_get_contents(kept->path, &kept->data, &kept->size, NULL))
+    // an empty one is as none, and is to be written
+    if(kept->info && g_file_get_contents(kept->path, &kept->data, &kept->size, NULL) && kept->size)
       g_ptr_array_add(all, kept);
     else
       _kept_free(kept);
@@ -255,7 +301,8 @@ void dt_app_resume_settle(GPtrArray *photos)
     for(guint i = 0; i < photos->len; i++)
     {
       const dt_app_resumed_t *photo = g_ptr_array_index(photos, i);
-      for(guint k = 0; photo->kept && k < photo->kept->len; k++)
+      if(!photo->kept) continue;
+      for(guint k = 0; k < photo->kept->len; k++)
         keep |= _put_back(g_ptr_array_index(photo->kept, k));
     }
   }
@@ -550,8 +597,32 @@ static void _set_read(const dt_imgid_t imgid)
   dt_image_cache_write_release(image, DT_IMAGE_CACHE_SAFE);
 }
 
-// not those that darktable gives to any photo it opens
-static gboolean _has_own_settings(const dt_imgid_t imgid)
+static GList *_versions(const dt_imgid_t imgid)
+{
+  GList *ids = NULL;
+  sqlite3_stmt *stmt;
+  DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db), VERSIONS, -1, &stmt, NULL);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  while(sqlite3_step(stmt) == SQLITE_ROW)
+    ids = g_list_prepend(ids, GINT_TO_POINTER(sqlite3_column_int(stmt, 0)));
+  sqlite3_finalize(stmt);
+  return ids;
+}
+
+// even all undone
+static gboolean _has_rows(const dt_imgid_t imgid)
+{
+  sqlite3_stmt *stmt;
+  DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
+                              "SELECT 1 FROM main.history WHERE imgid IN (" VERSIONS ")",
+                              -1, &stmt, NULL);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  const gboolean some = sqlite3_step(stmt) == SQLITE_ROW;
+  sqlite3_finalize(stmt);
+  return some;
+}
+
+static gboolean _has_history(const dt_imgid_t imgid)
 {
   sqlite3_stmt *stmt;
   DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
@@ -560,7 +631,19 @@ static gboolean _has_own_settings(const dt_imgid_t imgid)
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
   const gboolean some = sqlite3_step(stmt) == SQLITE_ROW;
   sqlite3_finalize(stmt);
-  return some && dt_image_altered(imgid);
+  return some;
+}
+
+// the photo or a version of it; not those that darktable gives to any photo
+// it opens
+static gboolean _has_own_settings(const dt_imgid_t imgid)
+{
+  GList *ids = _versions(imgid);
+  gboolean some = FALSE;
+  for(const GList *l = ids; l && !some; l = g_list_next(l))
+    some = _has_history(GPOINTER_TO_INT(l->data)) && dt_image_altered(GPOINTER_TO_INT(l->data));
+  g_list_free(ids);
+  return some;
 }
 
 // not dt_app_import_add(), that has the .xmp written again in any case
@@ -600,14 +683,18 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
 {
   dt_app_resumed_t *resumed = g_new0(dt_app_resumed_t, 1);
   resumed->name = g_filename_display_basename(path);
-  if(dt_app_resume_is_taken(path))
+  resumed->why = dt_app_resume_obstacle(path);
+  if(resumed->why)
   {
     resumed->status = DT_APP_RESUME_REFUSED;
-    resumed->why = "un fichier .xmp d’un autre logiciel est à la place du nôtre ; rien n’a été écrit";
     return resumed;
   }
   const gboolean known = dt_is_valid_imgid(dt_image_get_id_full_path(path));
   GPtrArray *own = known ? NULL : _keep_files(path);
+  char *beside = g_strconcat(path, ".xmp", NULL);
+  GStatBuf info;
+  const gboolean empty = !known && !g_stat(beside, &info) && !info.st_size;
+  g_free(beside);
   const dt_imgid_t imgid = resumed->imgid = _add(path, album);
   if(!dt_is_valid_imgid(imgid))
   {
@@ -616,15 +703,30 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
     resumed->why = "impossible à ouvrir";
     return resumed;
   }
-  if(_has_own_settings(imgid))
+  gboolean lost = FALSE;
+  for(guint i = 0; own && i < own->len; i++)
   {
-    resumed->status = DT_APP_RESUME_KNOWN;
-    resumed->why = "déjà réglée ici, ses réglages sont gardés";
-    if(own && own->len) resumed->kept = own;
-    else if(own) g_ptr_array_unref(own);
+    const _kept_t *kept = g_ptr_array_index(own, i);
+    // good for us, and not for darktable
+    lost |= !!g_strstr_len(kept->data, kept->size, "darktable:operation=");
+  }
+  const gboolean altered = _has_own_settings(imgid);
+  lost &= !altered && !_has_rows(imgid);
+  if(altered || lost)
+  {
+    resumed->status = altered ? DT_APP_RESUME_KNOWN : DT_APP_RESUME_NO_SETTINGS_READ;
+    resumed->why = altered ? "déjà réglée ici, ses réglages sont gardés"
+      : "les réglages de son fichier .xmp d’ici n’ont pas pu être lus ; il est laissé tel quel";
+    if(own && own->len)
+      resumed->kept = own;
+    else if(own)
+      g_ptr_array_unref(own);
     return resumed;
   }
   if(own) g_ptr_array_unref(own);
+  // darktable took the empty one for its own, and did not look for the stars
+  // and the words of Lightroom
+  if(empty) dt_lightroom_import(imgid, NULL, TRUE);
   _set_read(imgid);
 
   _settings_t settings = { 0 };

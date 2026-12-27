@@ -3,6 +3,7 @@ in their pixels, taken over again after an undo, or that cannot be written to.""
 
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -82,6 +83,39 @@ def test_edited(app, check):
     app.send("sleep 3")
     check("again: all are kept", set(status(said).values()) == {2}, status(said))
     check("and still the same .xmp", same(files(top)["E0.CR2.xmp"], before["E0.CR2.xmp"]))
+
+
+def test_damaged(app, check):
+    """a .xmp of darktable that cannot be read is not written over"""
+    text = open(os.path.join(app.home, "Avant", "A0.CR2.xmp")).read()
+    top = folder(app, "Troue", 5)
+    contents = {0: text[:len(text) // 2],        # cut
+                1: text[:120],                   # before its first name space
+                2: "",                           # as if there were none
+                # of a darktable to come
+                3: re.sub(r'(darktable:xmp_version=")\d+', r'\g<1>99', text)}
+    for i, content in contents.items():
+        with open(os.path.join(top, "T%d.CR2.xmp" % i), "w") as f:
+            f.write(content)
+    # the version has the work, not the photo
+    shutil.copy(os.path.join(app.home, "Avant", "A0.CR2.xmp"), os.path.join(top, "T4_01.CR2.xmp"))
+    before = files(top)
+    said = resume(app, top)
+    app.send("sleep 3")
+    app.capture("abime")
+    now = files(top)
+    for i in (0, 1, 3, 4):
+        name = "T%d%s.CR2.xmp" % (i, "_01" if i == 4 else "")
+        check("%s is as it was" % name, same(now[name], before[name]), i)
+    notes = {p["name"]: (p["status"], p.get("note")) for p in said["photos"]}
+    check("damaged: said, and left out", all(notes["T%d.CR2" % i][0] == 4 and "abîmé" in
+                                            notes["T%d.CR2" % i][1] for i in (0,)), notes)
+    check("not read at all: left out too", notes["T1.CR2"][0] == 4, notes)
+    check("an empty one is none", notes["T2.CR2"][0] == 0 and ours(app, "T2.CR2")
+          and now["T2.CR2.xmp"] != before["T2.CR2.xmp"], notes)
+    check("one that darktable cannot read: said, and nothing on it",
+          "pas pu être lus" in (notes["T3.CR2"][1] or "") and not ours(app, "T3.CR2"), notes["T3.CR2"])
+    check("the work of a version is kept", notes["T4.CR2"][0] == 2, notes)
 
 
 def test_applied(app, check):

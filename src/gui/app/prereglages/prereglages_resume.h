@@ -67,9 +67,10 @@ void dt_app_resumed_free(gpointer resumed);
 char *dt_app_resume_album(const char *top,
                           const char *photo);
 
-/** would darktable write over a file it did not make? It keeps what it knows of
- *  a.cr2 in a.cr2.xmp, that of Lightroom is a.xmp. */
-gboolean dt_app_resume_is_taken(const char *path);
+/** darktable keeps what it knows of a.cr2 in a.cr2.xmp, that of Lightroom is
+ *  a.xmp. NULL, or why it must not write there: that file is not one of its own,
+ *  or it cannot be read. An empty one is as none. */
+const char *dt_app_resume_obstacle(const char *path);
 
 typedef struct dt_app_frame_t
 {
