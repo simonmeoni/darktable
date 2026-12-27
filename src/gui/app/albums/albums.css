@@ -1,0 +1,39 @@
+/* the albums, at the left, and what the panel of the grid says of them */
+
+#app .app-albums .app-album-folder
+{
+  padding: 12px 9px 5px 9px;
+}
+
+#app .app-albums .app-album-dots
+{
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+}
+
+#app .app-albums .app-album-new
+{
+  color: @app_muted;
+  margin-top: 8px;
+}
+
+#app .app-albums entry
+{
+  background-color: @app_card;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  color: @app_text;
+  min-height: 20px;
+  padding: 5px 9px;
+}
+
+#app .app-albums entry:focus
+{
+  border-color: @app_white;
+}
+
+#app .app-albums-selection
+{
+  margin-top: 4px;
+}

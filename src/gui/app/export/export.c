@@ -17,6 +17,31 @@
 */
 
 #include "gui/app/app_shell.h"
+#include "gui/app/export/export.h"
+
+const char *dt_app_export_preset_name(const dt_app_export_preset_t preset)
+{
+  static const char *const names[] = { "Tirage", "Web", "Archive" };
+  return names[preset];
+}
+
+char *dt_app_export_preset_note(const dt_app_export_preset_t preset)
+{
+  static const char *const notes[] = { "TIFF 16 bits, 30 × 20 cm", "JPEG, 2048 px",
+                                       "TIFF, taille d’origine" };
+  return g_strdup(notes[preset]);
+}
+
+void dt_app_export_album(const guint album,
+                         const dt_app_export_preset_t preset)
+{
+  dt_app_sheet_open("exporter", NULL);
+}
+
+void dt_app_export_open_album(const guint album)
+{
+  dt_app_sheet_open("exporter", NULL);
+}
 
 static void _opened(gpointer data)
 {
