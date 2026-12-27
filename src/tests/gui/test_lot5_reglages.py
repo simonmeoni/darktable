@@ -113,6 +113,25 @@ def test_double_click_and_typing(app, check):
     app.send("reglages-set exp 0")
 
 
+def test_leaving_a_value(app, check):
+    # the text is rounded, the value is not: looking at it must not change it
+    app.send("reglages-set tmp 6497")
+    app.send("ready")
+    before = app.state()["history_hash"]
+    value = _state(app)["values"]["tmp"]
+    x, y, width, _ = app.where("app-reglages-tmp")
+    for key in ("Tab", "Return", "Escape"):
+        app.click(x + width - 14, y + 10)
+        app.send("sleep 0.3")
+        app.key(key)
+        app.send("ready")
+        check("%s: the value stays" % key, _state(app)["values"]["tmp"] == value,
+              _state(app)["values"]["tmp"])
+        check("  and the photo", app.state()["history_hash"] == before)
+    app.send("reglages-set tmp %g" % _state(app)["camera"])
+    app.send("ready")
+
+
 def test_eye(app, check):
     before = _photo(app, "avant")
     app.send("reglages-set exp 1 sh 40 tmp 8000 sat 50")

@@ -53,12 +53,18 @@ G_DEFINE_TYPE(DtAppSlider, dt_app_slider, GTK_TYPE_BOX)
 enum { VALUE_CHANGED, VALUE_COMMITTED, N_SIGNALS };
 static guint _signals[N_SIGNALS];
 
+static void _text_of(const DtAppSlider *s,
+                     char text[DT_APP_FORMAT_MAX])
+{
+  dt_app_format_value(text, DT_APP_FORMAT_MAX, s->value, s->digits, s->signed_value, s->unit);
+}
+
 static void _show_value(DtAppSlider *s)
 {
   if(s->entry)
   {
     char text[DT_APP_FORMAT_MAX];
-    dt_app_format_value(text, sizeof(text), s->value, s->digits, s->signed_value, s->unit);
+    _text_of(s, text);
     gtk_entry_set_text(GTK_ENTRY(s->entry), text);
   }
   gtk_widget_queue_draw(s->rail);
@@ -252,7 +258,11 @@ static gboolean _rail_key(GtkEventControllerKey *controller,
 static void _read_entry(DtAppSlider *s)
 {
   double v;
-  if(dt_app_parse_value(gtk_entry_get_text(GTK_ENTRY(s->entry)), &v)) _change_at_once(s, v);
+  char text[DT_APP_FORMAT_MAX];
+  _text_of(s, text);
+  const char *typed = gtk_entry_get_text(GTK_ENTRY(s->entry));
+  // the text is rounded: read again as it was, it would change the value
+  if(g_strcmp0(typed, text) && dt_app_parse_value(typed, &v)) _change_at_once(s, v);
   // also puts back the sign and the unit, or the old value after a wrong text
   _show_value(s);
 }
