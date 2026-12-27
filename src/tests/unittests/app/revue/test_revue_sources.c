@@ -156,6 +156,23 @@ static void _test_stop(void **state)
   assert_false(dt_app_patches_find(_rgb, W, H, &p, 1, NULL, 0, &watch));
 }
 
+// before: the dust. After: the ground, and nothing else changed
+static void _test_draw(void **state)
+{
+  float at[2] = { 200, 200 };
+  dt_app_patch_t p = { .count = 1, .points = at, .radius = 5.0f, .soft = 0.3f };
+  _new_picture((const float(*)[2])at, 1);
+  assert_true(dt_app_patches_find(_rgb, W, H, &p, 1, NULL, 0, NULL));
+  uint8_t look[3][256];
+  for(int i = 0; i < 256; i++) look[0][i] = look[1][i] = look[2][i] = 255 - i;
+  static uint32_t before[80 * 80], after[80 * 80];
+  dt_app_patch_draw(_rgb, W, H, &p, (const uint8_t(*)[256])look, 80, before, after);
+  const int middle = 80 * 40 + 40;
+  assert_true((before[middle] & 255) < 40);
+  assert_true((after[middle] & 255) > 110 && (after[middle] & 255) < 180);
+  assert_int_equal(before[0], after[0]);
+}
+
 static void _test_look(void **state)
 {
   _new_picture(NULL, 0);
@@ -193,6 +210,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_line),
     cmocka_unit_test(_test_nowhere),
     cmocka_unit_test(_test_stop),
+    cmocka_unit_test(_test_draw),
     cmocka_unit_test(_test_look),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

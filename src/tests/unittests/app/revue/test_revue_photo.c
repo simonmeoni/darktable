@@ -268,7 +268,7 @@ static void _test_sources(void **state)
       c[i] = (dt_app_correction_t){ .tool = DT_APP_HEAL, .count = 1, .points = at[i],
                                     .asked_radius = 5.5f / H, .asked_soft = 0.3f, .opacity = 1.0f };
     }
-    assert_int_equal(dt_app_search_sources(_imgid, &picture, c, G_N_ELEMENTS(c), NULL, NULL),
+    assert_int_equal(dt_app_search_sources(_imgid, &picture, c, G_N_ELEMENTS(c), NULL, NULL, NULL),
                      DT_APP_SEARCH_DONE);
     assert_true((picture != before) == turn);
     for(int i = 0; i < G_N_ELEMENTS(_places); i++)

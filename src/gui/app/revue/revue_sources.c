@@ -18,6 +18,8 @@
 
 #include "gui/app/revue/revue_sources.h"
 #include "common/darktable.h"
+#include "common/opencl.h" // for the types of heal.h
+#include "common/heal.h"
 #include "gui/app/retouche/source.h"
 #include "gui/app/revue/revue_calc.h"
 
@@ -251,6 +253,116 @@ gboolean dt_app_patches_find(const uint8_t *rgb,
   return dt_app_search_step(watch, 1.0f);
 }
 
+/* ---- a small picture of it ---- */
+
+void dt_app_patches_free(dt_app_patches_t *patches)
+{
+  if(!patches) return;
+  g_free(patches->list);
+  g_free(patches->points);
+  g_free(patches);
+}
+
+static float _to_middle(const dt_app_patch_t *p,
+                        const float x,
+                        const float y)
+{
+  float best = hypotf(p->points[0] - x, p->points[1] - y);
+  for(int i = 1; i < p->count; i++)
+  {
+    const float *a = p->points + 2 * i - 2, *b = a + 2;
+    const float dx = b[0] - a[0], dy = b[1] - a[1], size = dx * dx + dy * dy;
+    const float t = size > 0.0f ? CLAMPS(((x - a[0]) * dx + (y - a[1]) * dy) / size, 0.0f, 1.0f) : 0.0f;
+    best = MIN(best, hypotf(a[0] + t * dx - x, a[1] + t * dy - y));
+  }
+  return best;
+}
+
+static uint32_t _seen(const float *rgb,
+                      const uint8_t look[3][256])
+{
+  uint32_t color = 0;
+  for(int c = 0; c < 3; c++) color = color << 8 | look[c][(int)CLAMPS(255.0f * rgb[c] + 0.5f, 0.0f, 255.0f)];
+  return color;
+}
+
+void dt_app_patch_draw(const uint8_t *rgb,
+                       const int width,
+                       const int height,
+                       const dt_app_patch_t *patch,
+                       const uint8_t look[3][256],
+                       const int size,
+                       uint32_t *before,
+                       uint32_t *after)
+{
+  const _picture_t in = { rgb, width, height };
+  dt_app_patch_t all = *patch;
+  memset(all.right, 0, sizeof(all.right));
+  float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+  for(int i = 0; i < patch->count; i++)
+  {
+    x0 = MIN(x0, patch->points[2 * i]);
+    x1 = MAX(x1, patch->points[2 * i]);
+    y0 = MIN(y0, patch->points[2 * i + 1]);
+    y1 = MAX(y1, patch->points[2 * i + 1]);
+  }
+  const float edge = _edge(patch);
+  // a long scratch would be too thin to be seen whole: its middle
+  float side = MAX(MAX(x1 - x0, y1 - y0) + 4.0f * edge, MAX(7.0f * edge, 0.5f * size));
+  float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+  if(side > 40.0f * edge && side > 2.0f * size)
+  {
+    side = MAX(40.0f * edge, 2.0f * size);
+    cx = patch->points[2 * (patch->count / 2)];
+    cy = patch->points[2 * (patch->count / 2) + 1];
+  }
+  const float pixel = side / size;
+  const float left = cx - 0.5f * side + 0.5f * pixel, top = cy - 0.5f * side + 0.5f * pixel;
+  const float dx = patch->source[0] - patch->points[0], dy = patch->source[1] - patch->points[1];
+  const size_t count = (size_t)size * size;
+  float *here = g_new(float, 3 * count), *there = g_new(float, 3 * count);
+  uint8_t *state = g_malloc(2 * count);
+  float *from = dt_alloc_align_float(4 * count), *to = dt_alloc_align_float(4 * count);
+  float *mask = dt_alloc_align_float(count);
+  _sample(&in, &all, left, top, pixel, size, size, here, state);
+  _sample(&in, &all, left + dx, top + dy, pixel, size, size, there, state + count);
+  for(size_t i = 0; i < count; i++) before[i] = after[i] = _seen(here + 3 * i, look);
+  if(patch->placed && from && to && mask)
+  {
+    for(size_t i = 0; i < count; i++)
+    {
+      const float far = _to_middle(patch, left + (i % size) * pixel, top + (i / size) * pixel);
+      const float fade = CLAMPS((edge - far) / MAX(1e-3f, edge - patch->radius), 0.0f, 1.0f);
+      mask[i] = state[i] || state[count + i] ? 0.0f : fade;
+      for(int c = 0; c < 4; c++)
+      {
+        // light, not what the file has: the module works on it
+        from[4 * i + c] = c < 3 ? there[3 * i + c] * there[3 * i + c] : 0.0f;
+        to[4 * i + c] = c < 3 ? here[3 * i + c] * here[3 * i + c] : 0.0f;
+      }
+    }
+    if(!patch->exact) dt_heal(from, to, mask, size, size, 4, 1000);
+    for(size_t i = 0; i < count; i++)
+    {
+      if(!(mask[i] > 0.0f)) continue;
+      float out[3];
+      for(int c = 0; c < 3; c++)
+      {
+        const float healed = patch->exact ? from[4 * i + c] : to[4 * i + c];
+        const float old = here[3 * i + c] * here[3 * i + c];
+        out[c] = sqrtf(MAX(0.0f, old + mask[i] * (healed - old)));
+      }
+      after[i] = _seen(out, look);
+    }
+  }
+  g_free(here);
+  g_free(there);
+  g_free(state);
+  dt_free_align(from);
+  dt_free_align(to);
+  dt_free_align(mask);
+}
+
 /* ---- the look ---- */
 
 static int _by_value(const void *a,
@@ -296,7 +408,7 @@ gboolean dt_app_look_find(const uint8_t *rgb,
     if(n < 64) continue;
     slope += (sums[2] - sums[0] * sums[1] / n) / MAX(1e-3, sums[3] - sums[0] * sums[0] / n);
     qsort(pairs, n, sizeof(pairs[0]), _by_value);
-    // means of as many each, joined by lines. Beyond, the last one goes on
+    // means of as many each, joined by lines. Beyond, up to black and white
     const int parts = CLAMP(n / 32, 2, 32);
     float in[32], out[32];
     int known = 0;
@@ -326,13 +438,14 @@ gboolean dt_app_look_find(const uint8_t *rgb,
       {
         int k = 1;
         while(k < known - 1 && v > in[k]) k++;
-        float steep = (out[k] - out[k - 1]) / (in[k] - in[k - 1]);
-        // out of what was seen: about what it does over all of it
-        if(v < in[0] || v > in[known - 1])
-          steep = (out[known - 1] - out[0]) / (in[known - 1] - in[0]);
-        value = v < in[0] ? out[0] + steep * (v - in[0])
-                : v > in[known - 1] ? out[known - 1] + steep * (v - in[known - 1])
-                                    : out[k - 1] + steep * (v - in[k - 1]);
+        const gboolean turned = out[known - 1] < out[0];
+        if(v < in[0])
+          value = out[0] + ((turned ? 255.0f : 0.0f) - out[0]) * (in[0] - v) / in[0];
+        else if(v > in[known - 1])
+          value = out[known - 1] + ((turned ? 0.0f : 255.0f) - out[known - 1]) * (v - in[known - 1])
+                                   / (255.0f - in[known - 1]);
+        else
+          value = out[k - 1] + (out[k] - out[k - 1]) / (in[k] - in[k - 1]) * (v - in[k - 1]);
       }
       look[c][v] = CLAMPS(value + 0.5f, 0.0f, 255.0f);
     }

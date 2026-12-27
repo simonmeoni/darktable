@@ -1,5 +1,6 @@
 /* 8 px between the widgets, as in the rest of the panel */
 #app .app-revue > *,
+#app .app-revue-planche > *,
 #app .app-revue-rows > *
 {
   margin-bottom: 8px;

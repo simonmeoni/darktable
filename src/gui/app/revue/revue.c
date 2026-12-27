@@ -25,6 +25,7 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/retouche/retouche.h"
 #include "gui/app/revue/revue_proposals.h"
+#include "gui/app/revue/revue_sheet.h"
 #include "gui/app/revue/revue_work.h"
 
 /* the search for defects, below the brush: what it proposes is only drawn on
@@ -35,12 +36,14 @@
 #define NEAR 9.0f
 // a photo that changes all the time while sources are looked for
 #define TRIES 5
+// under it, a defect is to be verified first
+#define SURE 0.6f
 
 static struct
 {
   GtkWidget *section, *body;
   GtkWidget *kinds, *search, *results, *scan, *lights, *shapes[DT_APP_SHAPES], *smallest, *sensitivity;
-  GtkWidget *summary, *passes, *correct, *review;
+  GtkWidget *summary, *passes, *correct, *review, *planche;
 
   dt_imgid_t imgid;
   dt_app_search_kind_t kind;
@@ -48,6 +51,11 @@ static struct
   dt_app_picture_t *picture;
   dt_app_work_t *work;
   gboolean searching;
+  // what the contact sheet shows, and what it would add
+  dt_app_patches_t *patches;
+  dt_app_correction_t *found;
+  int found_count;
+  dt_hash_t stamp;
   GArray *waiting; // int: accepted in the review while others are computed
   dt_hash_t corrections;
   guint soon;
@@ -264,6 +272,99 @@ static void _refuse(const int index,
   _v.proposals->list[index].refused = refused;
   dt_app_toast(refused ? "Tache refusée" : "Tache reprise");
   _update(FALSE);
+}
+
+/* ---- the contact sheet ---- */
+
+static void _planche_kept(const dt_app_pair_t *list,
+                          const int count)
+{
+  dt_app_correction_t *kept = g_new(dt_app_correction_t, count);
+  int n = 0;
+  for(int i = 0; i < count; i++)
+  {
+    // its patch tells which: the pairs were sorted
+    const int k = list[i].patch - _v.patches->list;
+    _v.proposals->list[list[i].index].refused = list[i].refused;
+    if(!list[i].refused) kept[n++] = _v.found[k];
+  }
+  if(_v.stamp == dt_app_work_stamp())
+  {
+    const int added = n ? dt_app_corrections_add(kept, n, NULL) : 0;
+    _v.corrections = _corrections_hash();
+    _say_added(added, n - added);
+    dt_app_refresh();
+  }
+  else if(n && !_v.work)
+    _correct(kept, n, 1);
+  g_free(kept);
+}
+
+static void _planche_closed(void)
+{
+  dt_app_patches_free(_v.patches);
+  _v.patches = NULL;
+  for(int i = 0; i < _v.found_count; i++) g_free(_v.found[i].points);
+  g_free(_v.found);
+  _v.found = NULL;
+  _v.found_count = 0;
+  _update(TRUE);
+}
+
+static void _planche_ready(dt_app_work_t *w)
+{
+  int *indexes = w->data;
+  _v.work = NULL;
+  _v.picture = w->picture;
+  w->picture = NULL;
+  if(w->end != DT_APP_SEARCH_DONE)
+  {
+    if(w->end != DT_APP_SEARCH_STOPPED) _complain(w->end, NULL);
+    _sync();
+    return;
+  }
+  dt_app_pairs_t pairs = { .keep = "Garder %d corrections", .keep_one = "Garder %d correction",
+                           .kept = _planche_kept, .closed = _planche_closed };
+  pairs.list = g_new0(dt_app_pair_t, MAX(1, w->count));
+  for(int i = 0; i < w->count; i++)
+  {
+    if(!w->corrections[i].found) continue;
+    const dt_app_proposal_t *one = _v.proposals->list + indexes[i];
+    pairs.list[pairs.count++] = (dt_app_pair_t){
+      .picture = _v.picture, .patch = w->patches->list + i, .index = indexes[i], .score = one->defect->score,
+      .unsure = one->defect->score < SURE || w->corrections[i].doubt, .refused = one->refused };
+  }
+  _v.patches = w->patches;
+  w->patches = NULL;
+  _v.found = w->corrections;
+  _v.found_count = w->count;
+  w->corrections = NULL;
+  w->count = 0;
+  _v.stamp = w->stamp;
+  dt_app_pairs_open(&pairs);
+  _sync();
+}
+
+static void _planche_clicked(gpointer data)
+{
+  const dt_app_proposals_t *p = _v.proposals;
+  if(_v.work || !p || !p->shown) return;
+  if(_v.reviewing) _review_end(FALSE);
+  dt_app_correction_t *list = g_new(dt_app_correction_t, p->shown);
+  int *indexes = g_new(int, p->shown), n = 0;
+  for(int i = 0; i < p->count; i++)
+    if(p->list[i].shown)
+    {
+      list[n] = dt_app_proposal_correction(p, i);
+      indexes[n++] = i;
+    }
+  dt_app_picture_t *picture = _v.picture;
+  _v.picture = NULL;
+  _v.work = dt_app_work_sources(_v.imgid, picture, list, n, "Préparation de la planche…", _planche_ready);
+  _v.work->data = indexes;
+  _v.work->free_data = g_free;
+  g_free(list);
+  _sync();
 }
 
 /* ---- the review ---- */
@@ -669,6 +770,7 @@ static void _sync(void)
     g_free(label);
     gtk_widget_set_sensitive(_v.correct, kept > 0 && !_v.work);
     gtk_widget_set_sensitive(_v.review, p->shown > 0 && !_v.reviewing);
+    gtk_widget_set_sensitive(_v.planche, p->shown > 0 && !_v.work);
   }
   dt_app_canvas_redraw();
 }
@@ -790,7 +892,9 @@ static GtkWidget *_build(void)
   _v.passes = _named(dt_app_text_new("", DT_APP_TEXT_MUTED), "app-revue-passes");
   _v.correct = _named(dt_app_primary_button_new("Corriger", _correct_clicked, NULL), "app-revue-correct");
   _v.review = _named(dt_app_button_new("Revoir une à une", _review_clicked, NULL), "app-revue-review");
-  _v.results = dt_gui_vbox(_v.scan, _v.sensitivity, _v.summary, _v.passes, _v.correct, _v.review);
+  _v.planche = _named(dt_app_button_new("Planche de contrôle", _planche_clicked, NULL), "app-revue-planche");
+  _v.results = dt_gui_vbox(_v.scan, _v.sensitivity, _v.summary, _v.passes, _v.correct, _v.review,
+                           _v.planche);
   dt_gui_add_class(_v.results, "app-revue-rows");
 
   GtkWidget *note = dt_app_text_new("Des propositions à vérifier : rien n’est corrigé sans ton accord.",
@@ -809,6 +913,7 @@ static GtkWidget *_build(void)
 /* ---- for the tests ---- */
 
 /* revue state: what the panel says, as JSON
+   revue planche: what the contact sheet has
    revue stop: as "Arrêter"; revue forget: what was found
    revue list <n>: the first n that are shown: number, u, v, points, light, refused */
 static void _probe(const char *argument,
@@ -830,6 +935,11 @@ static void _probe(const char *argument,
       g_string_append_printf(answer, ",%d,%d,%d]", one->defect->count, one->light, one->refused);
     }
     g_string_append_c(answer, ']');
+    return;
+  }
+  if(!strcmp(argument, "planche"))
+  {
+    dt_app_pairs_describe(answer);
     return;
   }
   if(!strcmp(argument, "stop"))
@@ -862,6 +972,7 @@ void dt_app_revue_register(void)
     { "retouche/revue-refuser", "BackSpace", "Refuser ce défaut", "revue", _review_refuse },
     { NULL }
   };
+  dt_app_pairs_register();
   _v.waiting = g_array_new(FALSE, FALSE, sizeof(int));
   dt_app_retouche_add_section(_build);
   dt_app_command_register(keys, "retouche");

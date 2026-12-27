@@ -21,6 +21,7 @@
 #include "common/image.h"
 #include "gui/app/retouche/corrections.h"
 #include "gui/app/revue/revue_search.h"
+#include "gui/app/revue/revue_sources.h"
 
 G_BEGIN_DECLS
 
@@ -92,13 +93,24 @@ dt_app_search_end_t dt_app_search_photo(const dt_app_search_order_t *order,
  *  takes them. found stays FALSE for one that has no place to be copied from.
  *
  *  The photo is read again, and known replaced, if a module before the retouch
- *  has changed since. The history is that of the database, as above. */
+ *  has changed since. The history is that of the database, as above.
+ *
+ *  patches, that may be NULL: the same in the places of the picture, to draw
+ *  them. To free. */
 dt_app_search_end_t dt_app_search_sources(const dt_imgid_t imgid,
                                           dt_app_picture_t **known,
                                           dt_app_correction_t *corrections,
                                           const int count,
                                           const GList *others,
-                                          const dt_app_search_watch_t *watch);
+                                          const dt_app_search_watch_t *watch,
+                                          dt_app_patches_t **patches);
+
+/** before and after, as in dt_app_patch_draw() */
+void dt_app_picture_draw(const dt_app_picture_t *picture,
+                         const dt_app_patch_t *patch,
+                         const int size,
+                         uint32_t *before,
+                         uint32_t *after);
 
 /** the smallest score that is proposed */
 float dt_app_search_threshold(const dt_app_search_kind_t kind,

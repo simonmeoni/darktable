@@ -28,6 +28,7 @@ static void _free(dt_app_work_t *w)
   dt_app_picture_free(w->picture);
   for(int i = 0; i < w->count; i++) g_free(w->corrections[i].points);
   g_free(w->corrections);
+  dt_app_patches_free(w->patches);
   dt_app_corrections_free(w->others);
   if(w->free_data) w->free_data(w->data);
   g_free(w);
@@ -59,7 +60,8 @@ static int32_t _run(dt_job_t *job)
   if(!_step(w, 0.0f))
     w->end = DT_APP_SEARCH_STOPPED;
   else if(w->corrections)
-    w->end = dt_app_search_sources(w->order.imgid, &w->picture, w->corrections, w->count, w->others, &watch);
+    w->end = dt_app_search_sources(w->order.imgid, &w->picture, w->corrections, w->count, w->others, &watch,
+                                   &w->patches);
   else
     w->end = dt_app_search_photo(&w->order, &watch, &w->found, &w->picture);
   g_idle_add(_told, w);

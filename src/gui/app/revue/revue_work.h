@@ -36,6 +36,7 @@ typedef struct dt_app_work_t
   /** of the sources: with their own points */
   dt_app_correction_t *corrections;
   int count;
+  dt_app_patches_t *patches; // the same, to draw them
   GList *others;
   dt_hash_t stamp;
 

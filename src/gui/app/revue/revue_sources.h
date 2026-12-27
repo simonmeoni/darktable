@@ -52,6 +52,26 @@ gboolean dt_app_patches_find(const uint8_t *rgb,
                              const int others_count,
                              const dt_app_search_watch_t *watch);
 
+typedef struct dt_app_patches_t
+{
+  int count;
+  dt_app_patch_t *list;
+  float *points; // of all of them
+} dt_app_patches_t;
+void dt_app_patches_free(dt_app_patches_t *patches);
+
+/** what is around a patch, and what it becomes: size x size pixels each, as
+ *  cairo has them (RGB24). look: what each value becomes on screen. Close to
+ *  what the module gives, that does it with more precision. */
+void dt_app_patch_draw(const uint8_t *rgb,
+                       const int width,
+                       const int height,
+                       const dt_app_patch_t *patch,
+                       const uint8_t look[3][256],
+                       const int size,
+                       uint32_t *before,
+                       uint32_t *after);
+
 /** what each value of the picture becomes on screen, from count places of it, x
  *  and y in at, and what is seen there, 0 to 255 in seen. blur: how many pixels
  *  of the picture make one of the screen. TRUE when light becomes dark. */

@@ -73,6 +73,16 @@ void dt_app_picture_free(dt_app_picture_t *picture)
   g_free(picture);
 }
 
+void dt_app_picture_draw(const dt_app_picture_t *picture,
+                         const dt_app_patch_t *patch,
+                         const int size,
+                         uint32_t *before,
+                         uint32_t *after)
+{
+  dt_app_patch_draw(picture->bytes, picture->width, picture->height, patch, picture->look, size, before,
+                    after);
+}
+
 gboolean dt_app_picture_is_negative(const dt_app_picture_t *picture)
 {
   return picture->negative;
@@ -730,8 +740,10 @@ dt_app_search_end_t dt_app_search_sources(const dt_imgid_t imgid,
                                           dt_app_correction_t *corrections,
                                           const int count,
                                           const GList *others,
-                                          const dt_app_search_watch_t *watch)
+                                          const dt_app_search_watch_t *watch,
+                                          dt_app_patches_t **drawn)
 {
+  if(drawn) *drawn = NULL;
   _photo_t *p = _open_photo(imgid);
   if(!p) return DT_APP_SEARCH_UNREADABLE;
   dt_app_search_end_t end = DT_APP_SEARCH_DONE;
@@ -859,9 +871,17 @@ dt_app_search_end_t dt_app_search_sources(const dt_imgid_t imgid,
     }
   }
   g_free(all);
-  g_free(at);
   g_free(back);
-  g_free(patches);
+  if(drawn && end == DT_APP_SEARCH_DONE)
+  {
+    *drawn = g_new(dt_app_patches_t, 1);
+    **drawn = (dt_app_patches_t){ count, patches, at };
+  }
+  else
+  {
+    g_free(at);
+    g_free(patches);
+  }
   dt_dev_pixelpipe_cleanup(&pipe);
   _close_photo(p);
   return end;
