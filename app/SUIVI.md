@@ -121,6 +121,7 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 
 ## Décisions et blocages
 
+- Curseur Contraste : l'utilisateur garde la version actuelle, faite avec `colorbalancergb`, plutôt que `sigmoid` cité dans `TECHNIQUE.md` (27 décembre 2026, sur images de comparaison).
 - Nom de l'app : à trouver. « Retouche » est provisoire, dans le nom du fichier seulement. Le dossier de réglages, `darktable-retouche`, ne changera pas avec le nom.
 - Machines Mac de GitHub saturées le 26 décembre 2026 : « The job was not acquired by Runner ». Les passages sont relancés sans toucher au code.
 - Non corrigé : trois textes d'aide des préférences avancées citent encore `~/.config/darktable` et `.cache/darktable`. Les changer casserait leur traduction.
