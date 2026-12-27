@@ -1036,14 +1036,21 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   float least_change = FLT_MAX, full = 0.0f, softness = 0.0f;
   const float softs[] = { *soft, 0.5f * *soft, 0.0f };
   // with some room, but near what was asked for; a larger one also takes what
-  // was not clicked, and is only for what a smaller one cannot leave out
-  for(float room = 1.5f; room > 0.2f; room -= 0.2f)
+  // was not clicked, and is only for what a smaller one cannot leave out. Between
+  // two spots that are near, that is soon: on a reduced photo each has a faint
+  // skirt of some pixels, that a small area would have on its edge
+  gboolean crowded = FALSE;
+  for(size_t k = 0; k < size && under && !crowded; k++)
+    crowded = spots[k] > 0.0f && !clicked[k]
+              && hypotf((int)(k % width) - x, (int)(k / width) - y) < edge + 2.5f * margin;
+  const float most = crowded ? 2.5f : 1.5f, narrow = crowded ? 1.25f : 0.5f;
+  for(float room = most; room > 0.2f; room -= 0.2f)
     for(int s = 0; s < G_N_ELEMENTS(softs); s++)
-      for(int i = -28; i <= 16; i++)
+      for(int i = -28; i <= 18; i++)
       {
         const float e = edge * powf(1.035f, i), f = MAX(1.0f, e / (1.0f + softs[s]));
         const float change = logf(e / edge) * (i > 0 ? 2.0f : -1.0f) + 0.05f * s
-                             + 0.5f * (1.5f - room);
+                             + narrow * (most - room);
         if(change >= least_change
            || _on_edge(spots, clicked, width, height, x, y, f, e, room * margin) > 0.0f)
           continue;
