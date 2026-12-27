@@ -85,8 +85,8 @@ typedef struct dt_app_copy_t
 dt_app_copy_status_t dt_app_copy_photo(dt_app_copy_t *copy,
                                        const char *source);
 
-/** erases what an earlier run, killed while it wrote, left in these folders.
- *  Only files that the journal knows. */
+/** erases what an earlier run, killed while it wrote, left in any folder.
+ *  Only files that the journal knows; folders are not needed. */
 void dt_app_copy_clean(dt_app_copy_t *copy);
 
 /** what it leaves in copy; the struct itself belongs to the caller */

@@ -597,6 +597,19 @@ static void _test_compare(void **state)
   g_free(source);
 }
 
+static void _test_link_is_no_copy(void **state)
+{
+  char *source = _file(_card, "a.raw", "a"), *link = g_build_filename(_library, "a.raw", NULL);
+  assert_int_equal(symlink(source, link), 0);
+  assert_int_equal(dt_app_copy_bytes(source, _library), 1);
+  assert_int_equal(dt_app_copy_photo(&_copy, source), DT_APP_COPY_DONE);
+  assert_false(_copy.found[0]);
+  assert_string_not_equal(_copy.paths[0], link);
+  assert_false(g_file_test(_copy.paths[0], G_FILE_TEST_IS_SYMLINK));
+  g_free(link);
+  g_free(source);
+}
+
 static void _test_leftovers(void **state)
 {
   char *journal = g_build_filename(_top, "journal", NULL);
@@ -605,11 +618,21 @@ static void _test_leftovers(void **state)
   char *photo = _file(_library, "c.raw", "photo");
   char *elsewhere = _file(_card, ".d.raw.0123456789abcdef.import", "not now");
   char *lines[] = { ours, photo, elsewhere, "/nowhere/.e.import" };
+  // names that were being taken: one still empty, one that is the photo now
+  char *empty = _file(_second, "g.raw", ""), *whole = _file(_second, "h.raw", "photo");
+  char *not_ours = _file(_second, "i.raw", "");
   GString *text = g_string_new("not a path\n");
   for(int i = 0; i < 4; i++)
   {
     char *uri = g_filename_to_uri(lines[i], NULL, NULL);
     g_string_append_printf(text, "%s\n", uri);
+    g_free(uri);
+  }
+  char *taken[] = { empty, whole };
+  for(int i = 0; i < 2; i++)
+  {
+    char *uri = g_filename_to_uri(taken[i], NULL, NULL);
+    g_string_append_printf(text, "vide %s\n", uri);
     g_free(uri);
   }
   assert_true(g_file_set_contents(journal, text->str, -1, NULL));
@@ -620,15 +643,22 @@ static void _test_leftovers(void **state)
   assert_false(g_file_test(ours, G_FILE_TEST_EXISTS));
   assert_true(g_file_test(theirs, G_FILE_TEST_EXISTS));
   assert_true(g_file_test(photo, G_FILE_TEST_EXISTS));
-  assert_true(g_file_test(elsewhere, G_FILE_TEST_EXISTS));
+  // whatever folder the import goes to
+  assert_false(g_file_test(elsewhere, G_FILE_TEST_EXISTS));
+  assert_false(g_file_test(empty, G_FILE_TEST_EXISTS));
+  assert_true(g_file_test(whole, G_FILE_TEST_EXISTS));
+  assert_true(g_file_test(not_ours, G_FILE_TEST_EXISTS));
 
-  // what is in another folder waits for an import there, whatever comes between
-  char *source = _file(_card, "f.raw", "f");
+  // a disk that is not there may come back: its line is kept
+  char *source = _file(_card, "f.raw", "f"), *left = NULL;
   assert_int_equal(dt_app_copy_photo(&_copy, source), DT_APP_COPY_DONE);
   dt_app_copy_clear(&_copy);
-  _copy.folders[0] = _card;
-  dt_app_copy_clean(&_copy);
-  assert_false(g_file_test(elsewhere, G_FILE_TEST_EXISTS));
+  assert_true(g_file_get_contents(journal, &left, NULL, NULL));
+  assert_string_equal(left, "file:///nowhere/.e.import\n");
+  g_free(left);
+  g_free(not_ours);
+  g_free(whole);
+  g_free(empty);
   g_free(source);
   g_free(elsewhere);
   g_free(photo);
@@ -647,7 +677,8 @@ int main(int argc, char *argv[])
     TEST(_test_folder_refuses), TEST(_test_wrong_bytes_are_seen), TEST(_test_card_taken_out),
     TEST(_test_source_cut_while_read), TEST(_test_unreadable), TEST(_test_stop),
     TEST(_test_progress), TEST(_test_bytes), TEST(_test_is_inside), TEST(_test_size_text),
-    TEST(_test_compare), TEST(_test_leftovers),
+    TEST(_test_compare), TEST(_test_link_is_no_copy),
+    TEST(_test_leftovers),
   };
 #undef TEST
   return cmocka_run_group_tests(tests, NULL, NULL);
