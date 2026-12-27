@@ -244,12 +244,35 @@ static int _times_in_history(const dt_iop_module_t *module,
   return times;
 }
 
+// a tone mapper has a contrast of its own, not zero as it comes: only another
+// value than its default counts
+static gboolean _tone_mapped_by_hand(void)
+{
+  static const char *const mappers[][2] = { { "sigmoid", "middle_grey_contrast" },
+                                            { "filmicrgb", "contrast" },
+                                            { "agx", "curve_contrast_around_pivot" } };
+  for(const GList *l = darktable.develop->iop; l; l = g_list_next(l))
+  {
+    const dt_iop_module_t *module = l->data;
+    if(!module->enabled) continue;
+    for(int i = 0; i < G_N_ELEMENTS(mappers); i++)
+    {
+      if(!dt_iop_module_is(module, mappers[i][0])) continue;
+      const float *contrast = module->so->get_p(module->params, mappers[i][1]);
+      const float *usual = module->so->get_p(module->default_params, mappers[i][1]);
+      if(contrast && usual && fabsf(*contrast - *usual) > 1e-4f) return TRUE;
+    }
+  }
+  return FALSE;
+}
+
 // does an instance that is not ours do what this part does?
 static gboolean _done_elsewhere(const dt_app_part_t part,
                                 const dt_app_camera_t *camera)
 {
   const dt_app_part_info_t *info = dt_app_part_info(part);
   if(!info->name) return FALSE;
+  if(part == DT_APP_PART_CONTRAST && _tone_mapped_by_hand()) return TRUE;
   dt_app_settings_t neutral;
   dt_app_settings_neutral(&neutral, camera);
   for(const GList *l = darktable.develop->iop; l; l = g_list_next(l))
