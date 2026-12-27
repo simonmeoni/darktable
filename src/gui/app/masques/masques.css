@@ -1,0 +1,36 @@
+#app .app-masques .app-masques-choix
+{
+  padding: 5px 9px;
+}
+
+#app .app-masques .app-masques-coupe .app-masques-choix
+{
+  opacity: 0.55;
+}
+
+/* the name is a title that one may type in */
+#app .app-masques #app-masques-nom
+{
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  padding: 2px 4px;
+  font-size: 14px;
+}
+
+#app .app-masques #app-masques-nom:focus
+{
+  border-color: @app_muted;
+}
+
+/* three words in the width of the panel */
+#app .app-masques #app-masques-outils .app-button
+{
+  padding-left: 0;
+  padding-right: 0;
+}
+
+#app .app-masques #app-masques-outils .app-button label
+{
+  font-size: 11px;
+}
