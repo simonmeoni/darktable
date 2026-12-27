@@ -43,6 +43,7 @@ struct _DtAppSlider
 
   double gesture_start;
   double press_x;
+  gboolean moved;   // the drag has left its start
   gboolean reset;   // this press was the second one: back to the default value
   gboolean in_gesture;
 };
@@ -180,6 +181,7 @@ static void _drag_begin(GtkGestureDrag *gesture,
   // the panel under the rail must not scroll with the same gesture
   dt_gui_claim(gesture);
   s->press_x = x;
+  s->moved = FALSE;
   _gesture_begin(s);
   // the two gestures of the rail come in no given order
   if(s->reset) return;
@@ -193,7 +195,9 @@ static void _drag_update(GtkGestureDrag *gesture,
                          const double dy,
                          DtAppSlider *s)
 {
-  if(dx != 0.0 && !s->reset) _change_to_x(s, s->press_x + dx);
+  if(s->reset || (dx == 0.0 && !s->moved)) return;
+  s->moved = TRUE;
+  _change_to_x(s, s->press_x + dx);
 }
 
 static void _drag_end(GtkGestureDrag *gesture,

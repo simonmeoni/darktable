@@ -90,6 +90,26 @@ def test_slider_typing(app, check):
     app.key("Escape")
 
 
+def test_slider_there_and_back(app, check):
+    """a drag that comes back to its start gives the value of its start"""
+    x, y, width, height = app.where("app-essai-slider")
+    at = x + width // 3, y + height - 10
+    app.move(*at)
+    app.xdotool("mousedown", 1)
+    app.send("sleep 0.2")
+    first = app.send("text app-essai-slider")
+    app.move(at[0] + 40, at[1])
+    app.send("sleep 0.2")
+    away = app.send("text app-essai-slider")
+    app.move(*at)
+    app.send("sleep 0.2")
+    back = app.send("text app-essai-slider")
+    app.xdotool("mouseup", 1)
+    app.send("sleep 0.2")
+    check("the value follows", away != first, (first, away))
+    check.equal("and comes back", back, first)
+
+
 def test_mouse(app, check):
     _events(app)
     vx, vy, x, y = _place(app, 0.4, 0.5)
