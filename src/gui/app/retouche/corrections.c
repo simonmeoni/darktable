@@ -355,12 +355,20 @@ static void _write_points(dt_masks_form_t *form,
   form->points = g_list_reverse(form->points);
 }
 
+// a name given in darktable is not
+static gboolean _named_by_app(const dt_masks_form_t *form)
+{
+  for(int i = 0; i < G_N_ELEMENTS(_names); i++)
+    if(g_str_has_prefix(form->name, _names[i])) return TRUE;
+  return !form->name[0];
+}
+
 static void _write_name(const dt_develop_t *dev,
                         dt_masks_form_t *form,
                         const dt_app_correction_tool_t tool)
 {
   const char *name = _names[tool];
-  if(g_str_has_prefix(form->name, name)) return;
+  if(g_str_has_prefix(form->name, name) || !_named_by_app(form)) return;
   int most = 0;
   const size_t length = strlen(name);
   for(const GList *l = dev->forms; l; l = g_list_next(l))
@@ -903,7 +911,13 @@ gboolean dt_app_correction_change(const dt_app_correction_t *c)
   if(!dev || c->count < 1) return FALSE;
   dt_app_correction_t *there = dt_app_correction_get(c->id);
   if(!there) return FALSE;
+  // both heal alike, only the name tells them apart: that of darktable is kept,
+  // and a step that changes nothing is not made
+  const dt_masks_form_t *form = dt_masks_get_from_id(dev, c->id);
+  const gboolean nothing =
+    c->tool == DT_APP_ERASE && there->tool == DT_APP_HEAL && form && !_named_by_app(form);
   dt_app_correction_free(there);
+  if(nothing) return TRUE;
   dt_app_corrections_begin();
   _record(dev);
   _lock(dev);

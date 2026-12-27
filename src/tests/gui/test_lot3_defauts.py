@@ -373,3 +373,22 @@ def test_a_shape_of_darktable_keeps_what_it_has(app, check):
           max(ratios) - min(ratios) < 1e-4 and abs(ratios[0] - 1) > 0.05, ratios)
     check.equal("the rest to the byte", [n[:6] + n[8:] for n in new], [o[:6] + o[8:] for o in old])
     check.equal("its name", name, "mon pinceau")
+
+    _click(app, .3 * WIDTH, .2 * HEIGHT)
+    _settle(app)
+    name, after, _ = change("app-retouche-tiles", 5 / 6)
+    check.equal("cloned now", _retouche(app)["corrections"][0]["tool"], 2)
+    check.equal("another tool keeps the name", name, "mon pinceau")
+
+    # effacer and corriger differ by the name alone
+    _click(app, .3 * WIDTH, .2 * HEIGHT)
+    _settle(app)
+    x, y, w, h = app.where("app-retouche-tiles")
+    app.click(x + w // 2, y + h // 2)
+    _settle(app)
+    check.equal("heals again", _retouche(app)["corrections"][0]["tool"], 1)
+    check("still chosen", _retouche(app)["chosen"] > 0)
+    before = _hash(app)
+    app.click(x + w // 6, y + h // 2)
+    _settle(app)
+    check.equal("no empty step", _hash(app), before)
