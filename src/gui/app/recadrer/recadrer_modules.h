@@ -51,6 +51,9 @@ enum
 
 gboolean dt_app_geometry_read(dt_app_geometry_t *g);
 
+/** the aspect again, once the pipe knows the size of the photo */
+void dt_app_geometry_measure(dt_app_geometry_t *g);
+
 /** seen in a mirror or not? */
 gboolean dt_app_geometry_is_mirrored(const dt_app_geometry_t *g);
 

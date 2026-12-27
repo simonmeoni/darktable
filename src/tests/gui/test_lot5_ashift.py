@@ -3,6 +3,7 @@
 import base64
 import os
 import re
+import shutil
 import struct
 import sys
 import zlib
@@ -115,6 +116,74 @@ def test_a_square_stays_square(app, check):
     height, width, _ = _export(app, "carre").shape
     check("still a square", abs(width / height - 1) < 0.01, (width, height))
     check.equal("the format stays", _state(app)["format"], 3)
+
+
+def test_the_frame_comes_back(app, check):
+    # an angle that the slider can give again
+    _set(app, rotation=-2)
+    # and the box that goes with it, not the one of the test
+    _type(app, "redresser", 3)
+    _type(app, "redresser", 2)
+    app.click_on("app-recadrer-format-3")
+    app.send("sleep 0.7")
+    app.send("ready")
+    # a frame that is not the biggest one, held at its corner
+    x, y, width, height = app.state()["shown"]
+    f = _state(app)
+    corner = [round(x + (f["x"] + f["w"]) * width), round(y + (f["y"] + f["h"]) * height)]
+    app.drag(*corner, corner[0] - 60, corner[1] - 60, steps=8)
+    app.send("sleep 0.7")
+
+    def frame():
+        state = _state(app)
+        return [state[k] for k in "xywh"]
+
+    chosen = frame()
+    check("a smaller frame", chosen[2] < f["w"] - 0.02, (chosen, f["w"]))
+    for angle in (9, -12, 2):
+        _type(app, "redresser", angle)
+        photo = _export(app, "va").shape
+        check("still a square", abs(photo[1] / photo[0] - 1) < 0.01, photo)
+    check("the same frame again", np.allclose(frame(), chosen, atol=1e-5), (chosen, frame()))
+    x, y, width, height = app.where("app-recadrer-redresser")
+    y += height - 10
+    at = [round(x + 7 + (v + 15) / 30 * (width - 14)) for v in (2, 12)]
+    app.xdotool("mousemove", at[0], y, "mousedown", 1)
+    for turn in range(3):
+        for i in (*range(0, 21), *range(20, -1, -1)):
+            app.xdotool("mousemove", at[0] + (at[1] - at[0]) * i // 20, y)
+            app.send("sleep 0.02")
+    app.xdotool("mouseup", 1)
+    app.send("sleep 0.7")
+    app.send("ready")
+    check("and under one hand", np.allclose(frame(), chosen, atol=1e-5), (chosen, frame()))
+
+
+def test_the_next_photo_with_the_tool_open(app, check):
+    # its size is asked before its first computation
+    app.quit()
+    shutil.copy(os.path.join(app.photos, "a_raw.cr2"), os.path.join(app.photos, "b_raw.cr2"))
+    app.start()
+    app.send("show photo")
+    app.send("ready")
+    for key in ("Right", "Left"):
+        app.key(key)
+        app.send("sleep 0.8")
+        app.send("ready")
+    for name, values in (("off", {"cropmode": OFF, "cl": 0, "cr": 1, "ct": 0, "cb": 1}),
+                         ("largest", {}),
+                         ("lens", {"mode": 1, "orthocorr": 60, "aspect": 1.3}),
+                         ("original", {"mode": 1, "aspect": 0.8, "cropmode": ORIGINAL})):
+        _set(app, **values)
+        for key in ("Right", "Left"):
+            app.key(key)
+            app.send("sleep 0.8")
+            app.send("ready")
+        app.click_on("app-recadrer-format-3")
+        app.send("sleep 0.7")
+        app.send("ready")
+        height, width, _ = _export(app, "suivante").shape
+        check("%s: 1:1 is a square" % name, abs(width / height - 1) < 0.01, (width, height))
 
 
 def test_all_at_zero(app, check):

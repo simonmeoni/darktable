@@ -123,6 +123,25 @@ static void _drags(void **state)
   }
 }
 
+static void _fitted(void **state)
+{
+  // the biggest stays the biggest, a smaller one as small, both in the photo
+  dt_app_frame_t f = dt_app_frame_biggest(1.0 / 1.5);
+  dt_app_frame_t g = dt_app_frame_fitted(&f, 1.0 / 1.2), best = dt_app_frame_biggest(1.0 / 1.2);
+  NEAR(g.x, best.x);
+  NEAR(g.y, best.y);
+  NEAR(g.w, best.w);
+  NEAR(g.h, best.h);
+  f = (dt_app_frame_t){ 0.6, 0.0, 0.4, 0.6 };
+  for(double ratio = 0.3; ratio < 3.0; ratio += 0.1)
+  {
+    g = dt_app_frame_fitted(&f, ratio);
+    assert_true(_inside(&g));
+    NEAR(g.w / g.h, ratio);
+    NEAR(MAX(g.w, g.h), 0.6);
+  }
+}
+
 static void _tilt_and_back(void **state)
 {
   const dt_app_tilt_t t = { 3.4, 20.0, -35.0 };
@@ -230,6 +249,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_grips),
     cmocka_unit_test(_drags),
     cmocka_unit_test(_tilt_and_back),
+    cmocka_unit_test(_fitted),
     cmocka_unit_test(_box),
     cmocka_unit_test(_other_boxes),
   };

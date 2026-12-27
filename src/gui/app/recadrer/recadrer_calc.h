@@ -108,6 +108,11 @@ dt_app_frame_t dt_app_frame_drag(const dt_app_frame_t *start,
                                  const double dy,
                                  const double ratio);
 
+/** the frame once the photo has other proportions: of the new ratio, as big in
+ *  the photo as it was, and as near as can be to where it was */
+dt_app_frame_t dt_app_frame_fitted(const dt_app_frame_t *f,
+                                   const double ratio);
+
 dt_app_frame_t dt_app_frame_mirrored(const dt_app_frame_t *f);
 
 gboolean dt_app_frame_is_whole(const dt_app_frame_t *f);

@@ -39,6 +39,10 @@ static struct
   __typeof__(((dt_iop_module_t *)0)->mouse_moved) mouse_moved;
   __typeof__(((dt_iop_module_t *)0)->button_pressed) button_pressed;
   __typeof__(((dt_iop_module_t *)0)->button_released) button_released;
+
+  dt_imgid_t chosen_imgid;
+  dt_app_frame_t chosen, fitted; // by the person, and the last one made from it
+  double chosen_aspect;
 } _m;
 
 static const char *const _ops[] = { "ashift", "flip", "crop" };
@@ -118,13 +122,33 @@ static void _size_before(dt_iop_module_t *module,
   *height = MAX(1, dev->image_storage.p_height);
 }
 
-// the box of ashift keeps the proportions, so they are known before the pipe
-// has run again
+// of what the frame is cut in. From the parameters: the pipe of a photo that
+// has just come knows no size yet
 static double _aspect(const dt_app_geometry_t *g)
 {
+  dt_iop_module_t *ashift = dt_app_module("ashift");
   double width, height;
-  _size_before(dt_app_module("ashift"), &width, &height);
-  return g->orientation & ORIENTATION_SWAP_XY ? height / width : width / height;
+  _size_before(ashift, &width, &height);
+  double aspect = width / height;
+  if(g->warped)
+  {
+    const void *p = ashift->params;
+    dt_app_warp_t w = _warp(ashift, p);
+    w.cut = DT_APP_CUT_NONE;
+    double box[4];
+    aspect = dt_app_warp_box(width, height, &w, box);
+    // the box in place, that may be of another tool
+    const double across = _get_float(ashift, p, "cr") - _get_float(ashift, p, "cl");
+    const double down = _get_float(ashift, p, "cb") - _get_float(ashift, p, "ct");
+    if(across > 0.0 && down > 0.0) aspect *= across / down;
+  }
+  return g->orientation & ORIENTATION_SWAP_XY ? 1.0 / aspect : aspect;
+}
+
+void dt_app_geometry_measure(dt_app_geometry_t *g)
+{
+  if(dt_app_module("ashift") && g->imgid == darktable.develop->image_storage.id)
+    g->aspect = _aspect(g);
 }
 
 /* ---- read ---- */
@@ -140,7 +164,6 @@ gboolean dt_app_geometry_read(dt_app_geometry_t *g)
   const int orientation = _get_int(flip, flip->params, "orientation");
   g->orientation = !flip->enabled ? ORIENTATION_NONE
                    : orientation == ORIENTATION_NULL ? g->straight : orientation;
-  g->aspect = _aspect(g);
 
   if(ashift->enabled)
   {
@@ -151,11 +174,8 @@ gboolean dt_app_geometry_read(dt_app_geometry_t *g)
     g->elsewhere = _get_int(ashift, p, "mode") != 0 || w.shear != 0.0f
       || w.cut != DT_APP_CUT_PROPORTIONS || fabs(g->tilt.angle) > 15.0
       || fabs(g->tilt.vertical) > 100.0 || fabs(g->tilt.horizontal) > 100.0;
-    // its box may have other proportions than ours
-    double width, height;
-    _size_before(crop, &width, &height);
-    if(w.cut != DT_APP_CUT_PROPORTIONS) g->aspect = width / height;
   }
+  g->aspect = _aspect(g);
 
   g->frame = dt_app_frame_biggest(0.0);
   if(crop->enabled)
@@ -288,6 +308,33 @@ static gboolean _write_frame(const dt_app_geometry_t *g)
                 g->format != DT_APP_FORMAT_FREE || !dt_app_frame_is_whole(&g->frame), 2);
 }
 
+static gboolean _same_frame(const dt_app_frame_t *a,
+                            const dt_app_frame_t *b)
+{
+  // the module keeps them in floats
+  return fabs(a->x - b->x) < 1e-5 && fabs(a->y - b->y) < 1e-5 && fabs(a->w - b->w) < 1e-5
+         && fabs(a->h - b->h) < 1e-5;
+}
+
+// always from the frame that the person chose: from the last one, a tilt that
+// goes and comes back would not give it again
+static gboolean _fit_frame(dt_app_geometry_t *g,
+                           const double aspect)
+{
+  if(g->imgid != _m.chosen_imgid || !_same_frame(&g->frame, &_m.fitted))
+  {
+    _m.chosen_imgid = g->imgid;
+    _m.chosen = g->frame;
+    _m.chosen_aspect = aspect;
+  }
+  const double ratio = dt_app_format_ratio(g->format, g->turned, g->aspect);
+  _m.fitted = fabs(g->aspect - _m.chosen_aspect) < 1e-3 * g->aspect
+                ? _m.chosen : dt_app_frame_fitted(&_m.chosen, ratio);
+  if(_same_frame(&g->frame, &_m.fitted)) return FALSE;
+  g->frame = _m.fitted;
+  return TRUE;
+}
+
 gboolean dt_app_geometry_write(dt_app_geometry_t *g,
                                guint32 what)
 {
@@ -300,12 +347,7 @@ gboolean dt_app_geometry_write(dt_app_geometry_t *g,
   {
     const double aspect = g->aspect;
     changed |= _write_tilt(g);
-    if(g->format != DT_APP_FORMAT_FREE && fabs(g->aspect - aspect) > 1e-3 * aspect)
-    {
-      const double ratio = dt_app_format_ratio(g->format, g->turned, g->aspect);
-      g->frame = dt_app_frame_drag(&g->frame, DT_APP_GRIP_RIGHT, 0.0, 0.0, ratio);
-      what |= DT_APP_GEOMETRY_FRAME;
-    }
+    if(g->format != DT_APP_FORMAT_FREE && _fit_frame(g, aspect)) what |= DT_APP_GEOMETRY_FRAME;
   }
   if(what & DT_APP_GEOMETRY_FRAME) changed |= _write_frame(g);
   return changed;

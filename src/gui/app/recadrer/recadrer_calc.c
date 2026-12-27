@@ -157,6 +157,16 @@ dt_app_frame_t dt_app_frame_drag(const dt_app_frame_t *start,
   return f;
 }
 
+dt_app_frame_t dt_app_frame_fitted(const dt_app_frame_t *f,
+                                   const double ratio)
+{
+  const dt_app_frame_t best = dt_app_frame_biggest(ratio);
+  const double size = MAX(MAX(f->w, f->h), DT_APP_FRAME_MIN / MIN(best.w, best.h));
+  const double w = MIN(best.w * size, 1.0), h = MIN(best.h * size, 1.0);
+  return (dt_app_frame_t){ CLAMP(f->x + (f->w - w) / 2.0, 0.0, 1.0 - w),
+                           CLAMP(f->y + (f->h - h) / 2.0, 0.0, 1.0 - h), w, h };
+}
+
 dt_app_frame_t dt_app_frame_mirrored(const dt_app_frame_t *f)
 {
   return (dt_app_frame_t){ MAX(0.0, 1.0 - f->x - f->w), f->y, f->w, f->h };

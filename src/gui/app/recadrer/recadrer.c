@@ -146,6 +146,7 @@ static void _computed(gpointer instance,
 {
   _r.asked = 0;
   if(_r.late && _r.loaded) _write(DT_APP_GEOMETRY_TILT);
+  else if(_r.loaded && !_r.held) dt_app_geometry_measure(&_r.g);
   if(_r.open) dt_app_canvas_redraw();
 }
 
