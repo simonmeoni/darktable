@@ -52,7 +52,6 @@ enum
    around what is asked of it, its corner falls where the blocks of the filters
    begin, and what depends on the whole picture is known before the spots are
    measured. */
-#define TILE_SIZE 12000000
 #define TILE_MARGIN 120 // what a pixel depends on, and the size of all the blocks
 #define TILE_BELOW 720  // for the spots that begin in a tile
 
@@ -1014,14 +1013,6 @@ dt_app_defects_t *dt_app_search_scan_tiled(const uint8_t *rgb,
   if(done) return dt_app_defects_new(found);
   dt_app_defects_clear(found);
   return NULL;
-}
-
-dt_app_defects_t *dt_app_search_scan(const uint8_t *rgb,
-                                     const int width,
-                                     const int height,
-                                     const dt_app_search_watch_t *watch)
-{
-  return dt_app_search_scan_tiled(rgb, width, height, TILE_SIZE, watch);
 }
 
 // clang-format off

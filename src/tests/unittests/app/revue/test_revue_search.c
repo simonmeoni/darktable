@@ -290,7 +290,7 @@ static dt_app_defects_t *_search_film(const dt_app_search_watch_t *watch)
 {
   for(int i = 0; i < FW * FH; i++)
     _rgb[3 * i] = _rgb[3 * i + 1] = _rgb[3 * i + 2] = CLAMP(_film[i], 0.0f, 255.0f);
-  return dt_app_search_scan(_rgb, FW, FH, watch);
+  return dt_app_search_scan_tiled(_rgb, FW, FH, 12000000, watch);
 }
 
 static int _shown(const dt_app_defects_t *d, const float sensitivity)
@@ -556,6 +556,31 @@ static void _test_strokes_of_a_few_pixels(void **state)
   }
 }
 
+// larger than the ground the search looks at: only seen in the picture made
+// smaller, and once
+static void _test_large(void **state)
+{
+  _new_film(6.0);
+  const int places[3][3] = { { 200, 150, 2 }, { 420, 300, 6 }, { 640, 200, 9 } };
+  for(int i = 0; i < 3; i++) _add_speck(places[i][0], places[i][1], places[i][2], 90.0);
+  dt_app_defects_free(_search_film(NULL));
+  dt_app_defects_t *d = dt_app_search_scan(_rgb, FW, FH, NULL);
+  assert_non_null(d);
+  const int count = dt_app_defects_above(d, dt_app_search_scan_threshold(0.5f));
+  for(int i = 0; i < 3; i++)
+  {
+    int near = 0;
+    for(int k = 0; k < count; k++)
+      if(hypotf(d->list[k].x - places[i][0], d->list[k].y - places[i][1]) < places[i][2] + 3)
+      {
+        near++;
+        assert_true(d->list[k].cover >= places[i][2] - 1.0f && d->list[k].cover < 1.8f * places[i][2] + 3.0f);
+      }
+    assert_int_equal(near, 1);
+  }
+  dt_app_defects_free(d);
+}
+
 int main(int argc, char *argv[])
 {
   darktable.num_openmp_threads = 4;
@@ -570,6 +595,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_hair),
     cmocka_unit_test(_test_hairs_that_are_not_simple),
     cmocka_unit_test(_test_tiles),
+    cmocka_unit_test(_test_large),
     cmocka_unit_test(_test_scratch),
     cmocka_unit_test(_test_not_defects),
     cmocka_unit_test(_test_sensitivity),
