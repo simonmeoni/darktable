@@ -910,17 +910,20 @@ static void _spots(const float *light,
   for(size_t k = 0; k < size; k++) spots[k] = fabsf(light[k] - spots[k]);
 }
 
-// what of the spots is on the edge, or of the clicked one outside
-static float _on_edge(const float *spots,
-                      const uint8_t *clicked,
-                      const int width,
-                      const int height,
-                      const float x,
-                      const float y,
-                      const float full,
-                      const float edge,
-                      const float margin,
-                      const float room)
+// a pixel of a spot
+typedef struct _spot_t
+{
+  float away; // from the place clicked
+  gboolean clicked;
+} _spot_t;
+
+// a spot is on the edge, or the clicked one is not all inside
+static gboolean _on_edge(const _spot_t *of,
+                         const int count,
+                         const float full,
+                         const float edge,
+                         const float margin,
+                         const float room)
 {
   // the heal reads its border just inside the edge: the spots around may be
   // nearer to it than the clicked one. Never under it: once exported at its
@@ -928,16 +931,9 @@ static float _on_edge(const float *spots,
   const float shift = 0.675f * margin;
   const float inside = full - shift - 1.225f * room;
   const float outside = edge + MAX(0.25f * margin, 1.225f * room - shift);
-  float sum = 0.0f;
-  for(int j = 0; j < height; j++)
-    for(int i = 0; i < width; i++)
-    {
-      const size_t k = (size_t)j * width + i;
-      if(spots[k] <= 0.0f) continue;
-      const float d = hypotf(i - x, j - y);
-      if(d > inside && (d < outside || clicked[k])) sum += spots[k];
-    }
-  return sum;
+  for(int k = 0; k < count; k++)
+    if(of[k].away > inside && (of[k].away < outside || of[k].clicked)) return TRUE;
+  return FALSE;
 }
 
 // marks the spot that start is a part of; middle, if not NULL: the middle of it
@@ -1028,7 +1024,8 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   float *others = calloc(size, sizeof(float));
   uint8_t *clicked = calloc(size, 1), *seen = malloc(size);
   int *todo = malloc(sizeof(int) * size);
-  if(!light || !work || !spots || !sorted || !row || !own || !faint || !others || !clicked || !seen || !todo)
+  _spot_t *of = malloc(sizeof(_spot_t) * size);
+  if(!of || !light || !work || !spots || !sorted || !row || !own || !faint || !others || !clicked || !seen || !todo)
     goto end;
 
   float mean = 0.0f;
@@ -1110,14 +1107,18 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   for(size_t k = 0; k < size && around < OTHERS; k++)
     if(spots[k] > 0.0f && !seen[k])
       _grow(spots, seen, todo, width, height, k, middles + 2 * around++);
-  if(_on_edge(spots, clicked, width, height, x, y, *radius, edge, margin, margin) <= 0.0f)
-    goto end;
+  float own_reach = 0.0f;
+  int pixels = 0;
+  for(size_t k = 0; k < size; k++)
+    if(spots[k] > 0.0f)
+    {
+      const float away = hypotf((int)(k % width) - x, (int)(k / width) - y);
+      if(clicked[k]) own_reach = MAX(own_reach, away);
+      of[pixels++] = (_spot_t){ away, clicked[k] };
+    }
+  if(!_on_edge(of, pixels, *radius, edge, margin, margin)) goto end;
   // what is not under the click stays, unless the middle of it is in the area
   // asked for: a click only removes what its ring shows
-  float own_reach = 0.0f;
-  for(size_t k = 0; k < size; k++)
-    if(clicked[k])
-      own_reach = MAX(own_reach, hypotf((int)(k % width) - x, (int)(k / width) - y));
   const float largest = MAX(1.3f * *radius, own_reach + 1.5f * margin);
   float least_change = FLT_MAX, full = 0.0f, softness = 0.0f;
   const float softs[] = { *soft, 0.5f * *soft, 0.0f };
@@ -1135,8 +1136,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
                              + 0.5f * (most - room) + 3.0f * MAX(0.0f, leak - 0.02f)
                              + (room < none ? 10.0f : 0.0f);
         if(change >= least_change || _takes(middles, around, x, y, *radius, f)
-           || (room >= none
-               && _on_edge(spots, clicked, width, height, x, y, f, e, margin, room * margin) > 0.0f))
+           || (room >= none && _on_edge(of, pixels, f, e, margin, room * margin)))
           continue;
         least_change = change;
         full = f;
@@ -1150,6 +1150,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   }
 
 end:
+  free(of);
   free(light);
   free(work);
   free(spots);
