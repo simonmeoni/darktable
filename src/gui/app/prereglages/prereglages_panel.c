@@ -282,7 +282,7 @@ GtkWidget *dt_app_presets_panel_build(void)
   _s.name = dt_app_text_new("", DT_APP_TEXT_SECTION);
   gtk_label_set_line_wrap_mode(GTK_LABEL(_s.name), PANGO_WRAP_WORD_CHAR);
   gtk_widget_set_name(_s.name, "app-preset-name");
-  _s.amount = dt_app_slider_new("Intensité", 0, 200, 1, 100, 0, FALSE, " %");
+  _s.amount = dt_app_slider_new("Intensité", 0, 200, 1, 100, 0, FALSE, "%");
   gtk_widget_set_name(_s.amount, "app-preset-amount");
   g_signal_connect(_s.amount, "value-changed", G_CALLBACK(_amount_changed), NULL);
   g_signal_connect(_s.amount, "value-committed", G_CALLBACK(_amount_done), NULL);

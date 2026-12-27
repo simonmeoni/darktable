@@ -172,7 +172,77 @@ def test_replace(app, check):
     check("then the photo", shown(app, "r3") == before)
 
 
+def test_over_settings(app, check):
+    """on a photo that is not neutral, one of its sections being hidden"""
+    def values():
+        return app.state()["tools"]["reglages"]["reglages"]["values"]
+
+    def settled():
+        app.send("ready")
+        app.send("sleep 0.3")
+        return values()
+    app.send("tool reglages")
+    app.send("ready")
+    for change in ("exp 0.5", "sat 20", "vib -10", "gra 25"):
+        app.send("reglages-set " + change)
+    app.send("reglages-save")
+    app.send("ready")
+    x, y, width, height = app.where("app-reglages-couleur")
+    app.click(x + width - 23, y + 20)
+    app.send("sleep 0.5")
+    base = settled()
+    before = shown(app, "s0")
+    history = app.state()["history_hash"]
+    check("they are set", (base["exp"], base["sat"], base["gra"]) == (0.5, 20, 25), base)
+    app.send("tool prereglages")
+    app.send("sleep 0.5")
+    # contrast, highlights, shadows, vibrance, saturation...: not the grain
+    choose(app, row(app, "Lumière douce"))
+    after = settled()
+    check("only what the preset holds has changed", after["gra"] == 25 and after["con"] == -12
+          and after["exp"] != 0.5, after)
+    bring(app, "app-preset-amount")
+    x, y, width, height = app.where("app-preset-amount")
+    app.drag(x + width // 2, y + height - 10, x + 3, y + height - 10, steps=12)
+    check("0 is the photo before", presets(app)["amount"] == 0 and shown(app, "s1") == before,
+          presets(app)["amount"])
+    app.key("ctrl+z")
+    app.key("ctrl+z")
+    check("undone: the settings and the history", settled() == base
+          and app.state()["history_hash"] == history, (history, app.state()["history_hash"]))
+    # see test_replace: the pipe may round in another way, never by more than 1
+    off = max(abs(a - b) for p, q in zip(shown(app, "s2"), before) for a, b in zip(p, q))
+    check("and the photo, to 1/255", off <= 1, off)
+
+    choose(app, row(app, "Lumière douce"))
+    app.send("tool reglages")
+    app.send("ready")
+    app.send("reglages-set gra 40")
+    app.send("reglages-save")
+    app.send("tool prereglages")
+    app.send("ready")
+    bring(app, "app-preset-remove")
+    app.click_on("app-preset-remove")
+    now = settled()
+    check("a slider moved since is kept when it is taken away",
+          now["gra"] == 40 and now["exp"] == 0.5 and now["con"] == 0, now)
+
+    choose(app, row(app, "Ciel dramatique"))
+    app.send("show grid")
+    app.send("sleep 1")
+    path = glob.glob(os.path.join(app.home, ".config", "**", "library.db"), recursive=True)[0]
+    base = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=20)
+    frame = base.execute("select operation from history where operation in"
+                         " ('crop', 'ashift', 'retouch', 'spots') and enabled = 1").fetchall()
+    base.close()
+    check("neither the frame nor the retouch", not frame, frame)
+    app.send("show photo")
+
+
 def test_grid_and_back(app, check):
+    # the test before has left one on the photo
+    bring(app, "app-preset-remove")
+    app.click_on("app-preset-remove")
     before = shown(app, "g0")
     app.send("show grid")
     app.send("prereglages-lire")
