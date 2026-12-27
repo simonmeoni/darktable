@@ -375,7 +375,13 @@ void dt_control_signal_raise(const dt_control_signal_t *ctlsig, dt_signal_t sign
 
   if(!signal_description->synchronous)
   {
-    g_main_context_invoke_full(NULL, G_PRIORITY_HIGH_IDLE, _signal_raise, params, NULL);
+    // an idle from another thread: until the main loop runs,
+    // g_main_context_invoke() would call the handlers, and GTK, in that thread
+    if(darktable.gui && dt_control_running()
+       && !pthread_equal(darktable.control->gui_thread, pthread_self()))
+      g_idle_add_full(G_PRIORITY_HIGH_IDLE, _signal_raise, params, NULL);
+    else
+      g_main_context_invoke_full(NULL, G_PRIORITY_HIGH_IDLE, _signal_raise, params, NULL);
   }
   else
   {
