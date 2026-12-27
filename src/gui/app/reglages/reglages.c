@@ -17,19 +17,13 @@
 */
 
 #include "gui/app/app_shell.h"
+#include "gui/app/reglages/reglages_panel.h"
 
-static void _open_darktable(gpointer data)
+// also before another photo
+static void _closed(void)
 {
-  dt_app_set_advanced(TRUE);
-}
-
-static GtkWidget *_build(void)
-{
-  GtkWidget *pad = dt_app_soon_new();
-  GtkWidget *button = dt_app_button_new("Ouvrir les modules darktable", _open_darktable, NULL);
-  gtk_widget_set_name(button, "app-enter-advanced");
-  dt_gui_box_add(pad, dt_app_row_new(button, NULL));
-  return pad;
+  dt_app_reglages_pick(FALSE);
+  dt_app_reglages_end();
 }
 
 void dt_app_reglages_register(void)
@@ -41,9 +35,14 @@ void dt_app_reglages_register(void)
     .tooltip = "Réglages (E)",
     .icon = DT_APP_ICON_ADJUST,
     .place = DT_APP_RIGHT,
-    .build = _build,
+    .build = dt_app_reglages_build,
+    .closed = _closed,
+    .photo_changed = dt_app_reglages_photo_changed,
+    .history_changed = dt_app_reglages_history_changed,
+    .describe = dt_app_reglages_describe,
   };
   dt_app_register_tool(&tool);
+  dt_app_reglages_connect_probe();
 }
 
 // clang-format off
