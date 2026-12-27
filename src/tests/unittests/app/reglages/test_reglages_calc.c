@@ -76,7 +76,7 @@ static gboolean _through_modules(const dt_app_settings_t *in,
   {
     dt_app_field_t f[DT_APP_FIELDS];
     const int n = dt_app_part_encode(p, in, camera, f);
-    assert_in_range(n, 1, DT_APP_FIELDS);
+    assert_true(n >= 1 && n <= DT_APP_FIELDS);
     for(int i = 0; i < n; i++)
       f[i].value = f[i].integer ? (int)f[i].value : (float)f[i].value;
     ours &= dt_app_part_decode(p, f, camera, out);
@@ -306,7 +306,7 @@ static void _test_white_balance(void **state)
   // the slider of the camera's value gives the camera's own multipliers
   dt_app_wb_multipliers(&_raw, _raw.shown, 0.0, m);
   for(int c = 0; c < 3; c++) assert_float_equal(m[c], _shot[c], 1e-9);
-  assert_in_range(_raw.kelvin, 4500, 6500);
+  assert_true(_raw.kelvin >= 4500 && _raw.kelvin <= 6500);
   assert_float_equal(fmod(_raw.shown, 50.0), 0.0, 0.0);
 
   // warmer: more red, less blue. No step where the two light models meet
