@@ -159,3 +159,46 @@ def test_exporter_tout(app, check):
     check("the export ran", said.startswith("true"), said)
     check.equal("three files, no version",
                 sorted(name.split("-")[1] for name in os.listdir(out)), ["a.png", "b.png", "c.png"])
+
+
+def delete(app, name):
+    imgid = rows(app, "select id from images where filename = '%s' and version = 0" % name)[0][0]
+    app.send("advanced on")
+    app.send("sleep 1")
+    lua(app, "dt.gui.selection({dt.database.get_image(%d)})" % imgid)
+    said = lua(app, "dt.gui.action('lib/image/delete', 0, '', '', 1.0)")
+    app.send("sleep 3")
+    app.send("advanced off")
+    app.send("sleep 1")
+    return said
+
+
+def test_supprimer_du_disque(app, check):
+    """darktable's "delete from disk", in the advanced mode"""
+    grid(app)
+    _coller.settled(app)
+    check.equal("a photo with two versions", [f for f in files(app) if f[0] == "a"],
+                ["a.png", "a.png.xmp", "a_01.png.xmp", "a_02.png.xmp"])
+    said = delete(app, "a.png")
+    check.equal("nothing is left of it on the disk", [f for f in files(app) if f[0] == "a"], [])
+    check.equal("nor in the library", rows(app, "select distinct filename from images order by filename"),
+                [("b.png",), ("c.png",)])
+    check("the others stay", "b.png" in files(app) and "c.png" in files(app), said)
+
+
+def test_voisine(app, check):
+    """scan.png is read again, then deleted, beside scan_01.png that has its own .xmp"""
+    app.quit()
+    for name in ("scan.png", "scan_01.png"):
+        shutil.copy(os.path.join(app.photos, "c.png"), os.path.join(app.photos, name))
+    app.start()
+    _voisines.show(app, "scan_01.png")
+    _voisines.change(app, "exp 1")
+    grid(app)
+    _coller.settled(app)
+    start_with_lua(app)
+    check.equal("no other scan.png in the grid", app.state()["count"], 4)
+    before = _voisines.content(app, "scan_01.png.xmp")
+    delete(app, "scan.png")
+    check("scan.png is deleted", "scan.png" not in files(app), files(app))
+    check("scan_01.png keeps its .xmp", _voisines.content(app, "scan_01.png.xmp") == before)
