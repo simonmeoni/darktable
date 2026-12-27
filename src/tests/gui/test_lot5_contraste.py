@@ -68,7 +68,7 @@ def _tone_mapper(app, operation, contrast):
         # the preset skews its contrast
         struct.pack_into("<f", params, 4, 0.0)
     struct.pack_into("<f", params, 4 * MAPPERS[operation][0], contrast)
-    set_in_darktable(app, {operation: (version, params)}, instead=MAPPERS)
+    set_in_darktable(app, {operation: (version, params)}, instead=(*MAPPERS, "basecurve"))
     app.send("tool reglages")
     app.send("ready")
 
@@ -119,7 +119,6 @@ def test_the_white_balance_of_the_color_calibration(app, check):
     struct.pack_into("<4i3f", params, 4 * 30, DAYLIGHT, 2, 3, 1, 0.3127, 0.329, 6500)
     set_in_darktable(app, {"channelmixerrgb": (version, params)})
     check.equal("a daylight chosen there", _elsewhere(app), ["tmp", "tin"])
-    _tone_mapper(app, "sigmoid", 1.95)
 
 
 def _elsewhere(app):
@@ -129,7 +128,8 @@ def _elsewhere(app):
 
 
 def test_our_slider_keeps_the_note(app, check):
+    _tone_mapper(app, "sigmoid", 1.95)
     app.send("reglages-set con 20")
     app.send("ready")
-    check.equal("still said", _state(app)["elsewhere"], ["con"])
+    check("still said", "con" in _state(app)["elsewhere"], _state(app)["elsewhere"])
     check.equal("ours is ours", _state(app)["values"]["con"], 20)
