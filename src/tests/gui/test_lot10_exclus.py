@@ -148,7 +148,19 @@ def test_les_deux_cotes(app, check):
     check("from the grid: the same pixels", _coller.export(app, "a_raw.cr2") == by_hand_a)
     check("  its frame, retouch and masks are its own", frame(app, "a_raw.cr2") == (kept, masks))
     app.key("ctrl+z")
-    app.send("sleep 0.3")
+    app.send("sleep 0.5")
+    check("  undone to the pixel", _coller.export(app, "a_raw.cr2") == start,
+          app.send("text app-messages"))
+    app.key("ctrl+shift+v")
+    _coller.pasted(app)
+    app.send("sleep 0.5")
+    show(app, "a_raw.cr2")
+    check("opened after the paste", app.state()["tools"]["reglages"]["reglages"]["values"]["vib"] == 30)
+    app.key("ctrl+z")
+    app.send("sleep 0.5")
+    check("  undone there: the sliders follow",
+          app.state()["tools"]["reglages"]["reglages"]["values"]["vib"] == 0)
+    check("  and the pixels", picture(app, "a_raw.cr2") == start)
 
 
 def masked(text, mode):
@@ -188,6 +200,9 @@ def test_sous_un_masque(app, check):
         app.send("sleep 0.3")
         said = app.send("text app-sheet-copier")
         check("%s: the sheet says it" % name, "Sous un masque, non copié : Lumière" in said, said)
+        check.equal("  its section cannot be chosen", versions(app)["copy_chosen"], ["Couleur"])
+        app.click_on("app-copier-1")
+        check.equal("  not even with a click", versions(app)["copy_chosen"], ["Couleur"])
         app.capture("masque")
         app.key("Return")
         app.wait(lambda s: not s["sheet"])
