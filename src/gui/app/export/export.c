@@ -23,6 +23,7 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/export/export_icc.h"
 #include "gui/app/export/export_job.h"
+#include "gui/app/export/export_proof.h"
 #include "gui/app/importer/importer_copy.h"
 #include "gui/app/importer/importer_names.h"
 #include "common/image_cache.h"
@@ -67,7 +68,7 @@ static struct
   char *folder;        // path; NULL when what is written cannot be one
   gboolean setting;    // the widgets are being filled, nobody chose
   GtkWidget *presets, *format, *size_list, *size_entry, *color_list, *icc, *icc_text, *icc_problem, *sharpen,
-    *border_field, *border, *metadata_field, *metadata, *xmp, *pattern, *folder_entry, *number,
+    *border_field, *border, *proof, *gamut, *proof_note, *metadata_field, *metadata, *xmp, *pattern, *folder_entry, *number,
     *example, *problem, *go;
 } _s;
 
@@ -261,10 +262,29 @@ static void _set_folder(char *path)
   g_free(text);
 }
 
+static void _show_proof(void)
+{
+  const gboolean print = _s.preset == DT_APP_EXPORT_PRINT;
+  const dt_app_export_proof_t proof = dt_app_export_proof();
+  const gboolean possible = dt_app_view() == DT_APP_PHOTO && _s.color == COLOR_PAPER;
+  gtk_widget_set_visible(_s.proof, print);
+  gtk_widget_set_visible(_s.gamut, print);
+  // what is on can always be taken off
+  gtk_widget_set_sensitive(_s.proof, possible || proof != DT_APP_EXPORT_PROOF_NONE);
+  gtk_widget_set_sensitive(_s.gamut, possible || proof == DT_APP_EXPORT_PROOF_GAMUT);
+  dt_app_check_set(_s.proof, proof != DT_APP_EXPORT_PROOF_NONE);
+  dt_app_check_set(_s.gamut, proof == DT_APP_EXPORT_PROOF_GAMUT);
+  _show_text(_s.proof_note, !print ? NULL
+             : dt_app_view() != DT_APP_PHOTO ? "L’épreuve se voit sur une photo ouverte."
+             : _s.color != COLOR_PAPER ? "L’épreuve demande le profil ICC du papier."
+             : "L’épreuve ne vaut que sur un écran calibré. Elle reste jusqu’à ce que tu l’enlèves ici.");
+}
+
 // what depends on another choice
 static void _show_parts(void)
 {
   const dt_app_export_settings_t *s = &_s.settings;
+  _show_proof();
   gtk_widget_set_visible(_s.size_entry, _s.size == SIZE_OTHER);
   gtk_widget_set_visible(_s.icc, _s.color == COLOR_PAPER);
   _show_text(_s.icc_text, _s.color == COLOR_PAPER ? dt_app_export_icc_text(s->icc) : NULL);
@@ -364,6 +384,7 @@ static void _icc_change(gpointer data)
 {
   if(!_choose_icc()) return;
   _set_color(&_s.settings, COLOR_PAPER);
+  dt_app_export_proof_set(dt_app_export_proof(), _s.settings.icc);
   _show_parts();
 }
 
@@ -380,6 +401,24 @@ static void _border_chosen(const int index,
 {
   _s.settings.size.border = index;
   _update();
+}
+
+static void _set_proof(const dt_app_export_proof_t proof)
+{
+  dt_app_export_proof_set(proof, _s.settings.icc);
+  _show_proof();
+}
+
+static void _proof_toggled(const int checked,
+                           gpointer data)
+{
+  _set_proof(checked ? DT_APP_EXPORT_PROOF_PAPER : DT_APP_EXPORT_PROOF_NONE);
+}
+
+static void _gamut_toggled(const int checked,
+                           gpointer data)
+{
+  _set_proof(checked ? DT_APP_EXPORT_PROOF_GAMUT : DT_APP_EXPORT_PROOF_PAPER);
 }
 
 static void _metadata_chosen(const int index,
@@ -528,6 +567,11 @@ static GtkWidget *_build(void)
 
   _s.border = _list_new(_borders, G_N_ELEMENTS(_borders), _border_chosen, "app-exporter-border");
   _s.border_field = _field_new("Marges", _s.border);
+  _s.proof = _named(dt_app_check_new("Épreuve à l’écran : simuler le papier", FALSE, _proof_toggled,
+                                     NULL), "app-exporter-proof");
+  _s.gamut = _named(dt_app_check_new("Signaler les couleurs non imprimables", FALSE, _gamut_toggled,
+                                     NULL), "app-exporter-gamut");
+  _s.proof_note = _wrapped_new("app-exporter-proof-note", DT_APP_TEXT_MUTED);
   _s.metadata = _list_new(_metadata, G_N_ELEMENTS(_metadata), _metadata_chosen,
                           "app-exporter-metadata");
   _s.metadata_field = _field_new("Métadonnées", _s.metadata);
@@ -546,8 +590,8 @@ static GtkWidget *_build(void)
   _s.example = _wrapped_new("app-exporter-example", DT_APP_TEXT_MUTED);
   _s.problem = _wrapped_new("app-exporter-problem", DT_APP_TEXT_ATTENTION);
   GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-  dt_gui_box_add(right, _s.border_field, _s.metadata_field, _s.xmp,
-                 _field_new("Nom des fichiers", _s.pattern),
+  dt_gui_box_add(right, _s.border_field, _s.proof, _s.gamut, _s.proof_note, _s.metadata_field,
+                 _s.xmp, _field_new("Nom des fichiers", _s.pattern),
                  _field_new("Dossier", dt_app_row_new(_s.folder_entry, browse, NULL)), _s.number,
                  _s.example, _s.problem);
 
@@ -560,7 +604,8 @@ static GtkWidget *_build(void)
   // the frame shows everything once: these come and go
   gtk_widget_show_all(all);
   GtkWidget *const parts[] = { _s.size_entry, _s.icc_problem, _s.icc_text, _s.icc, _s.border_field,
-                               _s.metadata_field, _s.xmp, _s.number, _s.example, _s.problem };
+                               _s.proof, _s.gamut, _s.proof_note, _s.metadata_field, _s.xmp,
+                               _s.number, _s.example, _s.problem };
   for(int i = 0; i < G_N_ELEMENTS(parts); i++) gtk_widget_set_no_show_all(parts[i], TRUE);
   return all;
 }

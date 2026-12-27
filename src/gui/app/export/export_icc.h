@@ -34,6 +34,9 @@ char *dt_app_export_icc_add(const char *path,
  *  any more. */
 const char *dt_app_export_icc_text(const char *name);
 
+/** its file, NULL as well */
+const char *dt_app_export_icc_path(const char *name);
+
 G_END_DECLS
 
 // clang-format off

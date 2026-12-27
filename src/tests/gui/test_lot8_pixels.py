@@ -97,3 +97,62 @@ def test_the_same_pixels(app, check):
     middle = b"".join(data[row * y + 6 * 118:row * (y + 1) - 6 * 118] for y in range(118, height - 118))
     check("the same picture inside", middle == inside)
     check("white around", set(data[:row * 118]) == {255} and set(data[-row * 118:]) == {255})
+
+
+def test_the_proof(app, check):
+    """darktable's soft proof and gamut check, from the sheet"""
+    mire = int(app.send("albums").split('"id":')[1].split(",")[0])
+    folder = os.path.join(exports(app), "Mire")
+    open_sheet(app, mire)
+    check("in the grid: said, and off", "une photo ouverte" in text(app, "app-exporter-proof-note"))
+    # a small profile, as that of a paper: sRGB, out of a file of darktable
+    choose(app, "app-exporter-color", 0)
+    fill(app, "app-exporter-name", "srgb")
+    app.click_on("app-exporter-go")
+    check.equal("a profile", done(app)["failed"], 0)
+    papier = os.path.join(app.home, "Papier.icc")
+    open(papier, "wb").write(tiff(folder + "/srgb.tif")[34675])
+    app.send("show photo")
+    app.send("ready")
+    x, y, width, height = app.state()["shown"]
+    zone = (round(x), round(y), round(width), round(height))
+
+    def shown(name):
+        app.send("ready")
+        app.send("sleep 1")
+        return app.pixels(name, *zone)
+
+    def sheet():
+        app.click_on("app-export")
+        app.wait(lambda s: s["sheet"] == "exporter")
+        app.send("sleep 0.3")
+
+    plain = shown("sans-epreuve")
+    sheet()
+    choose(app, "app-exporter-color", 3)
+    app.choose(papier)
+    app.send("sleep 0.5")
+    app.click_on("app-exporter-gamut")
+    app.send("sleep 0.5")
+    app.capture("epreuve-fenetre")
+    app.key("Escape")
+    marked = shown("epreuve-gamut")
+    check("what cannot be printed is marked", marked != plain)
+    app.send("show grid")
+    app.send("export album %d 2" % mire)
+    check.equal("an export meanwhile", done(app)["failed"], 0)
+    made = sorted(glob.glob(folder + "/a_raw_archive*.tif"))
+    check("has nothing of it", len(made) > 1 and same(made[0], made[-1]))
+    app.send("show photo")
+    app.send("ready")
+    sheet()
+    app.click_on("app-exporter-gamut")
+    app.send("sleep 0.3")
+    app.key("Escape")
+    check("the paper only", shown("epreuve-papier") != marked)
+    sheet()
+    app.click_on("app-exporter-proof")
+    app.send("sleep 0.3")
+    app.key("Escape")
+    check("off: exactly as before", shown("sans-epreuve-apres") == plain)
+    app.send("show grid")

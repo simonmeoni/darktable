@@ -44,6 +44,12 @@ const char *dt_app_export_icc_text(const char *name)
   return p ? p->name : NULL;
 }
 
+const char *dt_app_export_icc_path(const char *name)
+{
+  const dt_colorspaces_color_profile_t *p = name && name[0] ? _known(name) : NULL;
+  return p ? p->filename : NULL;
+}
+
 // NULL, and why, if darktable cannot export with it
 static cmsHPROFILE _open(const char *data,
                          const gsize size,

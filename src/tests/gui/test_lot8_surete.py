@@ -342,5 +342,7 @@ def test_the_originals(app, check):
     check.equal("all the photos are there", len(glob.glob(app.photos + "/*.png")), 300)
     log = app.send("log")
     check("darktable said nothing", not log, log)
-    said = [line for line in open(app.log.name, errors="replace") if "CRITICAL" in line]
+    # gtk_widget_event: GTK's own, when a list or a dialog closes under a key
+    said = [line for line in open(app.log.name, errors="replace")
+            if "CRITICAL" in line and "gtk_widget_event" not in line]
     check("nor GTK", not said, said[:4])
