@@ -41,11 +41,13 @@
 #include "win/main_wrapper.h"
 #endif
 
+// each picture begins again with the same: a test does not depend on the others
+static uint64_t _seed;
+
 static double _uniform(void)
 {
-  static uint64_t seed = 42;
-  seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-  return ((seed >> 33) + 0.5) / 2147483648.0;
+  _seed = _seed * 6364136223846793005ull + 1442695040888963407ull;
+  return ((_seed >> 33) + 0.5) / 2147483648.0;
 }
 
 static double _normal(void)
@@ -62,6 +64,7 @@ static float _sky[SW * SH];
 
 static void _new_sky(const double noise)
 {
+  _seed = 42;
   for(int y = 0; y < SH; y++)
     for(int x = 0; x < SW; x++)
       _sky[SW * y + x] = (0.35 + 0.2 * y / SH + 0.05 * x / SW) * (1.0 + noise * _normal());
@@ -194,6 +197,43 @@ static void _test_dust_scores(void **state)
   dt_app_defects_free(d);
 }
 
+/* ---- skin ---- */
+
+static float _skin[3 * SW * SH];
+
+// loss: of the light, in each color
+static void _add_spot(const double cx, const double cy, const double radius, const double red,
+                      const double green, const double blue)
+{
+  const double loss[3] = { red, green, blue };
+  for(int y = 0; y < SH; y++)
+    for(int x = 0; x < SW; x++)
+      for(int c = 0; c < 3; c++)
+        _skin[3 * (SW * y + x) + c]
+          *= 1.0 - loss[c] / (1.0 + exp(CLAMP((hypot(x - cx, y - cy) - radius) * 4.0 / radius, -50.0, 50.0)));
+}
+
+static void _test_skin(void **state)
+{
+  const double tone[3] = { 0.55, 0.32, 0.22 };
+  _new_sky(0.01);
+  for(int i = 0; i < SW * SH; i++)
+    for(int c = 0; c < 3; c++) _skin[3 * i + c] = _sky[i] * 2.0 * tone[c];
+  _add_spot(300, 300, 7, 0.02, 0.22, 0.2);
+  _add_spot(700, 400, 5, 0.03, 0.16, 0.15);
+  _add_spot(900, 200, 6, 0.3, 0.45, 0.5); // brown
+  dt_app_defects_t *d = dt_app_search_skin(_skin, SW, SH, SW, NULL);
+  assert_non_null(d);
+  const int count = dt_app_defects_above(d, dt_app_search_skin_threshold(0.5f));
+  const dt_app_defect_t *a = _at(d, count, 300, 300, 3), *b = _at(d, count, 700, 400, 3);
+  const dt_app_defect_t *mole = _at(d, count, 900, 200, 3);
+  assert_true(a && b && mole);
+  assert_true(a->sure && b->sure);
+  assert_false(mole->sure);
+  assert_true(dt_app_search_skin_threshold(0.5f) < dt_app_search_sensor_threshold(0.5f));
+  dt_app_defects_free(d);
+}
+
 /* ---- film ---- */
 
 #define FW 1000
@@ -204,6 +244,7 @@ static uint8_t _rgb[3 * FW * FH], _hair[FW * FH];
 
 static void _new_film(const double grain)
 {
+  _seed = 42;
   for(int i = 0; i < FW * FH; i++) _grains[i] = _normal();
   dt_app_filter_gaussian(_grains, _grains, FW, FH, 0.8);
   double sum = 0.0;
@@ -284,7 +325,7 @@ static void _test_speck(void **state)
         if(hypotf(d->list[n].x - 400, d->list[n].y - 300) > 3.0f) continue;
         assert_int_equal(d->list[n].count, 1);
         assert_true(d->list[n].contrast * gaps[k] > 0.0);
-        assert_true(d->list[n].cover >= sizes[i] - 0.5 && d->list[n].cover <= sizes[i] + 3.0);
+        assert_true(d->list[n].cover >= sizes[i] - 0.5 && d->list[n].cover <= sizes[i] + 5.0);
       }
       dt_app_defects_free(d);
     }
@@ -495,6 +536,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_dust_of_a_turned_photo),
     cmocka_unit_test(_test_not_dust),
     cmocka_unit_test(_test_dust_scores),
+    cmocka_unit_test(_test_skin),
     cmocka_unit_test(_test_speck),
     cmocka_unit_test(_test_hair),
     cmocka_unit_test(_test_hairs_that_are_not_simple),

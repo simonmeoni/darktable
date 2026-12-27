@@ -64,6 +64,14 @@ static inline gboolean dt_app_search_step(const dt_app_search_watch_t *watch,
   return !watch || watch->step(watch->data, done);
 }
 
+/** as dt_app_search_sensor(), down to the score least */
+dt_app_defects_t *dt_app_search_hollows(const float *light,
+                                        const int width,
+                                        const int height,
+                                        const int across,
+                                        const float least,
+                                        const dt_app_search_watch_t *watch);
+
 /** those of the array of dt_app_defect_t, that is freed, the surest first */
 dt_app_defects_t *dt_app_defects_new(GArray *found);
 

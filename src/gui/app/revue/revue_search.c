@@ -71,6 +71,11 @@ float dt_app_search_sensor_threshold(const float sensitivity)
   return _threshold(DT_APP_SENSOR_LIMIT, sensitivity);
 }
 
+float dt_app_search_skin_threshold(const float sensitivity)
+{
+  return _threshold(DT_APP_SENSOR_LIMIT, sensitivity + 0.25f);
+}
+
 int dt_app_defects_above(const dt_app_defects_t *defects,
                          const float threshold)
 {

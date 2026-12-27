@@ -87,9 +87,19 @@ dt_app_defects_t *dt_app_search_sensor(const float *light,
                                        const int across,
                                        const dt_app_search_watch_t *watch);
 
+/** spots of the skin: the same search, that proposes more. rgb: linear sRGB,
+ *  3 values per pixel. What is as dark in red as in green, very dark or long
+ *  is not sure: it may be a beauty spot or a scar. */
+dt_app_defects_t *dt_app_search_skin(const float *rgb,
+                                     const int width,
+                                     const int height,
+                                     const int across,
+                                     const dt_app_search_watch_t *watch);
+
 /** the smallest score that is proposed, for a sensitivity from 0 to 1 */
 float dt_app_search_scan_threshold(const float sensitivity);
 float dt_app_search_sensor_threshold(const float sensitivity);
+float dt_app_search_skin_threshold(const float sensitivity);
 
 /** how many are proposed at that threshold: the first ones of the list */
 int dt_app_defects_above(const dt_app_defects_t *defects,

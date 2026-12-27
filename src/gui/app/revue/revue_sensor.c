@@ -404,11 +404,12 @@ static double _noise(const float *light,
   return noise;
 }
 
-dt_app_defects_t *dt_app_search_sensor(const float *light,
-                                       const int width,
-                                       const int height,
-                                       const int across,
-                                       const dt_app_search_watch_t *watch)
+dt_app_defects_t *dt_app_search_hollows(const float *light,
+                                        const int width,
+                                        const int height,
+                                        const int across,
+                                        const float least,
+                                        const dt_app_search_watch_t *watch)
 {
   if(width < 1 || height < 1 || across < 1) return NULL;
   const size_t size = (size_t)width * height;
@@ -446,7 +447,6 @@ dt_app_defects_t *dt_app_search_sensor(const float *light,
     for(int i = from; i < until; i++)
       if(!_measure(&l, all + i, of + i)) of[i].score = 0.0f;
   }
-  const float least = dt_app_search_sensor_threshold(1.0f);
   for(int i = 0; i < count && done; i++)
   {
     if(of[i].score < least) continue;
@@ -462,6 +462,16 @@ dt_app_defects_t *dt_app_search_sensor(const float *light,
   if(done) return dt_app_defects_new(found);
   dt_app_defects_clear(found);
   return NULL;
+}
+
+dt_app_defects_t *dt_app_search_sensor(const float *light,
+                                       const int width,
+                                       const int height,
+                                       const int across,
+                                       const dt_app_search_watch_t *watch)
+{
+  return dt_app_search_hollows(light, width, height, across, dt_app_search_sensor_threshold(1.0f),
+                               watch);
 }
 
 // clang-format off
