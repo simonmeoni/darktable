@@ -90,6 +90,13 @@ const dt_app_correction_t *dt_app_proposal_covered(const dt_app_proposals_t *p,
                                                    const int index,
                                                    const GList *corrections);
 
+/** one of them covers that place of a photo of width x height */
+gboolean dt_app_place_is_covered(const GList *corrections,
+                                 const float u,
+                                 const float v,
+                                 const int width,
+                                 const int height);
+
 /** those shown, to go from one to the next without crossing the photo: count
  *  of them in number. To free. */
 int *dt_app_proposals_walk(const dt_app_proposals_t *p,

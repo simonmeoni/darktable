@@ -61,6 +61,9 @@ typedef struct dt_app_search_order_t
 typedef struct dt_app_picture_t dt_app_picture_t;
 void dt_app_picture_free(dt_app_picture_t *picture);
 
+/** none yet: dt_app_search_sources() then reads the photo itself */
+dt_app_picture_t *dt_app_picture_empty(const dt_app_search_kind_t kind);
+
 /** what is light in it is dark on screen: the negative is turned by a module
  *  that comes after the retouch */
 gboolean dt_app_picture_is_negative(const dt_app_picture_t *picture);

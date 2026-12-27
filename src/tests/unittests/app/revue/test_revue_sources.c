@@ -115,6 +115,33 @@ static void _test_inside_the_original(void **state)
 }
 
 // a line goes with all of its length
+// so a photo that is looked at twice is corrected the same way
+static void _test_always_the_same(void **state)
+{
+  enum { FEW = 12 };
+  float spots[FEW][2];
+  for(int i = 0; i < FEW; i++)
+  {
+    spots[i][0] = 60 + 90 * (i % 4) + 7 * (i % 3);
+    spots[i][1] = 60 + 90 * (i / 4) + 5 * (i % 5);
+  }
+  _new_picture((const float (*)[2])spots, FEW);
+  dt_app_patch_t first[FEW], again[FEW];
+  for(int run = 0; run < 40; run++)
+  {
+    dt_app_patch_t *patches = run ? again : first;
+    // what malloc() gives is not twice the same
+    void *hole = g_malloc(1 + 7919 * run);
+    memset(hole, 37 * run, 1 + 7919 * run);
+    g_free(hole);
+    memset(patches, 0, sizeof(first));
+    for(int i = 0; i < FEW; i++)
+      patches[i] = (dt_app_patch_t){ .count = 1, .points = spots[i], .radius = 7.0f, .soft = 0.3f };
+    assert_true(dt_app_patches_find(_rgb, W, H, patches, FEW, NULL, 0, NULL));
+    if(run) assert_memory_equal(first, again, sizeof(first));
+  }
+}
+
 static void _test_line(void **state)
 {
   float at[] = { 300, 60, 304, 200, 300, 420 }, spot[2] = { 318, 300 };
@@ -207,6 +234,7 @@ int main(int argc, char *argv[])
   const struct CMUnitTest tests[] = {
     cmocka_unit_test(_test_no_source_on_another),
     cmocka_unit_test(_test_inside_the_original),
+    cmocka_unit_test(_test_always_the_same),
     cmocka_unit_test(_test_line),
     cmocka_unit_test(_test_nowhere),
     cmocka_unit_test(_test_stop),

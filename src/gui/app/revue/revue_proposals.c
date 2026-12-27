@@ -98,6 +98,17 @@ static gboolean _covers(const dt_app_correction_t *c,
   return FALSE;
 }
 
+gboolean dt_app_place_is_covered(const GList *corrections,
+                                 const float u,
+                                 const float v,
+                                 const int width,
+                                 const int height)
+{
+  for(const GList *l = corrections; l; l = g_list_next(l))
+    if(_covers(l->data, u, v, width, height)) return TRUE;
+  return FALSE;
+}
+
 const dt_app_correction_t *dt_app_proposal_covered(const dt_app_proposals_t *p,
                                                    const int index,
                                                    const GList *corrections)

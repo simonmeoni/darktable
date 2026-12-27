@@ -27,9 +27,16 @@ G_BEGIN_DECLS
 
 typedef struct dt_app_pair_t
 {
+  /** where to draw it from, or picture NULL and it is drawn already: before,
+   *  then after below, size x size each */
   const dt_app_picture_t *picture;
   const dt_app_patch_t *patch;
+  const uint32_t *pixels;
+  int size;
+
   int index;        // for who opened it
+  int group;        // of its photo: they stay together
+  const char *name; // the title of its group, or NULL
   float score;      // the first ones are those of the smallest score
   gboolean unsure;  // "À vérifier"
   gboolean refused;
@@ -39,15 +46,24 @@ typedef struct dt_app_pairs_t
 {
   dt_app_pair_t *list; // taken
   int count;
-  /** the button: with %d for how many are kept; when there is one only */
-  const char *keep, *keep_one;
+  const char *title;
+  gchar *note;         // under the title, taken. May be NULL
+  const char *sure;    // what is under one that is not to be verified
+  /** what the button says, to free. NULL: nothing is left to keep */
+  gchar *(*keep)(const dt_app_pair_t *list,
+                 const int count);
   /** the button was clicked: refused tells which are not to be. The sheet is
    *  closed after it. */
   void (*kept)(const dt_app_pair_t *list,
                const int count);
+  /** "Retour" instead of "Annuler", called once closed. May be NULL */
+  void (*back)(void);
   /** always, in the end: what the pairs point to is not used any more */
   void (*closed)(void);
 } dt_app_pairs_t;
+
+/** the side of a pair in pixels of the screen */
+int dt_app_pairs_size(void);
 
 void dt_app_pairs_register(void);
 void dt_app_pairs_open(const dt_app_pairs_t *pairs);

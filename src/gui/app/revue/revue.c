@@ -24,7 +24,9 @@
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
 #include "gui/app/retouche/retouche.h"
+#include "gui/app/revue/revue_batch.h"
 #include "gui/app/revue/revue_proposals.h"
+#include "gui/app/revue/revue_series.h"
 #include "gui/app/revue/revue_sheet.h"
 #include "gui/app/revue/revue_work.h"
 
@@ -44,6 +46,7 @@ static struct
   GtkWidget *section, *body;
   GtkWidget *kinds, *search, *results, *scan, *lights, *shapes[DT_APP_SHAPES], *smallest, *sensitivity;
   GtkWidget *summary, *passes, *correct, *review, *planche;
+  GtkWidget *series, *series_note;
 
   dt_imgid_t imgid;
   dt_app_search_kind_t kind;
@@ -311,6 +314,14 @@ static void _planche_closed(void)
   _update(TRUE);
 }
 
+static gchar *_planche_label(const dt_app_pair_t *list,
+                             const int count)
+{
+  int kept = 0;
+  for(int i = 0; i < count; i++) kept += !list[i].refused;
+  return kept ? g_strdup_printf("Garder %d correction%s", kept, kept > 1 ? "s" : "") : NULL;
+}
+
 static void _planche_ready(dt_app_work_t *w)
 {
   int *indexes = w->data;
@@ -323,7 +334,7 @@ static void _planche_ready(dt_app_work_t *w)
     _sync();
     return;
   }
-  dt_app_pairs_t pairs = { .keep = "Garder %d corrections", .keep_one = "Garder %d correction",
+  dt_app_pairs_t pairs = { .title = "Planche de contrôle", .sure = "Sûre", .keep = _planche_label,
                            .kept = _planche_kept, .closed = _planche_closed };
   pairs.list = g_new0(dt_app_pair_t, MAX(1, w->count));
   for(int i = 0; i < w->count; i++)
@@ -365,6 +376,49 @@ static void _planche_clicked(gpointer data)
   _v.work->free_data = g_free;
   g_free(list);
   _sync();
+}
+
+/* ---- the series ---- */
+
+// as they are now: it may have been moved since. To free with their points
+static dt_app_correction_t *_dust(int *count)
+{
+  *count = 0;
+  const dt_app_proposals_t *p = _v.proposals;
+  if(!p || p->kind != DT_APP_SEARCH_SENSOR) return NULL;
+  GList *corrections = dt_app_corrections_list();
+  GHashTable *taken = g_hash_table_new(NULL, NULL);
+  dt_app_correction_t *dust = g_new(dt_app_correction_t, p->count + 1);
+  for(int i = 0; i < p->count; i++)
+  {
+    const dt_app_correction_t *c =
+      p->list[i].done ? dt_app_proposal_covered(p, i, corrections) : NULL;
+    if(!c || c->disabled || c->tool == DT_APP_OTHER || !g_hash_table_add(taken, GINT_TO_POINTER(c->id)))
+      continue;
+    dust[*count] = *c;
+    dust[*count].points = g_new(float, 2 * c->count);
+    memcpy(dust[*count].points, c->points, sizeof(float) * 2 * c->count);
+    dust[*count].auto_source = TRUE;
+    dust[(*count)++].found = FALSE;
+  }
+  g_hash_table_destroy(taken);
+  dt_app_corrections_free(corrections);
+  return dust;
+}
+
+static void _series_clicked(gpointer data)
+{
+  if(dt_app_batch_running())
+  {
+    dt_app_toast("Une série est déjà en cours");
+    return;
+  }
+  int count = 0;
+  dt_app_correction_t *dust = _dust(&count);
+  if(count)
+    dt_app_series_open(_v.imgid, dust, count);
+  else
+    g_free(dust);
 }
 
 /* ---- the review ---- */
@@ -772,6 +826,16 @@ static void _sync(void)
     gtk_widget_set_sensitive(_v.review, p->shown > 0 && !_v.reviewing);
     gtk_widget_set_sensitive(_v.planche, p->shown > 0 && !_v.work);
   }
+  gboolean corrected = FALSE;
+  for(int i = 0; p && i < p->count && !corrected; i++) corrected = p->list[i].done;
+  const gboolean sensor = _v.kind == DT_APP_SEARCH_SENSOR;
+  _set_visible(_v.series, sensor);
+  gtk_widget_set_sensitive(_v.series, sensor && corrected && !_v.work);
+  _set_visible(_v.series_note, !sensor || !corrected);
+  gtk_label_set_text(GTK_LABEL(_v.series_note),
+                     sensor ? "Pour une série : corrige d’abord les poussières de cette photo."
+                            : "Sur un scan, la poussière change de place à chaque vue : pas de copie sur "
+                              "la série.");
   dt_app_canvas_redraw();
 }
 
@@ -899,11 +963,15 @@ static GtkWidget *_build(void)
 
   GtkWidget *note = dt_app_text_new("Des propositions à vérifier : rien n’est corrigé sans ton accord.",
                                     DT_APP_TEXT_MUTED);
-  dt_gui_box_add(_v.body, _v.kinds, _v.search, note, _v.results);
+  _v.series = _named(dt_app_button_new("Appliquer à la série…", _series_clicked, NULL), "app-revue-series");
+  _v.series_note = _named(dt_app_text_new("", DT_APP_TEXT_MUTED), "app-revue-series-note");
+  dt_gui_box_add(_v.body, _v.kinds, _v.search, note, _v.results, _v.series, _v.series_note);
   gtk_widget_show_all(_v.section);
   gtk_widget_set_no_show_all(_v.results, TRUE);
   gtk_widget_set_no_show_all(_v.scan, TRUE);
   gtk_widget_set_no_show_all(_v.passes, TRUE);
+  gtk_widget_set_no_show_all(_v.series, TRUE);
+  gtk_widget_set_no_show_all(_v.series_note, TRUE);
   g_signal_connect(G_OBJECT(_v.body), "map", G_CALLBACK(_changed), NULL);
   g_signal_connect(G_OBJECT(_v.body), "unmap", G_CALLBACK(_changed), NULL);
   _sync();
@@ -914,6 +982,8 @@ static GtkWidget *_build(void)
 
 /* revue state: what the panel says, as JSON
    revue planche: what the contact sheet has
+   revue series: the same of the series; revue open <id>: that photo, even with
+   a sheet above
    revue stop: as "Arrêter"; revue forget: what was found
    revue list <n>: the first n that are shown: number, u, v, points, light, refused */
 static void _probe(const char *argument,
@@ -942,8 +1012,19 @@ static void _probe(const char *argument,
     dt_app_pairs_describe(answer);
     return;
   }
+  if(g_str_has_prefix(argument, "open "))
+  {
+    dt_app_open_photo(atoi(argument + 5));
+    return;
+  }
+  if(!strcmp(argument, "series"))
+  {
+    dt_app_series_describe(answer);
+    return;
+  }
   if(!strcmp(argument, "stop"))
   {
+    dt_app_batch_stop();
     if(_v.work) dt_app_work_stop(_v.work);
     return;
   }
@@ -962,6 +1043,17 @@ static void _probe(const char *argument,
                          p ? p->shapes[2] : 0, _v.reviewing, _v.at, _v.count, _v.waiting->len);
 }
 
+// messages have a place from here on
+static void _started(gpointer instance,
+                     gpointer old_view,
+                     gpointer new_view,
+                     gpointer data)
+{
+  static gboolean told = FALSE;
+  if(!told) dt_app_batch_tell_interrupted();
+  told = TRUE;
+}
+
 void dt_app_revue_register(void)
 {
   static const dt_app_key_t keys[] =
@@ -973,6 +1065,8 @@ void dt_app_revue_register(void)
     { NULL }
   };
   dt_app_pairs_register();
+  dt_app_series_register();
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_VIEWMANAGER_VIEW_CHANGED, _started, NULL);
   _v.waiting = g_array_new(FALSE, FALSE, sizeof(int));
   dt_app_retouche_add_section(_build);
   dt_app_command_register(keys, "retouche");

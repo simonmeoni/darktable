@@ -18,51 +18,36 @@
 
 #include "gui/app/revue/revue_sheet.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/revue/revue_mosaic.h"
+#include "gui/gtk.h"
 
 #include <stdlib.h>
 
 #define SIZE 88
-#define GAP 14
-#define NAME 20
 #define ACROSS (2 * SIZE + 2)
-#define DOWN (SIZE + NAME + GAP)
-#define VISIBLE 300
+#define DOWN (SIZE + 20)
 // about ten windows of them
 #define KEPT 300
 
 static struct
 {
-  GtkWidget *area, *keep;
-  GtkAdjustment *place;
+  GtkWidget *note, *keep, *cancel;
+  dt_app_mosaic_t tiles;
   dt_app_pairs_t pairs;
   GHashTable *drawn; // number of the pair -> cairo_surface_t
-  int last;
-  gint64 longest; // of one drawing, in microseconds
 } _p;
 
-static int _columns(void)
+int dt_app_pairs_size(void)
 {
-  return MAX(1, (gtk_widget_get_allocated_width(_p.area) + GAP) / (ACROSS + GAP));
-}
-
-static void _measure(void)
-{
-  const int rows = (_p.pairs.count + _columns() - 1) / _columns();
-  const double page = gtk_widget_get_allocated_height(_p.area);
-  const double upper = MAX(page, rows * DOWN);
-  gtk_adjustment_configure(_p.place, MIN(gtk_adjustment_get_value(_p.place), upper - page), 0.0, upper,
-                           DOWN / 2.0, page - DOWN, page);
+  return SIZE * gtk_widget_get_scale_factor(dt_ui_main_window(darktable.gui->ui));
 }
 
 static void _count(void)
 {
-  int kept = 0;
-  for(int i = 0; i < _p.pairs.count; i++) kept += !_p.pairs.list[i].refused;
-  gchar *label = g_strdup_printf(kept == 1 ? _p.pairs.keep_one : _p.pairs.keep, kept);
-  gtk_button_set_label(GTK_BUTTON(_p.keep), label);
+  gchar *label = _p.pairs.keep ? _p.pairs.keep(_p.pairs.list, _p.pairs.count) : NULL;
+  gtk_widget_set_sensitive(_p.keep, label != NULL);
+  if(label) gtk_button_set_label(GTK_BUTTON(_p.keep), label);
   g_free(label);
-  gtk_widget_set_sensitive(_p.keep, kept > 0);
-  gtk_widget_queue_draw(_p.area);
 }
 
 static cairo_surface_t *_surface(const int index)
@@ -70,141 +55,96 @@ static cairo_surface_t *_surface(const int index)
   cairo_surface_t *surface = g_hash_table_lookup(_p.drawn, GINT_TO_POINTER(index));
   if(surface) return surface;
   if(g_hash_table_size(_p.drawn) >= KEPT) g_hash_table_remove_all(_p.drawn);
-  const int fine = gtk_widget_get_scale_factor(_p.area), size = SIZE * fine;
-  uint32_t *both = g_new(uint32_t, 2 * (size_t)size * size);
-  dt_app_picture_draw(_p.pairs.list[index].picture, _p.pairs.list[index].patch, size, both,
-                      both + (size_t)size * size);
+  const dt_app_pair_t *p = _p.pairs.list + index;
+  const int size = p->picture ? SIZE * gtk_widget_get_scale_factor(_p.tiles.area) : p->size;
+  uint32_t *own = p->picture ? g_new(uint32_t, 2 * (size_t)size * size) : NULL;
+  if(own) dt_app_picture_draw(p->picture, p->patch, size, own, own + (size_t)size * size);
+  const uint32_t *both = own ? own : p->pixels;
   surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, size, 2 * size);
   uint8_t *to = cairo_image_surface_get_data(surface);
   const int stride = cairo_image_surface_get_stride(surface);
   for(int y = 0; y < 2 * size; y++) memcpy(to + (size_t)stride * y, both + (size_t)size * y, 4 * size);
   cairo_surface_mark_dirty(surface);
-  cairo_surface_set_device_scale(surface, fine, fine);
-  g_free(both);
+  cairo_surface_set_device_scale(surface, (double)size / SIZE, (double)size / SIZE);
+  g_free(own);
   g_hash_table_insert(_p.drawn, GINT_TO_POINTER(index), surface);
   return surface;
 }
 
-static gboolean _draw(GtkWidget *area,
-                      cairo_t *cr,
-                      gpointer data)
+static void _draw(cairo_t *cr,
+                  GtkWidget *area,
+                  const int index)
 {
-  if(!_p.pairs.count) return FALSE;
-  const gint64 start = g_get_monotonic_time();
-  const int columns = _columns(), height = gtk_widget_get_allocated_height(area);
-  const double shift = gtk_adjustment_get_value(_p.place);
-  PangoLayout *text = gtk_widget_create_pango_layout(area, NULL);
-  for(int i = MAX(0, (int)(shift / DOWN)) * columns; i < _p.pairs.count; i++)
+  const dt_app_pair_t *p = _p.pairs.list + index;
+  cairo_surface_t *surface = _surface(index);
+  for(int after = 0; after < 2; after++)
   {
-    const dt_app_pair_t *p = _p.pairs.list + i;
-    const double x = i % columns * (ACROSS + GAP), y = i / columns * DOWN - shift;
-    if(y > height) break;
-    cairo_surface_t *surface = _surface(i);
-    for(int after = 0; after < 2; after++)
-    {
-      cairo_save(cr);
-      cairo_rectangle(cr, x + after * (SIZE + 2), y, SIZE, SIZE);
-      cairo_clip(cr);
-      cairo_set_source_surface(cr, surface, x + after * (SIZE + 2), y - after * SIZE);
-      cairo_paint_with_alpha(cr, p->refused ? 0.3 : 1.0);
-      cairo_restore(cr);
-    }
-    if(p->refused)
-    {
-      cairo_move_to(cr, x + 6, y + SIZE - 6);
-      cairo_line_to(cr, x + ACROSS - 6, y + 6);
-      dt_app_set_source_color(cr, area, "app_muted", 1.0);
-      cairo_set_line_width(cr, 1.5);
-      cairo_stroke(cr);
-    }
-    pango_layout_set_text(text, p->refused ? "Refusée" : p->unsure ? "À vérifier" : "Sûre", -1);
-    dt_app_set_source_color(cr, area, p->unsure && !p->refused ? "app_text" : "app_muted", 1.0);
-    cairo_move_to(cr, x, y + SIZE + 2);
-    pango_cairo_show_layout(cr, text);
+    cairo_save(cr);
+    cairo_rectangle(cr, after * (SIZE + 2), 0, SIZE, SIZE);
+    cairo_clip(cr);
+    cairo_set_source_surface(cr, surface, after * (SIZE + 2), -after * SIZE);
+    cairo_paint_with_alpha(cr, p->refused ? 0.3 : 1.0);
+    cairo_restore(cr);
   }
+  if(p->refused)
+  {
+    cairo_move_to(cr, 6, SIZE - 6);
+    cairo_line_to(cr, ACROSS - 6, 6);
+    dt_app_set_source_color(cr, area, "app_muted", 1.0);
+    cairo_set_line_width(cr, 1.5);
+    cairo_stroke(cr);
+  }
+  PangoLayout *text = gtk_widget_create_pango_layout(area, p->refused ? "Refusée"
+                                                           : p->unsure ? "À vérifier" : _p.pairs.sure);
+  dt_app_set_source_color(cr, area, p->unsure && !p->refused ? "app_text" : "app_muted", 1.0);
+  cairo_move_to(cr, 0, SIZE + 2);
+  pango_cairo_show_layout(cr, text);
   g_object_unref(text);
-  _p.longest = MAX(_p.longest, g_get_monotonic_time() - start);
-  return FALSE;
 }
 
-static void _pressed(GtkGestureSingle *gesture,
-                     int clicks,
-                     double x,
-                     double y,
-                     gpointer data)
+static const char *_group(const int index)
 {
-  if(dt_gui_current_button(gesture) != GDK_BUTTON_PRIMARY) return;
-  const int columns = _columns(), column = x / (ACROSS + GAP);
-  const double down = y + gtk_adjustment_get_value(_p.place);
-  const int index = (int)(down / DOWN) * columns + column;
-  if(column >= columns || index < 0 || index >= _p.pairs.count) return;
-  if((dt_gui_current_state(gesture) & GDK_SHIFT_MASK) && _p.last >= 0)
-  {
-    // all of the range becomes what the last one clicked is
-    const gboolean refused = _p.pairs.list[_p.last].refused;
-    for(int i = MIN(index, _p.last); i <= MAX(index, _p.last); i++) _p.pairs.list[i].refused = refused;
-  }
-  else
-    _p.pairs.list[index].refused = !_p.pairs.list[index].refused;
-  _p.last = index;
+  const dt_app_pair_t *p = _p.pairs.list + index;
+  return !index || p[-1].group != p->group ? p->name : NULL;
+}
+
+static void _clicked(const int index)
+{
+  _p.pairs.list[index].refused = !_p.pairs.list[index].refused;
   _count();
 }
 
-static void _released(GtkGestureSingle *gesture,
-                      int clicks,
-                      double x,
-                      double y,
-                      gpointer data)
+// all of the range becomes what the last one clicked is
+static void _range(const int from,
+                   const int to)
 {
-}
-
-static void _scrolled(GtkEventControllerScroll *controller,
-                      double dx,
-                      double dy,
-                      gpointer data)
-{
-  gtk_adjustment_set_value(_p.place, gtk_adjustment_get_value(_p.place) + dy * DOWN / 2.0);
-}
-
-static void _moved(GtkAdjustment *place,
-                   gpointer data)
-{
-  gtk_widget_queue_draw(_p.area);
-}
-
-static void _sized(GtkWidget *area,
-                   GdkRectangle *size,
-                   gpointer data)
-{
-  _measure();
+  const gboolean refused = _p.pairs.list[from].refused;
+  for(int i = MIN(from, to); i <= MAX(from, to); i++) _p.pairs.list[i].refused = refused;
+  _count();
 }
 
 static GtkWidget *_build(void)
 {
-  _p.place = gtk_adjustment_new(0, 0, 1, 1, 1, 1);
-  _p.area = gtk_drawing_area_new();
-  gtk_widget_set_name(_p.area, "app-planche-area");
-  gtk_widget_set_size_request(_p.area, -1, VISIBLE);
-  gtk_widget_set_hexpand(_p.area, TRUE);
-  gtk_widget_set_vexpand(_p.area, TRUE);
-  g_signal_connect(G_OBJECT(_p.area), "draw", G_CALLBACK(_draw), NULL);
-  g_signal_connect(G_OBJECT(_p.area), "size-allocate", G_CALLBACK(_sized), NULL);
-  g_signal_connect(G_OBJECT(_p.place), "value-changed", G_CALLBACK(_moved), NULL);
-  dt_gui_connect_click(_p.area, _pressed, _released, NULL);
-  dt_gui_connect_scroll(_p.area, GTK_EVENT_CONTROLLER_SCROLL_VERTICAL, _scrolled, NULL);
-  GtkWidget *bar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, _p.place);
+  static const dt_app_mosaic_kind_t kind = { .name = "app-planche-area", .width = ACROSS, .height = DOWN,
+                                            .group = _group, .draw = _draw, .clicked = _clicked,
+                                            .range = _range };
+  _p.note = dt_app_text_new("", DT_APP_TEXT_NORMAL);
+  gtk_widget_set_name(_p.note, "app-planche-note");
   GtkWidget *box = dt_gui_vbox(
     dt_app_text_new("Avant à gauche, après à droite, les moins sûres en premier. Clique pour refuser, "
                     "Maj + clic pour une plage.", DT_APP_TEXT_MUTED),
-    dt_gui_hbox(_p.area, bar));
+    _p.note, dt_app_mosaic_new(&_p.tiles, &kind));
   dt_gui_add_class(box, "app-revue-planche");
   gtk_widget_show_all(box);
+  gtk_widget_set_no_show_all(_p.note, TRUE);
   return box;
 }
 
 static void _cancel_clicked(gpointer data)
 {
+  void (*back)(void) = _p.pairs.back;
   dt_app_sheet_close();
+  if(back) back();
 }
 
 static void _keep_clicked(gpointer data)
@@ -217,25 +157,28 @@ static GtkWidget *_build_footer(void)
 {
   _p.keep = dt_app_primary_button_new("Garder", _keep_clicked, NULL);
   gtk_widget_set_name(_p.keep, "app-planche-keep");
-  GtkWidget *cancel = dt_app_button_new("Annuler", _cancel_clicked, NULL);
-  gtk_widget_set_name(cancel, "app-planche-cancel");
-  return dt_app_row_new(cancel, _p.keep, NULL);
+  _p.cancel = dt_app_button_new("Annuler", _cancel_clicked, NULL);
+  gtk_widget_set_name(_p.cancel, "app-planche-cancel");
+  return dt_app_row_new(_p.cancel, _p.keep, NULL);
 }
 
 static void _opened(gpointer data)
 {
-  _p.last = -1;
-  _p.longest = 0;
-  gtk_adjustment_set_value(_p.place, 0.0);
-  _measure();
+  dt_app_sheet_set_title("planche", _p.pairs.title);
+  gtk_label_set_text(GTK_LABEL(_p.note), _p.pairs.note ? _p.pairs.note : "");
+  gtk_widget_set_visible(_p.note, _p.pairs.note != NULL);
+  gtk_button_set_label(GTK_BUTTON(_p.cancel), _p.pairs.back ? "Retour" : "Annuler");
+  dt_app_mosaic_set(&_p.tiles, _p.pairs.count);
   _count();
 }
 
 static void _closed(void)
 {
+  dt_app_mosaic_set(&_p.tiles, 0);
   g_hash_table_remove_all(_p.drawn);
   void (*closed)(void) = _p.pairs.closed;
   g_free(_p.pairs.list);
+  g_free(_p.pairs.note);
   _p.pairs = (dt_app_pairs_t){ 0 };
   if(closed) closed();
 }
@@ -244,6 +187,7 @@ static int _least_sure(const void *a,
                        const void *b)
 {
   const dt_app_pair_t *p = a, *q = b;
+  if(p->group != q->group) return p->group - q->group;
   if(p->unsure != q->unsure) return q->unsure - p->unsure;
   if(p->score != q->score) return p->score > q->score ? 1 : -1;
   return p->index - q->index;
@@ -267,7 +211,7 @@ void dt_app_pairs_describe(GString *json)
     unsure += _p.pairs.list[i].unsure;
   }
   g_string_append_printf(json, "{\"count\":%d,\"refused\":%d,\"unsure\":%d,\"columns\":%d,\"ms\":%d}",
-                         _p.pairs.count, refused, unsure, _p.area ? _columns() : 0, (int)(_p.longest / 1000));
+                         _p.pairs.count, refused, unsure, _p.tiles.columns, (int)(_p.tiles.longest / 1000));
 }
 
 void dt_app_pairs_register(void)

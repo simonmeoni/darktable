@@ -234,7 +234,9 @@ def test_the_photo_moves_meanwhile(app, check):
 
 def test_stop(app, check):
     app.send("revue forget")
-    app.click_on("app-revue-search") if app.where("app-revue-search") else None
+    # the panel is shorter, the button is elsewhere
+    app.send("sleep 0.4")
+    app.click_on("app-revue-search")
     app.send("sleep 0.2")
     if check("at work", revue(app)["busy"]):
         start = time.time()

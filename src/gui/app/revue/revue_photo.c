@@ -83,6 +83,13 @@ void dt_app_picture_draw(const dt_app_picture_t *picture,
                     after);
 }
 
+dt_app_picture_t *dt_app_picture_empty(const dt_app_search_kind_t kind)
+{
+  dt_app_picture_t *picture = g_new0(dt_app_picture_t, 1);
+  picture->kind = kind;
+  return picture;
+}
+
 gboolean dt_app_picture_is_negative(const dt_app_picture_t *picture)
 {
   return picture->negative;
@@ -752,7 +759,7 @@ dt_app_search_end_t dt_app_search_sources(const dt_imgid_t imgid,
   dt_dev_pixelpipe_t pipe;
   dt_hash_t state = DT_INVALID_HASH;
   int place = p->width > 0 && p->height > 0 ? _open_pipe(p, &pipe, NULL, 1.0f, &state) : 0;
-  if(!place || (*known)->state != state)
+  if(!place || !(*known)->bytes || (*known)->state != state)
   {
     // the lens or the rotation, that were changed since: the picture is not the
     // one the module will receive
