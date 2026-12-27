@@ -41,6 +41,14 @@ static char *_iso(const char *name)
   return g_strdup_printf("%c%.*s", letter, digits, name + 1);
 }
 
+gboolean dt_app_print_is_borderless(const char *name)
+{
+  char *lower = g_ascii_strdown(name, -1);
+  const gboolean borderless = strstr(lower, "borderless") || strstr(lower, "fullbleed");
+  g_free(lower);
+  return borderless;
+}
+
 char *dt_app_print_paper_text(const char *name,
                               const double width,
                               const double height)
@@ -52,9 +60,7 @@ char *dt_app_print_paper_text(const char *name,
   char *title = _iso(name);
   for(int i = 0; i < G_N_ELEMENTS(known) && !title; i++)
     if(g_str_has_prefix(name, known[i].start)) title = g_strdup(known[i].text);
-  char *lower = g_ascii_strdown(name, -1);
-  const char *border = strstr(lower, "borderless") || strstr(lower, "fullbleed") ? " sans bordure" : "";
-  g_free(lower);
+  const char *border = dt_app_print_is_borderless(name) ? " sans bordure" : "";
   char *w = dt_app_print_cm_text(width), *h = dt_app_print_cm_text(height);
   char *text = title ? g_strdup_printf("%s%s (%s × %s cm)", title, border, w, h)
                      : g_strdup_printf("%s × %s cm%s", w, h, border);

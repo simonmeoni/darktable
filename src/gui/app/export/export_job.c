@@ -21,6 +21,7 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/export/export_check.h"
 #include "gui/app/export/export_file.h"
+#include "gui/app/export/print_job.h"
 #include "gui/app/importer/importer_copy.h"
 #include "common/exif.h"
 #include "common/file_location.h"
@@ -419,6 +420,27 @@ static _develop_t _develop_with_settings(_run_t *run,
   return result;
 }
 
+void dt_app_export_photo_size(const dt_imgid_t imgid,
+                              int *width,
+                              int *height)
+{
+  *width = *height = 0;
+  dt_develop_t dev;
+  dt_dev_init(&dev, FALSE);
+  dt_dev_load_image(&dev, imgid);
+  const int w = dev.image_storage.width, h = dev.image_storage.height;
+  dt_dev_pixelpipe_t pipe;
+  if(dt_dev_pixelpipe_init_dummy(&pipe, w, h))
+  {
+    dt_dev_pixelpipe_set_input(&pipe, &dev, NULL, w, h, 1.0f);
+    dt_dev_pixelpipe_create_nodes(&pipe, &dev);
+    dt_dev_pixelpipe_synch_all(&pipe, &dev);
+    dt_dev_pixelpipe_get_dimensions(&pipe, &dev, pipe.iwidth, pipe.iheight, width, height);
+    dt_dev_pixelpipe_cleanup(&pipe);
+  }
+  dt_dev_cleanup(&dev);
+}
+
 // FALSE: the disk is full, no need to go on
 static gboolean _export_one(_run_t *run,
                             const int index,
@@ -445,7 +467,7 @@ static gboolean _export_one(_run_t *run,
   }
 
   int width = 0, height = 0;
-  dt_image_get_final_size(photo->imgid, &width, &height);
+  dt_app_export_photo_size(photo->imgid, &width, &height);
   const uint64_t weight = dt_app_export_weight(&s->size, s->format, width, height);
   int error = 0;
   char *hidden = dt_app_export_hidden_new(run->folder, journal, &error);
@@ -556,6 +578,8 @@ static uint64_t _weight_from(const _run_t *run,
   for(int i = first; i < run->n; i++)
   {
     int width = 0, height = 0;
+    // may be wrong, see dt_app_export_photo_size(), but this only is a hint, and
+    // reading all the photos would take minutes
     dt_image_get_final_size(run->photos[i].imgid, &width, &height);
     weight += dt_app_export_weight(&run->settings.size, run->settings.format, width, height);
   }
@@ -743,6 +767,7 @@ static gboolean _finished(gpointer data)
   _run_t *run = data;
   dt_app_progress_end(run->pill);
   _runs = g_list_remove(_runs, run);
+  dt_app_export_question_ends();
   const int done = g_atomic_int_get(&run->done), left = run->n - done;
   const gboolean stopped = !run->ended && !run->full;
   // those that nobody tried to export are no failures: the person stopped it
@@ -829,30 +854,50 @@ void dt_app_export_start(const GList *photos,
   _launch(run);
 }
 
-static gboolean _quit_asked = FALSE;
+static gboolean _printing(void)
+{
+#ifdef DT_APP_PRINT
+  return dt_app_print_is_running();
+#else
+  return FALSE;
+#endif
+}
+
+static struct
+{
+  gboolean yes;
+  guint message;
+} _quit;
 
 static void _quit_anyway(gpointer data)
 {
-  _quit_asked = TRUE;
+  _quit.yes = TRUE;
   gtk_window_close(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
 }
 
 gboolean dt_app_export_may_quit(void)
 {
-  static guint message = 0;
-  if(!_runs || _quit_asked) return TRUE;
+  if((!_runs && !_printing()) || _quit.yes) return TRUE;
   int done = 0, total = 0;
   for(const GList *l = _runs; l; l = g_list_next(l))
   {
     done += g_atomic_int_get(&((_run_t *)l->data)->done);
     total += ((_run_t *)l->data)->n;
   }
-  dt_app_message_end(message);
-  char *text = g_strdup_printf("L’export n’est pas fini\n%d photo%s sur %d", done, done > 1 ? "s" : "",
-                               total);
-  message = dt_app_message(text, TRUE, "Quitter quand même", _quit_anyway, NULL);
+  char *text = !_runs ? g_strdup("L’impression n’est pas finie")
+    : g_strdup_printf("L’export n’est pas fini\n%d photo%s sur %d%s", done, done > 1 ? "s" : "", total,
+                      _printing() ? "\nL’impression non plus" : "");
+  dt_app_message_end(_quit.message);
+  _quit.message = dt_app_message(text, TRUE, "Quitter quand même", _quit_anyway, NULL);
   g_free(text);
   return FALSE;
+}
+
+void dt_app_export_question_ends(void)
+{
+  if(_runs || _printing()) return;
+  dt_app_message_end(_quit.message);
+  _quit.message = 0;
 }
 
 static int32_t _clean_work(dt_job_t *job)

@@ -91,6 +91,16 @@ static int32_t _search_work(dt_job_t *job)
     // not said by a printer that has no PPD
     if(printer->info.resolution <= 0) printer->info.resolution = 300;
     printer->media = dt_get_media_type(&printer->info);
+    const char *text = cupsGetOption("printer-info", dests[i].num_options, dests[i].options);
+    const gboolean described = text && text[0] && g_utf8_validate(text, -1, NULL)
+                               && strcmp(text, dests[i].name);
+    // 30 letters, of 4 bytes at most
+    char *label = g_utf8_substring(described ? text : dests[i].name, 0,
+                                   MIN(30, g_utf8_strlen(described ? text : dests[i].name, -1)));
+    g_strlcpy(printer->label, label, sizeof(printer->label));
+    g_free(label);
+    // names of CUPS have no spaces
+    if(!described) g_strdelimit(printer->label, "_", ' ');
     found = dests[i].is_default ? g_list_prepend(found, printer) : g_list_append(found, printer);
   }
   cupsFreeDests(n, dests);
@@ -308,6 +318,7 @@ static struct
 {
   int sent;
   char *text;
+  guint message;
 } _last;
 
 static gboolean _printer_is_there(const char *name)
@@ -347,7 +358,7 @@ static void _print(_run_t *run,
     return;
   }
   int width = 0, height = 0;
-  dt_image_get_final_size(print->imgid, &width, &height);
+  dt_app_export_photo_size(print->imgid, &width, &height);
   dt_images_box page;
   if(!dt_app_print_layout(print, width, height, &page))
   {
@@ -371,6 +382,8 @@ static void _print(_run_t *run,
   const int fd = room ? g_mkstemp(path) : -1;
   if(fd >= 0) close(fd);
   if(fd < 0 || !_write_pdf(print, &page, f, path)) run->problem = "pas assez de place sur le disque";
+  // the photo took its time
+  else if(!_printer_is_there(print->info.printer.name)) run->problem = "imprimante introuvable";
   else if(!g_atomic_int_get(&run->stop) && !(run->sent = _hand_over(run, path)))
   {
     run->problem = "refusée par l’imprimante";
@@ -388,7 +401,7 @@ static gboolean _finished(gpointer data)
   dt_app_progress_end(run->pill);
   _runs = g_list_remove(_runs, run);
   g_free(_last.text);
-  const char *printer = run->print.info.printer.name;
+  dt_app_export_question_ends();
   if(run->problem)
   {
     _last.text = g_strdup_printf("%s non imprimée : %s", run->name, run->problem);
@@ -403,8 +416,9 @@ static gboolean _finished(gpointer data)
   else
   {
     _last.sent++;
-    _last.text = g_strdup_printf("%s envoyée à l’imprimante %s", run->name, printer);
-    dt_app_message(_last.text, FALSE, NULL, NULL, NULL);
+    _last.text = g_strdup_printf("%s envoyée à l’imprimante %s", run->name, run->print.printer);
+    dt_app_message_end(_last.message);
+    _last.message = dt_app_message(_last.text, FALSE, NULL, NULL, NULL);
   }
   g_free(run->name);
   g_free(run->detail);
@@ -466,6 +480,11 @@ static void _retry(gpointer data)
 {
   dt_app_print_start(data);
   g_free(data);
+}
+
+gboolean dt_app_print_is_running(void)
+{
+  return _runs != NULL;
 }
 
 void dt_app_print_describe(GString *json)

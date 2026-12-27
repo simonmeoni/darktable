@@ -32,6 +32,9 @@ char *dt_app_print_paper_text(const char *name,
                               const double width,
                               const double height);
 
+/** does the driver call this paper borderless? */
+gboolean dt_app_print_is_borderless(const char *name);
+
 /** "29,7": at most one decimal, none when it is a zero. To free. */
 char *dt_app_print_cm_text(const double mm);
 

@@ -20,6 +20,7 @@
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
 #include "gui/app/export/export_icc.h"
+#include "gui/app/export/export_job.h"
 #include "gui/app/export/export_names.h"
 #include "gui/app/export/export_paper.h"
 #include "gui/app/export/print_job.h"
@@ -28,6 +29,7 @@
 #include "control/conf.h"
 #include "control/control.h"
 #include "control/jobs.h"
+#include "develop/develop.h"
 #include "views/view.h"
 
 #ifndef DT_APP_PRINT
@@ -140,8 +142,11 @@ static void _update(void)
     const double mm = 25.4 / p->info.printer.resolution;
     char *w = dt_app_print_cm_text(mm * box->print.width), *h = dt_app_print_cm_text(mm * box->print.height);
     const dt_printer_info_t *info = &p->info.printer;
-    const double least = MAX(MAX(info->hw_margin_left, info->hw_margin_right),
-                             MAX(info->hw_margin_top, info->hw_margin_bottom));
+    // of the paper that the printer takes by default
+    const gboolean borderless = dt_app_print_is_borderless(p->info.paper.name)
+                                || dt_app_print_is_borderless(p->info.paper.common_name);
+    const double least = borderless ? 0.0 : MAX(MAX(info->hw_margin_left, info->hw_margin_right),
+                                                MAX(info->hw_margin_top, info->hw_margin_bottom));
     note = g_strdup_printf("Photo de %s × %s cm, à %d dpi.%s", w, h, info->resolution,
                            p->info.page.margin_top + 0.05 < least
                              ? " Cette imprimante laisse un bord blanc : elle peut couper la photo." : "");
@@ -256,6 +261,7 @@ static int _wanted_paper(const dt_app_printer_t *printer)
 static void _set_printer(const dt_app_printer_t *printer)
 {
   _s.print.info.printer = printer->info;
+  g_strlcpy(_s.print.printer, printer->label, sizeof(_s.print.printer));
   _s.print.info.printer.intent = _s.intent_kind;
   GPtrArray *labels = g_ptr_array_new_with_free_func(g_free);
   for(const GList *l = printer->papers; l; l = g_list_next(l))
@@ -318,8 +324,7 @@ static void _fill_printers(void)
   {
     const dt_app_printer_t *printer = l->data;
     if(!g_strcmp0(printer->info.name, name)) active = i;
-    // names of CUPS have no spaces
-    g_ptr_array_add(labels, g_strdelimit(g_strdup(printer->info.name), "_", ' '));
+    g_ptr_array_add(labels, g_strdup(printer->label));
   }
   g_free(name);
   _put_list(_s.printer_place, labels, active, _printer_chosen, "app-imprimer-printer");
@@ -456,7 +461,7 @@ static int32_t _measure_work(dt_job_t *job)
   _measure_t *m = g_new(_measure_t, 1);
   *m = *(_measure_t *)dt_control_job_get_params(job);
   // it may have to read the photo and all its settings
-  dt_image_get_final_size(m->imgid, &m->width, &m->height);
+  dt_app_export_photo_size(m->imgid, &m->width, &m->height);
   g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _measured, m, g_free);
   return 0;
 }
@@ -593,6 +598,8 @@ static void _opened(gpointer data)
   dt_app_sheet_set_title("imprimer", title);
   g_free(title);
 
+  // measured from the settings of the library
+  if(dt_view_get_current() == DT_VIEW_DARKROOM) dt_dev_write_history(darktable.develop);
   _measure_t *m = g_new0(_measure_t, 1);
   m->number = ++_s.number;
   m->imgid = _s.print.imgid;

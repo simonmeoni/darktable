@@ -63,9 +63,20 @@ void dt_app_export_start(const GList *photos,
 const char *dt_app_export_original_problem(const dt_imgid_t imgid,
                                            char **detail);
 
-/** before the app quits: FALSE while photos are being exported, and then says
+/** of the finished photo, from its settings in the library. The size that
+ *  darktable remembers (dt_image_get_final_size()) is that of the whole photo
+ *  while a crop tool is open, and stays so. May have to read the photo: not for
+ *  the GUI thread. 0 x 0 when it cannot be known. */
+void dt_app_export_photo_size(const dt_imgid_t imgid,
+                              int *width,
+                              int *height);
+
+/** before the app quits: FALSE while photos are exported or printed, and says
  *  it with a button to quit all the same. GUI thread. */
 gboolean dt_app_export_may_quit(void);
+
+/** takes that question away once all is done. GUI thread. */
+void dt_app_export_question_ends(void);
 
 /** its strings are its own */
 void dt_app_export_settings_copy(dt_app_export_settings_t *to,

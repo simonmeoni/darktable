@@ -50,12 +50,14 @@ PPD = """*PPD-Adobe: "4.3"
 *PageSize Letter/US Letter: ""
 *PageSize A4/A4: ""
 *PageSize A5/A5: ""
+*PageSize A4.Borderless/A4 borderless: ""
 *CloseUI: *PageSize
 *OpenUI *PageRegion: PickOne
 *DefaultPageRegion: Letter
 *PageRegion Letter/US Letter: ""
 *PageRegion A4/A4: ""
 *PageRegion A5/A5: ""
+*PageRegion A4.Borderless/A4 borderless: ""
 *CloseUI: *PageRegion
 *OpenUI *MediaType/Media: PickOne
 *DefaultMediaType: Mat
@@ -66,10 +68,12 @@ PPD = """*PPD-Adobe: "4.3"
 *ImageableArea Letter: "9 15 603 780"
 *ImageableArea A4: "9 15 586 830"
 *ImageableArea A5: "9 15 411 583"
+*ImageableArea A4.Borderless: "0 0 595.28 841.89"
 *DefaultPaperDimension: Letter
 *PaperDimension Letter: "612 792"
 *PaperDimension A4: "595.28 841.89"
 *PaperDimension A5: "419.53 595.28"
+*PaperDimension A4.Borderless: "595.28 841.89"
 """
 
 
@@ -120,11 +124,12 @@ class Cups:
         subprocess.run([self.root + "/usr/sbin/lpadmin", *options], env=self.env, check=True,
                        capture_output=True)
 
-    def add(self, name):
+    def add(self, name, description=None):
         ppd = os.path.join(self.dir, "test.ppd")
         with open(ppd, "w") as f:
             f.write(PPD)
-        self.admin("-p", name, "-v", "file:/dev/null", "-P", ppd, "-E")
+        self.admin("-p", name, "-v", "file:/dev/null", "-P", ppd, "-E",
+                   *(["-D", description] if description else []))
 
     def jobs(self):
         """the documents that CUPS was given, the last one at the end"""
@@ -256,8 +261,8 @@ def test_the_sheet(app, check):
         print("  (no cupsd here: nothing is printed)")
         return
     app.cups.start()
-    for name in ("Epson_photo", "Bureau"):
-        app.cups.add(name)
+    app.cups.add("Epson_photo")
+    app.cups.add("Bureau", "Canon du salon")
     app.cups.admin("-d", "Epson_photo")
     # the app was not started again
     pick(app, 0, 1)
@@ -290,6 +295,10 @@ def test_the_sheet(app, check):
     choose(app, "app-imprimer-size", 0)
     choose(app, "app-imprimer-margin", 0)
     check("a margin smaller than that of the printer is said", "bord blanc" in text(app, "app-imprimer-note"))
+    choose(app, "app-imprimer-paper", 3)
+    check("but not for a paper without a border", printing(app)["lists"][1].startswith("A4 sans bordure")
+          and "bord blanc" not in text(app, "app-imprimer-note"), text(app, "app-imprimer-note"))
+    choose(app, "app-imprimer-paper", 0)
     app.key("Escape")
     app.wait(lambda s: not s["sheet"])
     check.equal("Escape prints nothing", printing(app)["sent"], 0)
@@ -429,7 +438,7 @@ def test_another_printer_and_paper(app, check):
     app.capture("a5")
     app.click_on("app-imprimer-go")
     found = done(app)
-    check("to the other one", found["printed"].endswith("Bureau"), found)
+    check("to the other one", found["printed"].endswith("Canon du salon"), found)
     pdf = read_pdf(app.cups.received("Bureau"))
     check("A5", near(pdf["page"], (210, 148)), pdf["page"])
     x, y, w, h = pdf["photo"]
@@ -454,8 +463,38 @@ def test_what_goes_wrong(app, check):
     app.click_on("app-message-button")
     check("Réessayer prints it", until(app, lambda a: a["sent"] == sent + 1)["sent"] == sent + 1)
     app.cups.received("Bureau")
+    said = app.send("text app-messages")
+    check("by its description, and once", said.count("envoyée à l’imprimante") == 1
+          and "Canon du salon" in said, said)
+    # nothing but a print: quitting asks, and stops asking once it is sent
+    open_print(app)
+    app.click_on("app-imprimer-go")
+    app.xdotool("key", "ctrl+q")
+    end = time.time() + 5
+    while "L’impression n’est pas finie" not in app.send("text app-messages") and time.time() < end:
+        time.sleep(0.05)
+    check("quitting asks", "L’impression n’est pas finie" in app.send("text app-messages")
+          and printing(app)["printing"] == 1, app.send("text app-messages"))
+    app.capture("quitter")
+    check("it is printed all the same", done(app)["sent"] == sent + 2)
+    app.cups.received("Bureau")
+    app.send("sleep 0.3")
+    check("the question goes with it", "pas finie" not in app.send("text app-messages"))
+    # the printer is taken away while the photo is computed
+    app.cups.add("Partante")
+    open_print(app)
+    choose(app, "app-imprimer-printer", 2)
+    assert printing(app)["lists"][0] == "Partante", printing(app)
+    app.click_on("app-imprimer-go")
+    app.send("sleep 0.3")
+    app.cups.admin("-x", "Partante")
+    check("computed at that moment", printing(app)["printing"] == 1)
+    found = done(app)
+    check("a printer that goes meanwhile is said", "imprimante introuvable" in found["printed"], found)
+    check.equal("without a PDF", tmp_files() - app.before, set())
     # the printer is taken away while the sheet is open
     open_print(app)
+    choose(app, "app-imprimer-printer", 1)
     app.cups.admin("-x", "Bureau")
     app.click_on("app-imprimer-go")
     found = done(app)
@@ -469,7 +508,7 @@ def test_what_goes_wrong(app, check):
     app.click_on("app-imprimer-go")
     found = done(app)
     check("a refusal is said, never a success", "refusée par l’imprimante" in found["printed"]
-          and found["sent"] == sent + 1, found)
+          and found["sent"] == sent + 2, found)
     # and the server itself
     open_print(app)
     app.cups.stop()

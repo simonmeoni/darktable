@@ -37,6 +37,7 @@ G_BEGIN_DECLS
 typedef struct dt_app_printer_t
 {
   dt_printer_info_t info;
+  char label[128]; // as the person knows it
   GList *papers; // dt_paper_info_t
   GList *media;  // dt_medium_info_t, NULL when the printer has no choice
 } dt_app_printer_t;
@@ -52,6 +53,7 @@ const GList *dt_app_printers(gboolean *known);
 typedef struct dt_app_print_t
 {
   dt_imgid_t imgid;
+  char printer[128];     // its label
   dt_print_info_t info;  // printer, paper, medium, margins. Its profile and
                          // whether it is landscape are filled by the job
   double width, height;  // cm, in either direction. 0: as large as it can be
@@ -68,6 +70,9 @@ gboolean dt_app_print_layout(dt_app_print_t *print,
 
 /** in the background; says when the printer has it, or why not. GUI thread. */
 void dt_app_print_start(const dt_app_print_t *print);
+
+/** those that wait too. GUI thread */
+gboolean dt_app_print_is_running(void);
 
 /** for the tests */
 void dt_app_print_describe(GString *json);

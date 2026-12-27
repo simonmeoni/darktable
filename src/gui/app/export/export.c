@@ -30,6 +30,9 @@
 #include "gui/app/importer/importer_names.h"
 #include "common/image_cache.h"
 #include "control/conf.h"
+#include "control/control.h"
+#include "control/jobs.h"
+#include "develop/develop.h"
 
 /* what is remembered of the sheet: the paper only. The rest of a preset is
    always that of the table, so that "Exporter en Web" of an album can never
@@ -64,6 +67,7 @@ static struct
   GList *photos;       // ids, as they are when the sheet opens
   _photo_t *sizes;
   int n;
+  int asked;           // counts the sizes that are asked
   char *first;         // file name of the first one
   char *folder;        // path; NULL when what is written cannot be one
   gboolean setting;    // the widgets are being filled, nobody chose
@@ -634,13 +638,53 @@ static void _read_photos(void)
   {
     const dt_image_t *image = dt_image_cache_get(GPOINTER_TO_INT(l->data), 'r');
     if(!image) continue;
-    // cropped if it was already computed, else as the camera made it
+    // cropped if it was already computed, else as the camera made it: enough for
+    // a weight, that is only told
     _s.sizes[i].width = image->final_width > 0 ? image->final_width : image->width;
     _s.sizes[i].height = image->final_height > 0 ? image->final_height : image->height;
     if(!i) _s.first = g_strdup(image->filename);
     dt_image_cache_read_release(image);
   }
   if(!_s.first) _s.first = g_strdup("Photo");
+}
+
+// of one photo the weight is told as it will be: it may be open, and its size
+// not be the one that darktable remembers
+typedef struct _measure_t
+{
+  dt_imgid_t imgid;
+  int number, width, height;
+} _measure_t;
+
+static gboolean _measured(gpointer data)
+{
+  const _measure_t *m = data;
+  if(m->number != _s.asked || !_s.sizes || m->width <= 0 || m->height <= 0) return G_SOURCE_REMOVE;
+  _s.sizes[0].width = m->width;
+  _s.sizes[0].height = m->height;
+  _update();
+  return G_SOURCE_REMOVE;
+}
+
+static int32_t _measure_work(dt_job_t *job)
+{
+  _measure_t *m = g_memdup(dt_control_job_get_params(job), sizeof(_measure_t));
+  dt_app_export_photo_size(m->imgid, &m->width, &m->height);
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _measured, m, g_free);
+  return 0;
+}
+
+static void _measure(void)
+{
+  _s.asked++;
+  if(_s.n != 1) return;
+  if(dt_view_get_current() == DT_VIEW_DARKROOM) dt_dev_write_history(darktable.develop);
+  _measure_t *m = g_new0(_measure_t, 1);
+  m->imgid = GPOINTER_TO_INT(_s.photos->data);
+  m->number = _s.asked;
+  dt_job_t *job = dt_control_job_create(_measure_work, "app export size");
+  dt_control_job_set_params(job, m, g_free);
+  dt_control_add_job(DT_JOB_QUEUE_SYSTEM_BG, job);
 }
 
 static void _forget(void)
@@ -676,6 +720,7 @@ static void _opened(gpointer data)
   _set_folder(_folder_for(_s.album, _s.preset));
   _fill();
   dt_app_print_look(_show_print);
+  _measure();
 }
 
 /* ---- for the tests ---- */
