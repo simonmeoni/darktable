@@ -58,7 +58,7 @@ static struct
 {
   // the panel
   GtkWidget *tiles, *size, *soft, *opacity, *reveal, *threshold;
-  GtkWidget *place, *help, *row, *doubt, *reset, *elsewhere, *elsewhere_text;
+  GtkWidget *place, *help, *row, *off, *doubt, *reset, *elsewhere, *elsewhere_text;
   GSList *sections;
 
   dt_app_correction_tool_t tool;
@@ -66,6 +66,7 @@ static struct
   GList *corrections; // as they are in the history
   dt_mask_id_t chosen;
   gboolean marks_hidden, without;
+  gboolean is_off;          // turned off in darktable: nothing is corrected
   float brush[3];           // size, softness, opacity: the sliders show those of
                             // the chosen correction while there is one
   gboolean away;            // the pointer is not over the photo
@@ -121,7 +122,7 @@ static void _show_panel(void)
   gtk_widget_set_visible(_r.size, tool != DT_APP_OTHER);
   gtk_widget_set_visible(_r.soft, tool == DT_APP_HEAL || tool == DT_APP_CLONE);
   // one place for both: nothing under it moves
-  gtk_stack_set_visible_child(GTK_STACK(_r.place), c ? _r.row : _r.help);
+  gtk_stack_set_visible_child(GTK_STACK(_r.place), _r.is_off ? _r.off : c ? _r.row : _r.help);
   gtk_widget_set_opacity(_r.doubt, c && c->doubt ? 1.0 : 0.0);
 
   int passes = 0;
@@ -145,6 +146,8 @@ static void _reload(void)
 {
   dt_app_corrections_free(_r.corrections);
   _r.corrections = dt_app_corrections_list();
+  _r.is_off = dt_app_corrections_off();
+  if(_r.is_off) _r.chosen = NO_MASKID;
   const dt_app_correction_t *c = _find(_r.chosen);
   if(!c)
     _r.chosen = NO_MASKID;
@@ -366,6 +369,13 @@ static void _elsewhere_clicked(gpointer data)
   _reload();
 }
 
+static void _on_clicked(gpointer data)
+{
+  _finish();
+  dt_app_corrections_turn_on();
+  _reload();
+}
+
 static GtkWidget *_slider(const char *name,
                           const char *label,
                           const double min,
@@ -414,9 +424,15 @@ static GtkWidget *_build(void)
   _r.row = dt_app_row_new(other, remove, _r.doubt, NULL);
   _r.help = dt_app_text_new("", DT_APP_TEXT_MUTED);
   gtk_widget_set_name(_r.help, "app-retouche-help");
+  GtkWidget *off = dt_app_text_new("Retouche désactivée", DT_APP_TEXT_MUTED);
+  gtk_widget_set_name(off, "app-retouche-off");
+  GtkWidget *on = dt_app_button_new("Activer", _on_clicked, NULL);
+  gtk_widget_set_name(on, "app-retouche-on");
+  _r.off = dt_app_row_new(off, on, NULL);
   _r.place = gtk_stack_new();
   gtk_container_add(GTK_CONTAINER(_r.place), _r.help);
   gtk_container_add(GTK_CONTAINER(_r.place), _r.row);
+  gtk_container_add(GTK_CONTAINER(_r.place), _r.off);
 
   _r.reset = dt_app_button_new("Tout réinitialiser", _reset_clicked, NULL);
   gtk_widget_set_name(_r.reset, "app-retouche-reset");
@@ -496,9 +512,14 @@ static float _length(const float *at,
 
 // the marks are only there for the pointer: they never cover the photo when it
 // is only looked at
+static gboolean _marks_visible(void)
+{
+  return !_r.marks_hidden && !_r.without && !_r.is_off;
+}
+
 static gboolean _marks_shown(const dt_app_pointer_t *p)
 {
-  return !_r.marks_hidden && !_r.without && !_r.away && p && p->on_photo;
+  return _marks_visible() && !_r.away && p && p->on_photo;
 }
 
 // how far the pointer is from the chosen correction, or from its source
@@ -638,8 +659,9 @@ static gboolean _pressed(const dt_app_pointer_t *p)
 
   if(p->alt)
   {
-    // what is not seen is not removed
-    if(!_marks_shown(p)) return p->on_photo;
+    // what is not seen is not removed. Beside the photo they come with the
+    // rectangle
+    if(!_marks_visible()) return p->on_photo;
     _r.gesture = _REMOVE;
     _r.to[0] = p->x;
     _r.to[1] = p->y;
@@ -774,13 +796,36 @@ static dt_app_correction_t *_painted(void)
   return c;
 }
 
+// turned off, the correction of a dust is not seen: a click there wants it back
+static gboolean _is_there(const dt_app_correction_t *c)
+{
+  int width = 0, height = 0;
+  dt_app_photo_size(&width, &height);
+  const float side = MIN(width, height);
+  if(c->count > 1 || side < 1.0f) return FALSE;
+  for(const GList *l = _r.corrections; l; l = g_list_next(l))
+  {
+    const dt_app_correction_t *old = l->data;
+    if(old->count == 1
+       && hypotf((old->points[0] - c->points[0]) * width / side,
+                 (old->points[1] - c->points[1]) * height / side) <= old->radius)
+      return TRUE;
+  }
+  return FALSE;
+}
+
 static void _painted_end(void)
 {
   _r.gesture = _NONE;
   if(_r.imgid != dt_app_photo() || _r.stroke->len < 2) return;
   dt_app_correction_t *c = _painted();
   g_array_set_size(_r.stroke, 0);
-  if(dt_app_corrections_add(c, 1, NULL))
+  if(_r.is_off && _is_there(c))
+  {
+    dt_app_corrections_turn_on();
+    _reload();
+  }
+  else if(dt_app_corrections_add(c, 1, NULL))
   {
     dt_app_retouche_select(c->id);
     _r.fresh = TRUE;
@@ -843,7 +888,8 @@ static void _step(GtkWidget *slider,
                   const dt_app_pointer_t *p)
 {
   if(!slider || !gtk_widget_get_visible(slider)) return;
-  if(_marks_shown(p) && dt_is_valid_maskid(_r.chosen) && _from_chosen(p) > 0.0f)
+  // hidden marks change nothing to that
+  if(p->on_photo && !_r.away && dt_is_valid_maskid(_r.chosen) && _from_chosen(p) > 0.0f)
   {
     _finish();
     _r.chosen = NO_MASKID;
@@ -1303,6 +1349,7 @@ static void _photo_changed(const dt_imgid_t imgid)
     if(_r.live) dt_app_corrections_end();
     dt_app_correction_free(_r.live);
     _r.live = NULL;
+    _r.grown = _r.pending = FALSE;
     _stop();
     dt_app_corrections_forget();
     _forget_sweep();
@@ -1484,6 +1531,7 @@ void dt_app_retouche_register(void)
     .left = _left,
     .draw = _draw,
     .cursor = _cursor,
+    .settle = _finish,
   };
   static const dt_app_tool_t tool =
   {

@@ -108,6 +108,24 @@ def test_open(app, check):
     check("dusts", min(_on_screen(app, p) for p in PAIRS) > 40)
 
 
+def test_quick_clicks(app, check):
+    """the photo is not computed again between two of them"""
+    pairs = [p for p in PAIRS if p[2] == 45]
+    for x, y, gap, back in pairs:
+        for at in ((x + gap, x) if back else (x, x + gap)):
+            app.click(*_at(app, at, y))
+    _settle(app)
+    check.equal("one each", _r(app)["count"], 2 * len(pairs))
+    _off(app)
+    for pair in pairs:
+        left = _on_screen(app, pair)
+        check("%s: both are gone" % (pair,), left < SEEN, left)
+    for _ in range(2 * len(pairs)):
+        app.key("ctrl+z")
+    _settle(app)
+    check.equal("one step each", _r(app)["count"], 0)
+
+
 def test_seen_whole(app, check):
     for pair in PAIRS:
         check("%s: one step a click" % (pair,), _click(app, pair))

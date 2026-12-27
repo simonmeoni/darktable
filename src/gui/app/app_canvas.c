@@ -35,6 +35,7 @@ typedef struct dt_app_canvas_view_t
   int (*button_released)(dt_view_t *, double, double, int, uint32_t);
   void (*scrolled)(dt_view_t *, double, double, int, int);
   gboolean (*gesture_pan)(dt_view_t *, double, double, double, double, int);
+  void (*leave)(dt_view_t *);
 } dt_app_canvas_view_t;
 
 static dt_app_canvas_view_t _darkroom;
@@ -462,6 +463,24 @@ void dt_app_canvas_set_tool(const dt_app_canvas_t *c)
   dt_app_canvas_redraw();
 }
 
+void dt_app_canvas_settle(void)
+{
+  GSList *all = g_slist_copy(_stack);
+  for(const GSList *l = all; l; l = g_slist_next(l))
+  {
+    const dt_app_canvas_t *c = l->data;
+    if(g_slist_find(_stack, c) && c->settle) c->settle();
+  }
+  g_slist_free(all);
+}
+
+// also when the app quits: the history is written there
+static void _leave(dt_view_t *view)
+{
+  dt_app_canvas_settle();
+  _darkroom.leave(view);
+}
+
 void dt_app_canvas_redraw(void)
 {
   _update_cursor();
@@ -485,6 +504,7 @@ void dt_app_canvas_init(void)
     WRAP(button_released);
     WRAP(scrolled);
     WRAP(gesture_pan);
+    WRAP(leave);
 #undef WRAP
   }
 }

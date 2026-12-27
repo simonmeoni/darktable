@@ -164,6 +164,14 @@ static void _photo_activated(gpointer instance,
   dt_app_grid_remember();
 }
 
+// raised before the history of the photo that is left is written, whatever the
+// way to the other one (_dev_change_image() of views/darkroom.c)
+static void _photo_is_left(gpointer instance,
+                           gpointer data)
+{
+  dt_app_canvas_settle();
+}
+
 void dt_app_open_photo(const dt_imgid_t imgid)
 {
   if(!dt_is_valid_imgid(imgid)) return;
@@ -358,6 +366,7 @@ static void _say(const char *done,
 
 static void _undo(void)
 {
+  dt_app_canvas_settle();
   dt_app_shape_cancel();
   if(!dt_app_can_undo()) return;
   const dt_undo_type_t type =
@@ -369,6 +378,7 @@ static void _undo(void)
 
 static void _redo(void)
 {
+  dt_app_canvas_settle();
   const dt_undo_type_t type =
     dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_REDO);
   if(type == DT_UNDO_NONE) return;
@@ -566,6 +576,7 @@ static void _center_allocated(GtkWidget *widget,
 
 void dt_app_photo_init(void)
 {
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_ACTIVE_IMAGES_CHANGE, _photo_is_left, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_VIEWMANAGER_THUMBTABLE_ACTIVATE, _photo_activated, NULL);
   g_signal_connect(dt_ui_center_base(darktable.gui->ui), "size-allocate",
                    G_CALLBACK(_center_allocated), NULL);

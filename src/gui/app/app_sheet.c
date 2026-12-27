@@ -93,6 +93,8 @@ void dt_app_sheet_open(const char *id,
   _sheet_t *s = _sheet(id);
   if(!s || !_layer) return;
   if(_open) dt_app_sheet_close();
+  // it may be about the photo as it is now
+  dt_app_canvas_settle();
   _ensure_built(s);
   _open = s;
   gtk_widget_show(s->box);

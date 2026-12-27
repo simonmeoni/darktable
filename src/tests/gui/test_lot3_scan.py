@@ -266,7 +266,6 @@ def test_brackets(app, check):
     _settle(app)
     c = [q for q in _r(app)["corrections"] if q["id"] == _r(app)["chosen"]][0]
     app.key("bracketright")
-    app.send("sleep 1")
     _settle(app)
     d = [q for q in _r(app)["corrections"] if q["id"] == c["id"]][0]
     check("on the chosen one: it grows", d["values"][0] > c["values"][0], (c, d))
@@ -276,7 +275,6 @@ def test_brackets(app, check):
     hashed = app.state()["history_hash"]
     app.move(*_at(app, 1000, 1200))
     app.xdotool("keydown", "alt", "click", 4, "keyup", "alt")
-    app.send("sleep 1")
     _settle(app)
     check.equal("away from it: the brush alone", app.state()["history_hash"], hashed)
     check("larger", _r(app)["size"] > r["size"], (r["size"], _r(app)["size"]))

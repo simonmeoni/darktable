@@ -551,7 +551,8 @@ static void _commit(dt_develop_t *dev,
       DT_LEAVE_GUI_UPDATE();
     }
   }
-  dt_dev_add_masks_history_item_ext(dev, module, used, FALSE);
+  // one that was turned off in darktable stays so
+  dt_dev_add_masks_history_item_ext(dev, module, used && module->enabled, FALSE);
   _outdate(dev, module);
 }
 
@@ -881,7 +882,48 @@ int dt_app_corrections_elsewhere(void)
   return _count(FALSE, NULL, NULL);
 }
 
+gboolean dt_app_corrections_off(void)
+{
+  dt_develop_t *dev = _dev();
+  if(!dev) return FALSE;
+  gboolean off = FALSE;
+  _lock(dev);
+  GList *passes = _passes(dev);
+  for(const GList *l = passes; l && !off; l = g_list_next(l))
+    off = _group(dev, l->data) && !((dt_iop_module_t *)l->data)->enabled;
+  _unlock(dev);
+  g_list_free(passes);
+  return off;
+}
+
 /* ---- changing ---- */
+
+// with history_mutex, in a step that is recorded
+static void _turn_on(dt_develop_t *dev)
+{
+  GList *passes = _passes(dev);
+  for(const GList *l = passes; l; l = g_list_next(l))
+  {
+    dt_iop_module_t *module = l->data;
+    if(!_group(dev, module) || module->enabled) continue;
+    module->enabled = TRUE;
+    _commit(dev, module);
+  }
+  g_list_free(passes);
+}
+
+void dt_app_corrections_turn_on(void)
+{
+  dt_develop_t *dev = _dev();
+  if(!dev || !dt_app_corrections_off()) return;
+  dt_app_corrections_begin();
+  _record(dev);
+  _lock(dev);
+  _turn_on(dev);
+  _unlock(dev);
+  _show(dev);
+  dt_app_corrections_end();
+}
 
 // the last pass, or a new one after it when it is full
 static dt_iop_module_t *_pass_with_room(dt_develop_t *dev)
@@ -958,6 +1000,9 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
 
   dt_app_corrections_begin();
   _record(dev);
+  _lock(dev);
+  _turn_on(dev);
+  _unlock(dev);
   int added = 0;
   while(added < count)
   {
@@ -976,6 +1021,7 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
       c->pass = pass;
       _remember(c);
     }
+    module->enabled = TRUE;
     _commit(dev, module);
     _unlock(dev);
   }

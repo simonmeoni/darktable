@@ -116,6 +116,13 @@ int dt_app_corrections_count(int *passes);
  *  in the list, nor counted, nor found by their id. */
 int dt_app_corrections_elsewhere(void);
 
+/** the module of darktable that has some, of ours or not, is turned off: none
+ *  of them is seen. Adding one turns it on again. */
+gboolean dt_app_corrections_off(void);
+
+/** turns it on, in one step */
+void dt_app_corrections_turn_on(void);
+
 /** adds them all, in one step, over the ones already there. id, pass, source
  *  and doubt are written in the list. A source never falls on another defect
  *  of the list nor on a correction. sampler NULL: the photo as it is on
