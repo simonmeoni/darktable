@@ -161,6 +161,7 @@ def _quiet(app):
 
 def test_one_after_the_other(app, check):
     _large(app)
+    _run(app, "slow 2500")
     _run(app, "model %d" % trouver.READY)
     _tool(app, "m")
     _tile(app, trouver.SKY_TILE)
@@ -221,11 +222,16 @@ def test_skin_and_undo(app, check):
     app.key("ctrl+z")
     app.send("sleep 0.5")
     check("one step for the zone", not _peau(app)["skin"])
+    _run(app, "slow 4000")
     # left for the masks and back before the end
     app.click(x + round(0.8 * width), y + height - 10)
-    app.send("sleep 0.1")
+    app.send("sleep 0.9")
+    check("it is being looked for", _peau(app)["finding"])
     app.key("m")
-    _quiet(app)
+    app.send("sleep 0.5")
+    check("not any more", not _peau(app)["finding"])
+    app.send("sleep 5")
+    _run(app, "slow 0")
     app.key("t")
     app.send("sleep 0.5")
     check("given up with the tool", not _peau(app)["skin"])

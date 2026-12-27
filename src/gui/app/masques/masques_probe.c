@@ -29,6 +29,8 @@
      masques model <state> [fail]    a model that is not one: 0 none, 1 to be
                                      downloaded, 2 there; -1 gives the real one
 
+     masques slow <ms>               each search takes that much more
+
      masques copy                    those that can be made again: how many, and
                                      how many are left out
      masques remake                  on the photo shown
@@ -259,6 +261,8 @@ static void _run(const char *argument,
     dt_app_model_replace(atoi(w[1]) < 0 ? NULL : &stub);
     g_string_append_printf(answer, "%d", _s.looks);
   }
+  else if(!strcmp(what, "slow") && count > 1)
+    dt_app_find_slow(atoi(w[1]));
   else if(!strcmp(what, "copy"))
   {
     int left = 0;

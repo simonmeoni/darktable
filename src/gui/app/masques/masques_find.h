@@ -84,6 +84,9 @@ gboolean dt_app_find_place(const dt_masks_form_t *form,
 gboolean dt_app_find_kind(const dt_masks_form_t *form,
                           dt_app_find_t *what);
 
+/** for the tests: each search takes that much more, in ms */
+void dt_app_find_slow(const int more);
+
 /** gives back the memory that is kept for the next time */
 void dt_app_find_forget(void);
 

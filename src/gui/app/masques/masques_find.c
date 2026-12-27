@@ -75,6 +75,7 @@ static struct
 static GList *_waiting;   // _job_t, the first one is under way
 static gboolean _running; // that one, or one that was given up
 static gboolean _forgets;
+static int _slow;         // ms
 
 static void _free_photo(void)
 {
@@ -389,6 +390,7 @@ static int32_t _run(dt_job_t *job)
 {
   // it stays in _waiting until _done()
   _job_t *j = dt_control_job_get_params(job);
+  if(_slow) g_usleep(1000 * _slow);
   if(_look(j))
   {
     float *mask = _search(&j->request, &j->failed);
@@ -543,6 +545,11 @@ gboolean dt_app_find_kind(const dt_masks_form_t *form,
       return TRUE;
     }
   return FALSE;
+}
+
+void dt_app_find_slow(const int more)
+{
+  _slow = MAX(0, more);
 }
 
 void dt_app_find_forget(void)
