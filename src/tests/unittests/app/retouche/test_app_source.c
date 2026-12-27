@@ -373,6 +373,55 @@ static void _test_not_below_black(void **state)
   assert_true(below <= 60);
 }
 
+// what the heal copies from must not be on a spot: wholly in, or wholly out
+static void _fits(const float gap, const float light, const float dust)
+{
+  _plain(light, 0.01f);
+  _spot(100, 80, 7, dust);
+  _spot(100 + gap, 80, 7, dust);
+  float radius = 22.5f, soft = 0.35f;
+  dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+  const float edge = radius * (1.0f + soft);
+  assert_true(radius >= 7.0f && edge < 60.0f);
+  assert_true(edge <= gap - 7.0f || radius >= gap + 7.0f);
+}
+
+static void _test_close_dusts(void **state)
+{
+  for(float gap = 16.0f; gap < 60.0f; gap += 1.0f)
+  {
+    _fits(gap, 0.08f, 1.0f);
+    _fits(gap, 0.55f, 1.0f);
+    _fits(gap, 0.7f, 0.1f);
+  }
+}
+
+static void _test_a_dust_larger_than_the_brush(void **state)
+{
+  _plain(0.1f, 0.01f);
+  _spot(100, 80, 24, 1.0f);
+  float radius = 22.5f, soft = 0.35f;
+  assert_true(dt_app_source_fit(&_map, 100, 80, 3.0f, &radius, &soft));
+  assert_true(radius >= 24.0f && radius < 40.0f);
+}
+
+// alone, on nothing, on an edge, beside the photo: the area is the one asked for
+static void _test_as_asked(void **state)
+{
+  float radius = 22.5f, soft = 0.35f;
+  _plain(0.1f, 0.02f);
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  _spot(100, 80, 7, 1.0f);
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  _plain(0.1f, 0.01f);
+  for(int y = 80; y < H; y++)
+    for(int x = 0; x < W; x++) _set(x, y, 0.7f);
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  for(int k = 0; k < W * H; k++) _state[k] = DT_APP_SOURCE_OUTSIDE;
+  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_true(radius == 22.5f && soft == 0.35f);
+}
+
 static void _test_nothing(void **state)
 {
   _plain(0.5f, 0.02f);
@@ -405,6 +454,9 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_a_blurred_defect_is_no_doubt),
     cmocka_unit_test(_test_a_cheek_is_no_doubt),
     cmocka_unit_test(_test_not_below_black),
+    cmocka_unit_test(_test_close_dusts),
+    cmocka_unit_test(_test_a_dust_larger_than_the_brush),
+    cmocka_unit_test(_test_as_asked),
     cmocka_unit_test(_test_nothing),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

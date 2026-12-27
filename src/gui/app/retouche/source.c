@@ -861,6 +861,196 @@ int dt_app_source_find(const dt_app_source_map_t *map,
   return kept;
 }
 
+/* ---- the area of a click ---- */
+
+// a square moved over the map: the darkest or the lightest place under it
+static void _extreme(const float *from,
+                     float *to,
+                     const int width,
+                     const int height,
+                     const int reach,
+                     const gboolean most,
+                     float *row)
+{
+  for(int pass = 0; pass < 2; pass++)
+  {
+    const int length = pass ? height : width, lines = pass ? width : height;
+    const int step = pass ? width : 1, next = pass ? 1 : width;
+    const float *source = pass ? to : from;
+    for(int k = 0; k < lines; k++)
+    {
+      for(int i = 0; i < length; i++) row[i] = source[(size_t)k * next + (size_t)i * step];
+      for(int i = 0; i < length; i++)
+      {
+        float v = row[i];
+        for(int j = MAX(0, i - reach); j <= MIN(length - 1, i + reach); j++)
+          v = most ? MAX(v, row[j]) : MIN(v, row[j]);
+        to[(size_t)k * next + (size_t)i * step] = v;
+      }
+    }
+  }
+}
+
+/* the part of light that is a spot smaller than the square: what is left of it
+   once it was worn away and grown again. An edge or a slope leaves nothing. */
+static void _spots(const float *light,
+                   float *spots,
+                   float *work,
+                   float *row,
+                   const int width,
+                   const int height,
+                   const int reach,
+                   const gboolean bright)
+{
+  const size_t size = (size_t)width * height;
+  _extreme(light, work, width, height, reach, !bright, row);
+  _extreme(work, spots, width, height, reach, bright, row);
+  for(size_t k = 0; k < size; k++) spots[k] = fabsf(light[k] - spots[k]);
+}
+
+// what of the spots is on the edge, or of the clicked one outside
+static float _on_edge(const float *spots,
+                      const uint8_t *clicked,
+                      const int width,
+                      const int height,
+                      const float x,
+                      const float y,
+                      const float full,
+                      const float edge,
+                      const float margin)
+{
+  const float inside = full - 0.7f * margin, outside = edge + margin;
+  float sum = 0.0f;
+  for(int j = 0; j < height; j++)
+    for(int i = 0; i < width; i++)
+    {
+      const size_t k = (size_t)j * width + i;
+      if(spots[k] <= 0.0f) continue;
+      const float d = hypotf(i - x, j - y);
+      if(d > inside && (d < outside || clicked[k])) sum += spots[k];
+    }
+  return sum;
+}
+
+gboolean dt_app_source_fit(const dt_app_source_map_t *map,
+                           const float x,
+                           const float y,
+                           const float margin,
+                           float *radius,
+                           float *soft)
+{
+  const int width = map->width, height = map->height;
+  const size_t size = (size_t)width * height;
+  const float edge = *radius * (1.0f + *soft);
+  const int reach = (int)ceilf(edge);
+  if(!(x >= 0.0f && y >= 0.0f && x <= width - 1 && y <= height - 1) || reach < 2) return FALSE;
+
+  gboolean better = FALSE;
+  float *light = malloc(sizeof(float) * size), *work = malloc(sizeof(float) * size);
+  float *spots = malloc(sizeof(float) * size), *sorted = malloc(sizeof(float) * size);
+  float *row = malloc(sizeof(float) * MAX(width, height));
+  uint8_t *clicked = calloc(size, 1);
+  int *todo = malloc(sizeof(int) * size);
+  if(!light || !work || !spots || !sorted || !row || !clicked || !todo) goto end;
+
+  float mean = 0.0f;
+  size_t known = 0;
+  for(size_t k = 0; k < size; k++)
+  {
+    light[k] = (map->rgb[3 * k] + map->rgb[3 * k + 1] + map->rgb[3 * k + 2]) / 3.0f;
+    if(map->state[k] == DT_APP_SOURCE_OUTSIDE) continue;
+    mean += light[k];
+    known++;
+  }
+  if(!known) goto end;
+  // beside the photo nothing is a spot
+  for(size_t k = 0; k < size; k++)
+    if(map->state[k] == DT_APP_SOURCE_OUTSIDE) light[k] = mean / known;
+
+  // the one under the click, light or dark: only others like it are looked at
+  int start = -1;
+  float peak = 0.0f, grain = 0.0f;
+  gboolean bright = TRUE;
+  for(int kind = 0; kind < 2; kind++)
+  {
+    _spots(light, spots, work, row, width, height, reach, kind == 0);
+    memcpy(sorted, spots, sizeof(float) * size);
+    qsort(sorted, size, sizeof(float), _by_value);
+    const float noise = sorted[size / 2];
+    const float near = MAX(1.5f, 0.5f * *radius);
+    for(int j = MAX(0, (int)(y - near)); j <= MIN(height - 1, (int)(y + near) + 1); j++)
+      for(int i = MAX(0, (int)(x - near)); i <= MIN(width - 1, (int)(x + near) + 1); i++)
+      {
+        const float v = spots[(size_t)j * width + i];
+        if(hypotf(i - x, j - y) > near || v <= peak) continue;
+        peak = v;
+        grain = noise;
+        start = j * width + i;
+        bright = kind == 0;
+      }
+  }
+  if(start < 0 || peak < 0.06f || peak < 6.0f * grain) goto end;
+  if(bright) _spots(light, spots, work, row, width, height, reach, TRUE);
+  // a reduced photo has a faint skirt around a spot, then a dark ring, that makes
+  // the ground between two of them look like a part of both. There is hardly any
+  // light in these: the values are those of the eye
+  const float least = MAX(3.0f * grain, 0.22f * peak);
+  for(size_t k = 0; k < size; k++)
+    if(spots[k] < least) spots[k] = 0.0f;
+
+  int left = 1;
+  todo[0] = start;
+  clicked[start] = 1;
+  while(left)
+  {
+    const int k = todo[--left], i = k % width, j = k / width;
+    const int next[4] = { i ? k - 1 : -1, i < width - 1 ? k + 1 : -1, j ? k - width : -1,
+                          j < height - 1 ? k + width : -1 };
+    for(int n = 0; n < 4; n++)
+      if(next[n] >= 0 && !clicked[next[n]] && spots[next[n]] > 0.0f)
+      {
+        clicked[next[n]] = 1;
+        todo[left++] = next[n];
+      }
+  }
+
+  if(_on_edge(spots, clicked, width, height, x, y, *radius, edge, margin) <= 0.0f) goto end;
+  float least_change = FLT_MAX, full = 0.0f, softness = 0.0f;
+  const float softs[] = { *soft, 0.5f * *soft, 0.0f };
+  // with some room, but near what was asked for; a larger one also takes what
+  // was not clicked, and is only for what a smaller one cannot leave out
+  for(float room = 1.5f; room > 0.2f; room -= 0.2f)
+    for(int s = 0; s < G_N_ELEMENTS(softs); s++)
+      for(int i = -28; i <= 16; i++)
+      {
+        const float e = edge * powf(1.035f, i), f = MAX(1.0f, e / (1.0f + softs[s]));
+        const float change = logf(e / edge) * (i > 0 ? 2.0f : -1.0f) + 0.05f * s
+                             + 0.5f * (1.5f - room);
+        if(change >= least_change
+           || _on_edge(spots, clicked, width, height, x, y, f, e, room * margin) > 0.0f)
+          continue;
+        least_change = change;
+        full = f;
+        softness = softs[s];
+      }
+  if(full > 0.0f)
+  {
+    *radius = full;
+    *soft = softness;
+    better = TRUE;
+  }
+
+end:
+  free(light);
+  free(work);
+  free(spots);
+  free(sorted);
+  free(row);
+  free(clicked);
+  free(todo);
+  return better;
+}
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent

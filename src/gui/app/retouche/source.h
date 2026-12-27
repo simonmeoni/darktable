@@ -69,6 +69,19 @@ int dt_app_source_find(const dt_app_source_map_t *map,
                        dt_app_source_t *sources,
                        const int max);
 
+/** the area of a click, as near as possible to the one asked for, that has the
+ *  defect under it, and every other one like it, wholly inside or wholly
+ *  outside: what is on its edge is spread all over it by the heal. x, y and
+ *  radius in pixels of the map, that goes three times as far as the edge, and
+ *  so is margin: how far from the edge they should be, less if they cannot.
+ *  FALSE when they are fine as they are, or when no other one is better. */
+gboolean dt_app_source_fit(const dt_app_source_map_t *map,
+                           const float x,
+                           const float y,
+                           const float margin,
+                           float *radius,
+                           float *soft);
+
 G_END_DECLS
 
 // clang-format off

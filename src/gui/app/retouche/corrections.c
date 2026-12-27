@@ -686,6 +686,41 @@ static int _sources(const dt_app_correction_t *c,
   return n;
 }
 
+// a click only says about where, and a brush is seldom of the size of the dust
+static void _fit(dt_app_correction_t *c,
+                 const dt_app_sampler_t *sampler)
+{
+  int width, height;
+  if(c->count > 1 || !sampler || !dt_app_photo_size(&width, &height)) return;
+  const float side = MIN(width, height);
+  const float edge = dt_app_correction_edge(c) * side;
+  // finer than the screen: between two of its pixels the edge of a spot is known
+  const float pixel = MAX(MAX(1.0f, edge / 24.0f), MIN(0.5f * sampler->detail * side, edge / 8.0f));
+  const int half = (int)ceilf(3.0f * edge / pixel), across = 2 * half + 1;
+  const size_t size = (size_t)across * across;
+  float *at = malloc(sizeof(float) * 2 * size), *rgb = malloc(sizeof(float) * 3 * size);
+  uint8_t *state = malloc(size);
+  if(at && rgb && state)
+  {
+    for(size_t k = 0; k < size; k++)
+    {
+      at[2 * k] = c->points[0] + ((int)(k % across) - half) * pixel / width;
+      at[2 * k + 1] = c->points[1] + ((int)(k / across) - half) * pixel / height;
+    }
+    sampler->sample(sampler->data, at, size, rgb, state);
+    const dt_app_source_map_t map = { across, across, rgb, state };
+    float radius = c->radius * side / pixel;
+    // on the photo seen whole, or exported small, a dust spreads over a pixel, and
+    // a little farther than it is seen
+    const float margin = 1.35f * MAX(sampler->detail * side, MAX(width, height) / 800.0f) / pixel;
+    if(dt_app_source_fit(&map, half, half, margin, &radius, &c->soft))
+      c->radius = radius * pixel / side;
+  }
+  free(at);
+  free(rgb);
+  free(state);
+}
+
 // the best source, or the best of those that m does not have. FALSE when m has
 // them all: c is then as it was
 static gboolean _choose(dt_app_correction_t *c,
@@ -911,7 +946,10 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
   {
     corrections[i].id = NO_MASKID;
     if(corrections[i].auto_source)
+    {
+      _fit(corrections + i, sampler ? sampler : screen);
       _choose(corrections + i, NULL, sampler ? sampler : screen, others, corrections, count);
+    }
     else
       corrections[i].doubt = FALSE;
   }

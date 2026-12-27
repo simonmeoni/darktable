@@ -33,6 +33,8 @@
 // a mark never gets smaller: what it is about would be hidden under its line
 #define RING 6.5f
 #define NEAR 60.0f
+// and the smallest one is still taken by the hand
+#define TOUCH 4.0f
 // smaller than that the brush is a cross
 #define BRUSH_SEEN 3.0f
 
@@ -500,8 +502,7 @@ static gboolean _marks_shown(const dt_app_pointer_t *p)
 }
 
 // how far the pointer is from the chosen correction, or from its source
-static float _from_chosen(const dt_app_pointer_t *p,
-                          _part_t *part)
+static float _from_chosen(const dt_app_pointer_t *p)
 {
   const dt_app_correction_t *c = _chosen();
   float *here = c ? _on_screen(c, FALSE) : NULL, *there = c ? _on_screen(c, TRUE) : NULL;
@@ -512,51 +513,63 @@ static float _from_chosen(const dt_app_pointer_t *p,
     const float to_here = _distance(here, c->count, p->x, p->y);
     const float to_there = _distance(there, c->count, p->x, p->y);
     best = MAX(0.0f, MIN(to_here, to_there) - radius);
-    if(part) *part = to_there < to_here ? _ON_SOURCE : _ON_CORRECTION;
   }
   g_free(here);
   g_free(there);
   return best;
 }
 
-// what a press at that place takes; id is the correction
+// what a press at that place takes; id is the correction. Only what a correction
+// really covers is its own, not all of its ring: another dust may be under it
 static _part_t _part_at(const dt_app_pointer_t *p,
                         dt_mask_id_t *id)
 {
   *id = NO_MASKID;
   if(!_marks_shown(p)) return _NOTHING;
+  const dt_app_correction_t *chosen = _chosen();
+  int count = 0;
+  for(const GList *l = _r.corrections; l; l = g_list_next(l))
+    count += ((dt_app_correction_t *)l->data)->count;
+  if(!count) return _NOTHING;
+  // all at once: there may be hundreds
+  float *points = g_new(float, 2 * count), *next = points;
+  for(const GList *l = _r.corrections; l; l = g_list_next(l))
+  {
+    const dt_app_correction_t *c = l->data;
+    memcpy(next, c->points, 2 * c->count * sizeof(float));
+    next += 2 * c->count;
+  }
+  const float at[2] = { p->u, p->v };
+  const float unit = _length(at, 1.0f);
   _part_t part = _NOTHING;
-  if(_from_chosen(p, &part) == 0.0f)
+  float best = FLT_MAX;
+  if(dt_app_photo_to_screen(points, count))
   {
-    *id = _chosen()->id;
-    return part;
-  }
-
-  const int count = g_list_length(_r.corrections);
-  float *marks = g_new(float, 2 * MAX(1, count));
-  int i = 0;
-  for(const GList *l = _r.corrections; l; l = g_list_next(l), i++)
-    memcpy(marks + 2 * i, ((dt_app_correction_t *)l->data)->points, 2 * sizeof(float));
-  int nearest = -1;
-  float best = 9.0f;
-  if(count && dt_app_photo_to_screen(marks, count))
-    for(i = 0; i < count; i++)
+    next = points;
+    for(const GList *l = _r.corrections; l; l = g_list_next(l))
     {
-      const float d = hypotf(marks[2 * i] - p->x, marks[2 * i + 1] - p->y);
-      if(d <= best)
-      {
-        best = d;
-        nearest = i;
-      }
+      const dt_app_correction_t *c = l->data;
+      const float d = _distance(next, c->count, p->x, p->y);
+      next += 2 * c->count;
+      if(d > MAX(TOUCH, unit * c->radius) || d >= best) continue;
+      best = d;
+      *id = c->id;
+      part = _ON_CORRECTION;
     }
-  g_free(marks);
-  if(nearest < 0)
-  {
-    *id = NO_MASKID;
-    return _NOTHING;
   }
-  *id = ((dt_app_correction_t *)g_list_nth_data(_r.corrections, nearest))->id;
-  return _ON_CORRECTION;
+  g_free(points);
+  float *source = chosen ? _on_screen(chosen, TRUE) : NULL;
+  if(source)
+  {
+    const float d = _distance(source, chosen->count, p->x, p->y);
+    if(d <= MAX(TOUCH, unit * chosen->radius) && d < best)
+    {
+      *id = chosen->id;
+      part = _ON_SOURCE;
+    }
+    g_free(source);
+  }
+  return part;
 }
 
 /* ---- the mouse ---- */
@@ -830,7 +843,7 @@ static void _step(GtkWidget *slider,
                   const dt_app_pointer_t *p)
 {
   if(!slider || !gtk_widget_get_visible(slider)) return;
-  if(_marks_shown(p) && dt_is_valid_maskid(_r.chosen) && _from_chosen(p, NULL) > 0.0f)
+  if(_marks_shown(p) && dt_is_valid_maskid(_r.chosen) && _from_chosen(p) > 0.0f)
   {
     _finish();
     _r.chosen = NO_MASKID;
@@ -1141,7 +1154,7 @@ static void _draw(cairo_t *cr,
   }
   else if(_marks_shown(p))
   {
-    const gboolean near = _from_chosen(p, NULL) < NEAR;
+    const gboolean near = _from_chosen(p) < NEAR;
     _draw_marks(cr, width, height, !near);
     if(near) _draw_chosen(cr);
   }
