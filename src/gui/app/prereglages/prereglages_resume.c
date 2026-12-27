@@ -218,6 +218,42 @@ static gboolean _put_back(const _kept_t *kept)
   return TRUE;
 }
 
+// what a person can change in a photo, with all its versions: the .xmp that
+// darktable writes after that is the good one
+static char *_fingerprint(const dt_imgid_t imgid)
+{
+  static const char *const queries[] =
+  {
+    // the stars, "rejected", the place, the date
+    "SELECT id, flags & 15, history_end, longitude, latitude, altitude, datetime_taken"
+    " FROM main.images WHERE id IN (" VERSIONS ") ORDER BY 1",
+    "SELECT imgid, color FROM main.color_labels WHERE imgid IN (" VERSIONS ") ORDER BY 1, 2",
+    "SELECT imgid, key, value FROM main.meta_data WHERE imgid IN (" VERSIONS ") ORDER BY 1, 2, 3",
+    "SELECT i.imgid, i.tagid FROM main.tagged_images AS i JOIN data.tags AS t ON t.id = i.tagid"
+    " WHERE i.imgid IN (" VERSIONS ") AND t.name NOT LIKE 'darktable|%' ORDER BY 1, 2",
+    "SELECT imgid, num, operation, enabled, hex(op_params), hex(blendop_params), multi_name"
+    " FROM main.history WHERE imgid IN (" VERSIONS ") ORDER BY 1, 2",
+  };
+  GChecksum *sum = g_checksum_new(G_CHECKSUM_SHA256);
+  for(int i = 0; i < G_N_ELEMENTS(queries); i++)
+  {
+    sqlite3_stmt *stmt;
+    DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db), queries[i], -1, &stmt, NULL);
+    DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+    while(sqlite3_step(stmt) == SQLITE_ROW)
+      for(int c = 0; c < sqlite3_column_count(stmt); c++)
+      {
+        const char *text = (const char *)sqlite3_column_text(stmt, c);
+        g_checksum_update(sum, (const guchar *)(text ? text : ""), text ? strlen(text) + 1 : 1);
+      }
+    sqlite3_finalize(stmt);
+    g_checksum_update(sum, (const guchar *)"|", 1);
+  }
+  char *print = g_strdup(g_checksum_get_string(sum));
+  g_checksum_free(sum);
+  return print;
+}
+
 /* ---- waiting for darktable ---- */
 
 // darktable dates each .xmp it has written, and only those
@@ -302,7 +338,11 @@ void dt_app_resume_settle(GPtrArray *photos)
     {
       const dt_app_resumed_t *photo = g_ptr_array_index(photos, i);
       if(!photo->kept) continue;
-      for(guint k = 0; k < photo->kept->len; k++)
+      // if it changes from here on, darktable writes after us
+      char *print = _fingerprint(photo->imgid);
+      const gboolean touched = g_strcmp0(print, photo->print) != 0;
+      g_free(print);
+      for(guint k = 0; !touched && k < photo->kept->len; k++)
         keep |= _put_back(g_ptr_array_index(photo->kept, k));
     }
   }
@@ -718,7 +758,10 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
     resumed->why = altered ? "déjà réglée ici, ses réglages sont gardés"
       : "les réglages de son fichier .xmp d’ici n’ont pas pu être lus ; il est laissé tel quel";
     if(own && own->len)
+    {
       resumed->kept = own;
+      resumed->print = _fingerprint(imgid);
+    }
     else if(own)
       g_ptr_array_unref(own);
     return resumed;
@@ -776,6 +819,7 @@ void dt_app_resumed_free(gpointer data)
   g_free(resumed->name);
   if(resumed->t) dt_app_translation_free(resumed->t);
   if(resumed->kept) g_ptr_array_unref(resumed->kept);
+  g_free(resumed->print);
   g_free(resumed);
 }
 

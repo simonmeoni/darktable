@@ -118,6 +118,32 @@ def test_damaged(app, check):
     check("the work of a version is kept", notes["T4.CR2"][0] == 2, notes)
 
 
+def test_star_meanwhile(app, check):
+    top = folder(app, "Note", 16)
+    shutil.copy(os.path.join(app.home, "Avant", "A0.CR2.xmp"), os.path.join(top, "N0.CR2.xmp"))
+    app.send("sheet -")
+    app.send("show grid")
+    app.send("prereglages-reprendre " + top)
+    app.send("sheet -")
+    find = "select id from images where filename = 'N0.CR2'"
+    for _ in range(100):
+        if rows(app, find):
+            break
+        app.send("sleep 0.05")
+    app.send("sleep 0.3")
+    app.key("ctrl+a")
+    app.key("5")
+    app.send("sleep 0.2")
+    check("in the middle of it", json.loads(app.send("prereglages-reprendre"))["running"])
+    while json.loads(app.send("prereglages-reprendre"))["running"]:
+        app.send("sleep 0.2")
+    app.send("sleep 3")
+    stars = rows(app, "select flags & 7 from images where filename = 'N0.CR2'")[0][0]
+    text = open(os.path.join(top, "N0.CR2.xmp")).read()
+    check("the star is in the library and in the .xmp", stars == 5 and 'xmp:Rating="5"' in text, stars)
+    check("with its settings", "retouch" in text)
+
+
 def test_applied(app, check):
     """finished photos: Lightroom has put its settings in the pixels"""
     top = folder(app, "Finis")

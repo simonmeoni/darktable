@@ -47,6 +47,7 @@ typedef struct dt_app_resumed_t
   dt_imgid_t imgid;
   gboolean unwritten;        // its settings are in the library only
   GPtrArray *kept;           // our .xmp files that are to stay as they were
+  char *print;               // of what these say, to see if somebody changes it
 } dt_app_resumed_t;
 
 /** adds a photo to the library where it is, in an album, with the settings
