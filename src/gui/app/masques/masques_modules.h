@@ -19,6 +19,7 @@
 
 #include "gui/app/masques/masques.h"
 #include "gui/app/masques/masques_zone.h"
+#include "gui/app/peau/peau_calc.h"
 
 G_BEGIN_DECLS
 
@@ -93,6 +94,30 @@ gboolean dt_app_mask_set_off(const dt_mask_id_t id,
 gboolean dt_app_mask_rename(const dt_mask_id_t id,
                             const char *name);
 gboolean dt_app_mask_remove(const dt_mask_id_t id);
+
+/* ---- the skin: one zone more, not in the list ---- */
+
+/* its zone and its smoothing are one instance of "atrous" */
+
+typedef struct dt_app_skin_t
+{
+  dt_app_zone_t *zone; // NULL: changed in darktable
+  double v[DT_APP_SKIN_SETTINGS];
+  gboolean elsewhere;  // set in darktable to what no slider gives
+} dt_app_skin_t;
+
+/** NULL if the skin of this photo was not looked for */
+dt_app_skin_t *dt_app_skin_get(void);
+void dt_app_skin_free(dt_app_skin_t *skin);
+
+/** the instance, or NULL */
+dt_iop_module_t *dt_app_skin_module(void);
+
+/** the first time, with the settings at their start */
+gboolean dt_app_skin_set_zone(const dt_app_zone_t *zone);
+gboolean dt_app_skin_set(const dt_app_skin_setting_t setting,
+                         const double value);
+gboolean dt_app_skin_remove(void);
 
 /** width and height of the original, for masques_zone.h */
 gboolean dt_app_mask_photo_size(float size[2]);

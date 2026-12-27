@@ -31,6 +31,7 @@
 #include <string.h>
 
 #define ZONE "masque de l'app"     // name of the group that has the zone
+#define SKIN "peau de l'app"        // the same for the skin
 #define PREFIX "Masque · "         // name of the instances, for darktable's panel
 
 typedef enum _part_t
@@ -42,7 +43,9 @@ typedef enum _part_t
   _SATURATION,
   _TEXTURE,
   _CLARITY,
-  _PARTS
+  _PARTS, // of a mask
+  _SKIN = _PARTS,
+  _PARTS_AND_SKIN
 } _part_t;
 
 #define NO_PART DT_APP_PARTS
@@ -58,7 +61,7 @@ static const struct
   const char *group;  // name of the group of its mask
   const char *suffix; // two instances of one module are told apart
   dt_app_part_t part; // the same one for the whole photo
-} _parts[_PARTS] =
+} _parts[_PARTS_AND_SKIN] =
 {
   [_EXPOSURE] = { "exposure", ZONE, "", DT_APP_PART_EXPOSURE },
   [_TONES] = { "toneequal", ZONE ", tons", "", DT_APP_PART_TONES },
@@ -67,6 +70,7 @@ static const struct
   [_SATURATION] = { "colorbalancergb", ZONE ", saturation", " (saturation)", DT_APP_PART_COLOR },
   [_TEXTURE] = { "diffuse", ZONE ", texture", "", DT_APP_PART_TEXTURE },
   [_CLARITY] = { "bilat", ZONE ", clarté", "", DT_APP_PART_CLARITY },
+  [_SKIN] = { "atrous", SKIN, "", NO_PART },
 };
 
 static const struct { _part_t part; dt_app_setting_t setting; } _locals[DT_APP_LOCALS] =
@@ -118,7 +122,7 @@ static dt_masks_form_t *_root(const dt_develop_t *dev,
      || !(b->mask_mode & DEVELOP_MASK_FLEXI) || !dt_is_valid_maskid(b->mask_id))
     return NULL;
   dt_masks_form_t *root = dt_masks_get_from_id(dev, b->mask_id);
-  return root && g_str_has_prefix(root->name, ZONE) ? root : NULL;
+  return root && (g_str_has_prefix(root->name, ZONE) || !strcmp(root->name, SKIN)) ? root : NULL;
 }
 
 static gboolean _is_part(const dt_develop_t *dev,
@@ -136,7 +140,7 @@ gboolean dt_app_masques_is_ours(const dt_iop_module_t *module)
   if(!dev) return FALSE;
   gboolean ours = FALSE;
   _lock(dev);
-  for(int p = 0; p < _PARTS && !ours; p++) ours = _is_part(dev, module, p);
+  for(int p = 0; p < _PARTS_AND_SKIN && !ours; p++) ours = _is_part(dev, module, p);
   _unlock(dev);
   return ours;
 }
@@ -511,17 +515,29 @@ static void _commit_masks(dt_develop_t *dev,
   _was_written(module);
 }
 
-dt_mask_id_t dt_app_mask_add(const char *name,
-                             const dt_app_zone_t *zone)
+static void _skin_to_params(const dt_iop_module_t *module,
+                            const double v[DT_APP_SKIN_SETTINGS],
+                            dt_iop_params_t *params)
+{
+  float size[2] = { 1.0f, 1.0f };
+  dt_app_mask_photo_size(size);
+  dt_app_skin_to_curves(v, MAX(size[0], size[1]), _real(module, params, "x[0][0]"),
+                        _real(module, params, "y[0][0]"));
+}
+
+// an instance with a zone of its own
+static dt_mask_id_t _add(const _part_t part,
+                         const char *name,
+                         const dt_app_zone_t *zone)
 {
   dt_develop_t *dev = _dev();
   if(!dev) return NO_MASKID;
-  GList *forms = dt_app_zone_write(zone, dev->forms, NO_MASKID, ZONE);
+  GList *forms = dt_app_zone_write(zone, dev->forms, NO_MASKID, _parts[part].group);
   if(!forms) return NO_MASKID;
   const dt_mask_id_t id = ((dt_masks_form_t *)forms->data)->formid;
   dt_app_masks_begin();
   _record(dev);
-  dt_iop_module_t *carrier = _make(dev, _EXPOSURE, name);
+  dt_iop_module_t *carrier = _make(dev, part, name);
   if(!carrier)
   {
     dt_app_masks_end();
@@ -532,9 +548,15 @@ dt_mask_id_t dt_app_mask_add(const char *name,
   _lock(dev);
   _replace_forms(dev, id, forms);
   _give_mask(carrier, id);
-  const double none[DT_APP_LOCALS] = { 0.0 };
-  _to_params(carrier, _EXPOSURE, none, carrier->params);
-  _set_enabled(carrier, TRUE);
+  if(part == _SKIN)
+    _skin_to_params(carrier, (const double[DT_APP_SKIN_SETTINGS])DT_APP_SKIN_START, carrier->params);
+  else
+  {
+    const double none[DT_APP_LOCALS] = { 0.0 };
+    _to_params(carrier, part, none, carrier->params);
+  }
+  // the smoothing starts at 0
+  _set_enabled(carrier, part != _SKIN);
   _commit_masks(dev, carrier);
   _unlock(dev);
   _show(dev);
@@ -542,13 +564,20 @@ dt_mask_id_t dt_app_mask_add(const char *name,
   return id;
 }
 
-gboolean dt_app_mask_set_zone(const dt_mask_id_t id,
-                              const dt_app_zone_t *zone)
+dt_mask_id_t dt_app_mask_add(const char *name,
+                             const dt_app_zone_t *zone)
+{
+  return _add(_EXPOSURE, name, zone);
+}
+
+static gboolean _change_zone(dt_iop_module_t *carrier,
+                             const dt_app_zone_t *zone,
+                             const _part_t part)
 {
   dt_develop_t *dev = _dev();
-  dt_iop_module_t *carrier = dt_app_mask_module(id);
   if(!dev || !carrier) return FALSE;
-  GList *forms = dt_app_zone_write(zone, dev->forms, id, ZONE);
+  const dt_mask_id_t id = carrier->blend_params->mask_id;
+  GList *forms = dt_app_zone_write(zone, dev->forms, id, _parts[part].group);
   if(!forms) return FALSE;
   dt_app_masks_begin();
   _record(dev);
@@ -559,6 +588,12 @@ gboolean dt_app_mask_set_zone(const dt_mask_id_t id,
   _show(dev);
   dt_app_masks_end();
   return TRUE;
+}
+
+gboolean dt_app_mask_set_zone(const dt_mask_id_t id,
+                              const dt_app_zone_t *zone)
+{
+  return _change_zone(dt_app_mask_module(id), zone, _EXPOSURE);
 }
 
 static void _values(dt_develop_t *dev,
@@ -749,6 +784,108 @@ gboolean dt_app_mask_remove(const dt_mask_id_t id)
     _replace_forms(dev, root, NULL);
     _unlock(dev);
   }
+  _show(dev);
+  dt_app_masks_end();
+  return TRUE;
+}
+
+/* ---- the skin ---- */
+
+static dt_iop_module_t *_skin(const dt_develop_t *dev)
+{
+  for(const GList *l = dev->iop; l; l = g_list_next(l))
+    if(_is_part(dev, l->data, _SKIN)) return l->data;
+  return NULL;
+}
+
+dt_iop_module_t *dt_app_skin_module(void)
+{
+  dt_develop_t *dev = _dev();
+  if(!dev) return NULL;
+  _lock(dev);
+  dt_iop_module_t *module = _skin(dev);
+  _unlock(dev);
+  return module;
+}
+
+dt_app_skin_t *dt_app_skin_get(void)
+{
+  dt_develop_t *dev = _dev();
+  float size[2] = { 1.0f, 1.0f };
+  if(!dev) return NULL;
+  dt_app_mask_photo_size(size);
+  dt_app_skin_t *skin = NULL;
+  _lock(dev);
+  const dt_iop_module_t *module = _skin(dev);
+  if(module)
+  {
+    skin = g_new0(dt_app_skin_t, 1);
+    skin->zone = dt_app_zone_read(dev->forms, _root(dev, module));
+    skin->elsewhere = !dt_app_skin_from_curves(_real(module, module->params, "x[0][0]"),
+                                               _real(module, module->params, "y[0][0]"),
+                                               MAX(size[0], size[1]), skin->v);
+    // off is a smoothing of 0, here or in darktable
+    if(!module->enabled) skin->v[DT_APP_SKIN_SMOOTH] = 0.0;
+  }
+  _unlock(dev);
+  return skin;
+}
+
+void dt_app_skin_free(dt_app_skin_t *skin)
+{
+  if(!skin) return;
+  dt_app_zone_free(skin->zone);
+  g_free(skin);
+}
+
+gboolean dt_app_skin_set_zone(const dt_app_zone_t *zone)
+{
+  dt_iop_module_t *module = dt_app_skin_module();
+  return module ? _change_zone(module, zone, _SKIN)
+                : dt_is_valid_maskid(_add(_SKIN, "Peau", zone));
+}
+
+gboolean dt_app_skin_set(const dt_app_skin_setting_t setting,
+                         const double value)
+{
+  dt_develop_t *dev = _dev();
+  dt_iop_module_t *module = dt_app_skin_module();
+  dt_app_skin_t *skin = module ? dt_app_skin_get() : NULL;
+  if(!skin) return FALSE;
+  skin->v[setting] = value;
+  dt_iop_params_t *params = malloc(module->params_size);
+  memcpy(params, module->params, module->params_size);
+  _skin_to_params(module, skin->v, params);
+  const gboolean enabled = skin->v[DT_APP_SKIN_SMOOTH] >= 1.0;
+  const gboolean changed =
+    enabled != module->enabled || memcmp(params, module->params, module->params_size);
+  if(changed)
+  {
+    dt_app_masks_begin();
+    _record(dev);
+    memcpy(module->params, params, module->params_size);
+    _set_enabled(module, enabled);
+    dt_dev_add_history_item(dev, module, FALSE);
+    _was_written(module);
+    dt_app_masks_end();
+  }
+  free(params);
+  dt_app_skin_free(skin);
+  return changed;
+}
+
+gboolean dt_app_skin_remove(void)
+{
+  dt_develop_t *dev = _dev();
+  dt_iop_module_t *module = dt_app_skin_module();
+  if(!module || module->multi_priority == 0) return FALSE;
+  dt_app_masks_begin();
+  _record(dev);
+  const dt_mask_id_t root = module->blend_params->mask_id;
+  _remove_instance(dev, module);
+  _lock(dev);
+  _replace_forms(dev, root, NULL);
+  _unlock(dev);
   _show(dev);
   dt_app_masks_end();
   return TRUE;

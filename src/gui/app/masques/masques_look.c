@@ -42,13 +42,24 @@ static struct
 {
   cairo_surface_t *surface;
   dt_hash_t key;
+  // of a module that is off
+  float *mask;
+  dt_iop_roi_t roi;
+  dt_hash_t mask_key;
 } _l;
 
-void dt_app_zone_look_forget(void)
+static void _forget_surface(void)
 {
   if(_l.surface) cairo_surface_destroy(_l.surface);
   _l.surface = NULL;
   _l.key = 0;
+}
+
+void dt_app_zone_look_forget(void)
+{
+  _forget_surface();
+  dt_free_align(_l.mask);
+  _l.mask = NULL;
 }
 
 gboolean dt_app_zone_look_keep(void)
@@ -66,13 +77,81 @@ typedef struct _read_t
   dt_iop_roi_t roi;
 } _read_t;
 
+#define SMALL 1000 // side of a zone drawn here
+
+static dt_hash_t _hash_forms(dt_iop_module_t *carrier)
+{
+  dt_develop_t *dev = darktable.develop;
+  dt_hash_t key = DT_INITHASH;
+  dt_pthread_mutex_lock(&dev->history_mutex);
+  dt_masks_form_t *form = dt_masks_get_from_id(dev, carrier->blend_params->mask_id);
+  if(form) key = dt_masks_group_hash(key, form);
+  dt_pthread_mutex_unlock(&dev->history_mutex);
+  return key;
+}
+
+/* The zone of a module that is off is in no pipe: drawn here, small, once for
+   each change. A pipe takes the shapes and frees them without busy_mutex
+   (dt_dev_pixelpipe_process()): a copy of it has its own. */
+static gboolean _render(dt_dev_pixelpipe_t *pipe,
+                        dt_iop_module_t *carrier)
+{
+  dt_develop_t *dev = darktable.develop;
+  const dt_hash_t key = _hash_forms(carrier);
+  if(_l.mask && _l.mask_key == key) return TRUE;
+  // before the other lock, as a pipe does
+  dt_pthread_mutex_lock(&dev->history_mutex);
+  GList *forms = dt_masks_dup_forms_deep(dev->forms, NULL);
+  dt_pthread_mutex_unlock(&dev->history_mutex);
+  gboolean done = FALSE;
+  if(!dt_pthread_mutex_trylock(&pipe->busy_mutex))
+  {
+    dt_dev_pixelpipe_iop_t *piece = dt_dev_distort_get_iop_pipe(dev, pipe, carrier);
+    dt_masks_form_t *form = dt_masks_get_from_id_ext(forms, carrier->blend_params->mask_id);
+    if(piece && form && piece->buf_out.width > 0 && piece->buf_out.height > 0)
+    {
+      dt_iop_roi_t roi = piece->buf_out;
+      roi.x = roi.y = 0;
+      roi.scale = MIN(1.0f, SMALL / (float)MAX(roi.width, roi.height));
+      roi.width = MAX(1, (int)(roi.width * roi.scale));
+      roi.height = MAX(1, (int)(roi.height * roi.scale));
+      dt_free_align(_l.mask);
+      _l.mask = dt_alloc_align_float((size_t)roi.width * roi.height);
+      if(_l.mask)
+      {
+        dt_dev_pixelpipe_t mine = *pipe;
+        mine.forms = forms;
+        // it says nothing about a module that was never on
+        dt_dev_pixelpipe_iop_t alone = *piece;
+        alone.pipe = &mine;
+        alone.blendop_data = carrier->blend_params;
+        if(!dt_masks_group_render_roi(carrier, &alone, form, &roi, _l.mask, NULL))
+          memset(_l.mask, 0, sizeof(float) * roi.width * roi.height);
+        _l.roi = roi;
+        _l.mask_key = key;
+        done = TRUE;
+      }
+    }
+    dt_pthread_mutex_unlock(&pipe->busy_mutex);
+  }
+  g_list_free_full(forms, (GDestroyNotify)dt_masks_free_form);
+  return done;
+}
+
 /* the pipe replaces its masks under busy_mutex: with it only. A pipe at work is
    not waited for: what was drawn stays until it is done */
 static gboolean _read(_read_t *r,
                       dt_dev_pixelpipe_t *pipe,
                       dt_iop_module_t *carrier)
 {
-  const dt_dev_pixelpipe_iop_t *piece = dt_dev_distort_get_iop_pipe(darktable.develop, pipe, carrier);
+  dt_dev_pixelpipe_iop_t *piece = dt_dev_distort_get_iop_pipe(darktable.develop, pipe, carrier);
+  if(!carrier->enabled)
+  {
+    // by _render(), for the preview
+    r->mask = pipe == darktable.develop->preview_pipe ? _l.mask : NULL;
+    r->roi = _l.roi;
+    return r->mask != NULL;
+  }
   r->mask = piece && piece->raster_masks
     ? g_hash_table_lookup(piece->raster_masks, GINT_TO_POINTER(BLEND_RASTER_ID)) : NULL;
   if(r->mask) r->roi = piece->processed_roi_out;
@@ -161,7 +240,14 @@ gboolean dt_app_zone_look_draw(cairo_t *cr,
   const float view[] = { port->zoom, port->closeup, port->zoom_scale, port->zoom_x, port->zoom_y,
                          width, height, color[0], color[1], color[2], carrier->multi_priority,
                          port->pipe->output_imgid };
-  const dt_hash_t key = dt_hash(dt_hash(DT_INITHASH, pipes, sizeof(pipes)), view, sizeof(view));
+  dt_hash_t key = dt_hash(dt_hash(DT_INITHASH, pipes, sizeof(pipes)), view, sizeof(view));
+  if(!carrier->enabled)
+  {
+    // the photo is the same whatever its zone
+    const dt_hash_t forms = _hash_forms(carrier);
+    key = dt_hash(key, &forms, sizeof(forms));
+    if(!_render(darktable.develop->preview_pipe, carrier)) return FALSE;
+  }
   if(key != _l.key || !_l.surface)
   {
     const int columns = width / KNOT + 2, rows = height / KNOT + 2;
@@ -176,7 +262,7 @@ gboolean dt_app_zone_look_draw(cairo_t *cr,
         _read_t r;
         if(_read(&r, from[i], carrier))
         {
-          dt_app_zone_look_forget();
+          _forget_surface();
           _l.surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (width + STEP - 1) / STEP,
                                                   (height + STEP - 1) / STEP);
           _fill(&r, knots, columns, cairo_image_surface_get_data(_l.surface),
@@ -205,6 +291,7 @@ gboolean dt_app_zone_look_draw(cairo_t *cr,
 double dt_app_zone_look_share(dt_iop_module_t *carrier)
 {
   dt_dev_pixelpipe_t *pipe = darktable.develop->preview_pipe;
+  if(carrier && !carrier->enabled && !_render(pipe, carrier)) return -1.0;
   if(!carrier || dt_pthread_mutex_trylock(&pipe->busy_mutex)) return -1.0;
   double share = -1.0;
   _read_t r;

@@ -429,7 +429,9 @@ float *dt_app_cut_skin(const uint8_t *rgb,
   {
     float hue, strength;
     _tint(&s, k, &hue, &strength);
-    in[k] = s.y[k] > 0.06f && hue > 0.45f && hue < 1.12f && strength > 0.09f && strength < 0.85f;
+    // dark skins have the strongest tint; in the light, that is an orange cloth
+    in[k] = s.y[k] > 0.06f && hue > 0.5f && hue < 1.1f && strength > 0.09f
+            && strength < (s.y[k] > 0.35f ? 0.6f : 0.75f);
   }
   float hue0 = 0.0f, strength0 = 0.0f;
   float *mask = NULL;

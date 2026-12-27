@@ -25,6 +25,7 @@
 #include "gui/app/masques/masques_modules.h"
 #include "gui/app/masques/masques_probe.h"
 #include "gui/app/masques/masques_stroke.h"
+#include "gui/app/peau/peau.h"
 #include "gui/app/reglages/reglages_modules.h"
 #include "gui/app/retouche/brush.h"
 #include "gui/gtk.h"
@@ -1707,6 +1708,7 @@ void dt_app_masques_register(void)
   _m.stroke = g_array_new(FALSE, FALSE, sizeof(float));
   dt_app_register_tool(&tool);
   dt_app_masques_probe_register();
+  dt_app_peau_register();
 }
 
 // clang-format off

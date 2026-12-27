@@ -293,7 +293,9 @@ static void _face(const int x, const int y, float c[3])
       _set(c, MIN(1.0f, skin[0] * 0.92f) * light, skin[1] * 0.55f * light, skin[2] * 0.72f * light);
       break;
     default:
-      _set(c, 0.35f, 0.40f, 0.48f);
+      // an orange cloth is not skin, however large it is
+      if(y > 340) _set(c, 0.85f, 0.35f, 0.15f);
+      else _set(c, 0.35f, 0.40f, 0.48f);
   }
 }
 
