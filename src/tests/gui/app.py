@@ -111,7 +111,7 @@ class App:
                                         stderr=self.log, cwd=self.home)
         self.answers = queue.Queue()
         self.events = []
-        threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+        threading.Thread(target=self._read, args=(self.process, self.answers), daemon=True).start()
         # waits for the app to open its end
         self.probe = None
         for _ in range(600):
@@ -131,13 +131,14 @@ class App:
         # away from everything
         self.move(self.size()[0] // 2, 3)
 
-    def _read(self, process):
+    def _read(self, process, answers):
+        # its own queue: the end of an app is not the end of the next one
         for line in process.stdout:
             self.log.write(line)
             self.log.flush()
             if line.startswith(b"[app] "):
-                self.answers.put(line[6:].decode().rstrip("\n"))
-        self.answers.put(None)
+                answers.put(line[6:].decode().rstrip("\n"))
+        answers.put(None)
 
     def send(self, line, timeout=90):
         """one line of the probe; returns what it answers after its name"""
