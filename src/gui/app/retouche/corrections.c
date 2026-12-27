@@ -22,6 +22,7 @@
 #include "develop/develop.h"
 #include "develop/imageop.h"
 #include "develop/masks.h"
+#include "develop/pixelpipe_hb.h"
 #include "gui/app/app_shell.h"
 #include "gui/app/retouche/screen.h"
 #include "gui/app/retouche/source.h"
@@ -76,9 +77,11 @@ static const char *const _names[] = { "effacer", "corriger", "cloner" };
 
 typedef struct _memory_t
 {
-  int rank;        // of the source among those found
-  gboolean by_app; // that source was chosen by the app
+  gboolean by_app; // its source was chosen by the app
   gboolean doubt;
+  // those it had, from its first point: they are not proposed again
+  int count;
+  float had[DT_APP_SOURCE_MAX][2];
 } _memory_t;
 
 static GHashTable *_memory = NULL;
@@ -87,21 +90,23 @@ static gboolean _recording = FALSE;
 static dt_mask_id_t _left_out = NO_MASKID;
 static float _left_out_opacity = 1.0f;
 
-static void _remember(const dt_mask_id_t id,
-                      const int rank,
-                      const gboolean by_app,
-                      const gboolean doubt)
+static _memory_t *_remembered(const dt_mask_id_t id)
 {
   if(!_memory) _memory = g_hash_table_new_full(NULL, NULL, NULL, g_free);
-  _memory_t *m = g_new(_memory_t, 1);
-  *m = (_memory_t){ rank, by_app, doubt };
-  g_hash_table_insert(_memory, GINT_TO_POINTER(id), m);
+  _memory_t *m = g_hash_table_lookup(_memory, GINT_TO_POINTER(id));
+  if(!m)
+  {
+    m = g_new0(_memory_t, 1);
+    g_hash_table_insert(_memory, GINT_TO_POINTER(id), m);
+  }
+  return m;
 }
 
-static _memory_t _remembered(const dt_mask_id_t id)
+static void _remember(const dt_app_correction_t *c)
 {
-  const _memory_t *m = _memory ? g_hash_table_lookup(_memory, GINT_TO_POINTER(id)) : NULL;
-  return m ? *m : (_memory_t){ 0 };
+  _memory_t *m = _remembered(c->id);
+  m->by_app = c->auto_source;
+  m->doubt = c->doubt;
 }
 
 /* ---- the passes ---- */
@@ -244,9 +249,9 @@ static dt_app_correction_t *_read(const _found_t *f)
   c->source[1] = form->source[1];
   c->disabled = f->shape->scale == SCALE_OFF;
   c->pass = f->pass;
-  const _memory_t m = _remembered(c->id);
-  c->auto_source = m.by_app;
-  c->doubt = m.doubt;
+  const _memory_t *m = _remembered(c->id);
+  c->auto_source = m->by_app;
+  c->doubt = m->doubt;
   return c;
 }
 
@@ -368,6 +373,20 @@ static void _record(dt_develop_t *dev)
   _recording = TRUE;
 }
 
+/* What a pipe keeps of its last run is found by the parameters of the modules,
+   and those of the shapes only count while the module has its mask on or the
+   focus (dt_iop_commit_params() of develop/imageop.c). Here it has neither: a
+   shape that only moved would show the photo of before.
+   With history_mutex: the pipes copy the shapes under it. */
+static void _outdate(dt_develop_t *dev,
+                     const dt_iop_module_t *module)
+{
+  dt_dev_pixelpipe_t *pipes[] = { dev->full.pipe, dev->preview_pipe, dev->preview2.pipe };
+  for(int i = 0; i < G_N_ELEMENTS(pipes); i++)
+    if(pipes[i]) pipes[i]->cache_obsolete_order =
+      MIN(pipes[i]->cache_obsolete_order, (uint32_t)MAX(0, module->iop_order));
+}
+
 static void _show(dt_develop_t *dev)
 {
   dt_dev_pipe_synch_all(dev);
@@ -380,6 +399,7 @@ static void _commit(dt_develop_t *dev,
                     dt_iop_module_t *module)
 {
   dt_dev_add_masks_history_item_ext(dev, module, TRUE, FALSE);
+  _outdate(dev, module);
 }
 
 /* ---- sources ---- */
@@ -509,36 +529,42 @@ static int _sources(const dt_app_correction_t *c,
   return n;
 }
 
-// rank: 0 for the best one. Returns the rank used, that goes round
-static int _choose(dt_app_correction_t *c,
-                   const int rank,
-                   const dt_app_sampler_t *sampler,
-                   const GList *others,
-                   const dt_app_correction_t *pending,
-                   const int pending_count,
-                   int *how_many)
+// the best source, or the best of those that m does not have. FALSE when m has
+// them all: c is then as it was
+static gboolean _choose(dt_app_correction_t *c,
+                        const _memory_t *m,
+                        const dt_app_sampler_t *sampler,
+                        const GList *others,
+                        const dt_app_correction_t *pending,
+                        const int pending_count)
 {
   int width = 1, height = 1;
   dt_app_photo_size(&width, &height);
+  const float side = MIN(width, height);
   dt_app_source_t found[DT_APP_SOURCE_MAX];
   float pixel = 1.0f;
   const int n = sampler
     ? _sources(c, sampler, others, pending, pending_count, found, DT_APP_SOURCE_MAX, &pixel) : 0;
-  if(how_many) *how_many = n;
-  if(!n)
+  for(int i = 0; i < n; i++)
   {
-    // beside it, on the side where the photo goes on
-    const float side = MIN(width, height), away = 3.0f * c->radius * side / width;
-    c->source[0] = c->points[0] + (c->points[0] > 0.5f ? -away : away);
-    c->source[1] = c->points[1];
-    c->doubt = TRUE;
-    return 0;
+    const float dx = found[i].dx * pixel, dy = found[i].dy * pixel;
+    gboolean new = TRUE;
+    // the photo is not quite the same once corrected, nor are the places
+    for(int k = 0; m && k < m->count && new; k++)
+      new = hypotf(dx - m->had[k][0] * width, dy - m->had[k][1] * height) > 0.7f * c->radius * side;
+    if(!new) continue;
+    c->source[0] = c->points[0] + dx / width;
+    c->source[1] = c->points[1] + dy / height;
+    c->doubt = found[i].doubt;
+    return TRUE;
   }
-  const int used = rank % n;
-  c->source[0] = c->points[0] + found[used].dx * pixel / width;
-  c->source[1] = c->points[1] + found[used].dy * pixel / height;
-  c->doubt = found[used].doubt;
-  return used;
+  if(m) return FALSE;
+  // beside it, on the side where the photo goes on
+  const float away = 3.0f * c->radius * side / width;
+  c->source[0] = c->points[0] + (c->points[0] > 0.5f ? -away : away);
+  c->source[1] = c->points[1];
+  c->doubt = TRUE;
+  return TRUE;
 }
 
 /* ---- reading ---- */
@@ -698,7 +724,7 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
   {
     corrections[i].id = NO_MASKID;
     if(corrections[i].auto_source)
-      _choose(corrections + i, 0, sampler ? sampler : screen, others, corrections, count, NULL);
+      _choose(corrections + i, NULL, sampler ? sampler : screen, others, corrections, count);
     else
       corrections[i].doubt = FALSE;
   }
@@ -723,7 +749,7 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
       dt_app_correction_t *c = corrections + added;
       _add_one(dev, module, c);
       c->pass = pass;
-      _remember(c->id, 0, c->auto_source, c->doubt);
+      _remember(c);
     }
     _commit(dev, module);
     dt_pthread_mutex_unlock(&dev->history_mutex);
@@ -744,7 +770,7 @@ gboolean dt_app_correction_change(const dt_app_correction_t *c)
   _write(dev, &f, c);
   _commit(dev, f.module);
   dt_pthread_mutex_unlock(&dev->history_mutex);
-  _remember(c->id, c->auto_source ? _remembered(c->id).rank : 0, c->auto_source, c->doubt);
+  _remember(c);
   _show(dev);
   dt_app_corrections_end();
   return TRUE;
@@ -817,26 +843,44 @@ int dt_app_corrections_enable(const dt_mask_id_t *ids,
   return _each(ids, count, FALSE, enabled);
 }
 
+void dt_app_correction_find_source(dt_app_correction_t *c,
+                                   const dt_app_sampler_t *sampler)
+{
+  if(!_dev()) return;
+  GList *others = dt_app_corrections_list();
+  dt_app_sampler_t *screen = sampler ? NULL : dt_app_screen_sampler_new();
+  _choose(c, NULL, sampler ? sampler : screen, others, NULL, 0);
+  dt_app_screen_sampler_free(screen);
+  dt_app_corrections_free(others);
+  c->auto_source = TRUE;
+}
+
 gboolean dt_app_correction_other_source(const dt_mask_id_t id,
                                         const dt_app_sampler_t *sampler)
 {
   dt_app_correction_t *c = dt_app_correction_get(id);
   if(!c) return FALSE;
-  const _memory_t m = _remembered(id);
+  _memory_t *m = _remembered(id);
   GList *others = dt_app_corrections_list();
   dt_app_sampler_t *screen = sampler ? NULL : dt_app_screen_sampler_new();
-  int found = 0;
-  // a source chosen by hand is given up for the best one
-  const int rank = _choose(c, m.by_app ? m.rank + 1 : 0, sampler ? sampler : screen, others, NULL,
-                           0, &found);
+  if(m->count == DT_APP_SOURCE_MAX) m->count = 0;
+  m->had[m->count][0] = c->source[0] - c->points[0];
+  m->had[m->count][1] = c->source[1] - c->points[1];
+  m->count++;
+  gboolean new = _choose(c, m, sampler ? sampler : screen, others, NULL, 0);
+  if(!new && m->count > 1)
+  {
+    // all were seen: the first again, but not the one it has
+    memcpy(m->had[0], m->had[m->count - 1], sizeof(m->had[0]));
+    m->count = 1;
+    new = _choose(c, m, sampler ? sampler : screen, others, NULL, 0);
+  }
   dt_app_screen_sampler_free(screen);
   dt_app_corrections_free(others);
-  const gboolean new = found > (m.by_app ? 1 : 0);
   if(new)
   {
     c->auto_source = TRUE;
     dt_app_correction_change(c);
-    _remember(id, rank, TRUE, c->doubt);
   }
   dt_app_correction_free(c);
   return new;
@@ -864,6 +908,7 @@ void dt_app_correction_leave_out(const dt_mask_id_t id)
     }
     else if(f.member->opacity == 0.0f)
       f.member->opacity = _left_out_opacity;
+    _outdate(dev, f.module);
     dt_pthread_mutex_unlock(&dev->history_mutex);
     changed = TRUE;
   }

@@ -124,6 +124,11 @@ int dt_app_corrections_enable(const dt_mask_id_t *ids,
                               const int count,
                               const gboolean enabled);
 
+/** looks again for the best source of c, that is not changed in the photo
+ *  until dt_app_correction_change() */
+void dt_app_correction_find_source(dt_app_correction_t *c,
+                                   const dt_app_sampler_t *sampler);
+
 /** proposes another source, each time a new one, then the first again.
  *  FALSE: there is no other. */
 gboolean dt_app_correction_other_source(const dt_mask_id_t id,
