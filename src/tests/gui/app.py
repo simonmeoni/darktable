@@ -111,7 +111,7 @@ class App:
                                         stderr=self.log, cwd=self.home)
         self.answers = queue.Queue()
         self.events = []
-        threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+        threading.Thread(target=self._read, args=(self.process, self.answers), daemon=True).start()
         # waits for the app to open its end
         self.probe = None
         for _ in range(600):
@@ -131,13 +131,14 @@ class App:
         # away from everything
         self.move(self.size()[0] // 2, 3)
 
-    def _read(self, process):
+    def _read(self, process, answers):
+        # not self.answers: the end of a run must not be read as that of the next
         for line in process.stdout:
             self.log.write(line)
             self.log.flush()
             if line.startswith(b"[app] "):
-                self.answers.put(line[6:].decode().rstrip("\n"))
-        self.answers.put(None)
+                answers.put(line[6:].decode().rstrip("\n"))
+        answers.put(None)
 
     def send(self, line, timeout=90):
         """one line of the probe; returns what it answers after its name"""
@@ -236,10 +237,23 @@ class App:
 
     def choose(self, path):
         """answers the open dialog of GTK"""
-        time.sleep(0.7)
-        dialog = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()
-        dialog = [w for w in dialog if w != self.window][-1]
-        self.xdotool("windowfocus", "--sync", dialog)
+        end = time.time() + 10
+        dialog = None
+        while not dialog:
+            time.sleep(0.2)
+            try:
+                windows = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()
+                other = [w for w in windows if w != self.window][-1]
+                self.xdotool("windowfocus", other)
+                time.sleep(0.2)
+                if self.xdotool("getwindowfocus").strip() == other:
+                    dialog = other
+            except (IndexError, subprocess.CalledProcessError):
+                # not there yet, or not ready for the focus
+                pass
+            if time.time() > end:
+                raise AssertionError("the dialog does not take the focus")
+        time.sleep(0.5)
         self.xdotool("key", "ctrl+l")
         self.xdotool("type", "--delay", "15", path)
         time.sleep(0.5)

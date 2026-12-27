@@ -5547,6 +5547,33 @@ static void _ui_widget_redraw_callback(gpointer instance,
 }
 
 #define ALLMESSSIZE (DT_CTL_LOG_SIZE * DT_CTL_LOG_MSG_SIZE)
+// what the app says of a photo that cannot be shown, in place of a message of
+// darktable. NULL: it is not about that. To free.
+static gchar *_ui_app_log_text(const gchar *message)
+{
+  const struct { const char *format, *text; } known[] =
+    { { _("image `%s' is currently unavailable"), "Photo introuvable" },
+      { _("image `%s' is not available!"), "Photo introuvable" },
+      { _("unable to load image `%s'!"), "Photo illisible" },
+      { _("image '%s' not supported"), "Photo illisible" },
+      { _("image `%s' could not be loaded\n%s"), "Photo illisible" } };
+  gchar *text = NULL;
+  for(int i = 0; i < G_N_ELEMENTS(known) && !text; i++)
+  {
+    // before the name, after it, and what is after a reason
+    gchar **parts = g_strsplit(known[i].format, "%s", 3);
+    if(parts[0] && parts[1] && g_str_has_prefix(message, parts[0]))
+    {
+      const gchar *name = message + strlen(parts[0]);
+      const gchar *end = g_strrstr(name, parts[1]);
+      if(end && (parts[2] || !end[strlen(parts[1])]))
+        text = g_strdup_printf("%s : %.*s", known[i].text, (int)(end - name), name);
+    }
+    g_strfreev(parts);
+  }
+  return text;
+}
+
 static void _ui_log_redraw_callback(gpointer instance,
                                     GtkWidget *widget)
 {
@@ -5562,10 +5589,15 @@ static void _ui_log_redraw_callback(gpointer instance,
       message[0] = 0;
       for(int32_t idx = first_message; idx < dc->log_pos; idx++)
       {
-        g_strlcat(message, dc->log_message[idx & (DT_CTL_LOG_SIZE-1)], ALLMESSSIZE);
+        const char *line = dc->log_message[idx & (DT_CTL_LOG_SIZE-1)];
+        gchar *text = dt_app_shell_active() ? _ui_app_log_text(line) : NULL;
+        g_strlcat(message, text ? text : line, ALLMESSSIZE);
+        g_free(text);
         if(idx != dc->log_pos -1)
           g_strlcat(message, "\n", ALLMESSSIZE);
       }
+      // the name is for the tests
+      if(dt_app_shell_active()) gtk_widget_set_name(widget, "app-log");
       gtk_label_set_markup(GTK_LABEL(widget), message);
       g_free(message);
     }

@@ -430,7 +430,6 @@ static void _thumb_write_extension(dt_thumbnail_t *thumb)
     gtk_label_set_text(GTK_LABEL(thumb->w_ext), name);
     g_free(name);
     gtk_label_set_ellipsize(GTK_LABEL(thumb->w_ext), PANGO_ELLIPSIZE_END);
-    gtk_widget_set_margin_end(thumb->w_ext, 8);
     return;
   }
   ext++;
@@ -919,6 +918,44 @@ static gboolean _event_image_draw(GtkWidget *widget,
   return TRUE;
 }
 
+// the cell of the app is all text: name and "modifiée" above the picture, note
+// and flag under it
+static void _app_label_add(dt_thumbnail_t *thumb,
+                           const int n,
+                           const GtkAlign halign,
+                           const GtkAlign valign)
+{
+  GtkWidget *label = thumb->w_app[n] = gtk_label_new("");
+  gtk_widget_set_name(label, "thumb-ext");
+  gtk_widget_set_halign(label, halign);
+  gtk_widget_set_valign(label, valign);
+  gtk_overlay_add_overlay(GTK_OVERLAY(thumb->w_main), label);
+  gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(thumb->w_main), label, TRUE);
+}
+
+static void _app_labels_update(dt_thumbnail_t *thumb)
+{
+  static const char *const stars[] = { "Sans note", "★", "★★", "★★★", "★★★★", "★★★★★" };
+  const gboolean rejected = thumb->rating == DT_VIEW_REJECT;
+  const char *const texts[3] =
+  {
+    thumb->is_altered ? "modifiée" : "",
+    stars[rejected ? 0 : CLAMP(thumb->rating, 0, MAX_STARS)],
+    rejected ? "rejetée" : thumb->colorlabels & CPF_LABEL_GREEN ? "retenue" : "",
+  };
+  // room for "modifiée"
+  gtk_widget_set_margin_end(thumb->w_ext, thumb->is_altered ? 72 : 8);
+  for(int i = 0; i < 3; i++)
+  {
+    gtk_label_set_text(GTK_LABEL(thumb->w_app[i]), texts[i]);
+    gtk_widget_show(thumb->w_app[i]);
+  }
+  GtkWidget *const icons[] = { thumb->w_altered, thumb->w_local_copy, thumb->w_tags, thumb->w_group,
+                               thumb->w_audio, thumb->w_color, thumb->w_reject };
+  for(size_t i = 0; i < G_N_ELEMENTS(icons); i++) gtk_widget_hide(icons[i]);
+  for(int i = 0; i < MAX_STARS; i++) gtk_widget_hide(thumb->w_stars[i]);
+}
+
 static void _thumb_update_icons(dt_thumbnail_t *thumb)
 {
   gtk_widget_set_visible(thumb->w_local_copy, thumb->has_localcopy);
@@ -967,6 +1004,7 @@ static void _thumb_update_icons(dt_thumbnail_t *thumb)
   gtk_widget_set_visible(thumb->w_altered, thumb->is_altered);
   _thumb_update_tags_tooltip(thumb);
   gtk_widget_set_visible(thumb->w_tags, thumb->has_tags);
+  if(thumb->w_app[0]) _app_labels_update(thumb);
 }
 
 static gboolean _thumbs_hide_overlays(gpointer user_data)
@@ -1285,6 +1323,7 @@ static void _dt_mipmaps_updated_callback(gpointer instance,
 
   // we recompte the history tooltip if needed
   _thumb_update_altered_tooltip(thumb);
+  if(thumb->w_app[0]) _app_labels_update(thumb);
 
   // reset surface and invalidate native mipmap cache (content changed)
   thumb->img_surf_dirty = TRUE;
@@ -1493,6 +1532,13 @@ GtkWidget *dt_thumbnail_create_widget(dt_thumbnail_t *thumb,
     gtk_widget_show(thumb->w_ext);
     gtk_overlay_add_overlay(GTK_OVERLAY(thumb->w_main), thumb->w_ext);
     gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(thumb->w_main), thumb->w_ext, TRUE);
+
+    if(dt_app_shell_active())
+    {
+      _app_label_add(thumb, 0, GTK_ALIGN_END, GTK_ALIGN_START);
+      _app_label_add(thumb, 1, GTK_ALIGN_START, GTK_ALIGN_END);
+      _app_label_add(thumb, 2, GTK_ALIGN_END, GTK_ALIGN_END);
+    }
 
     // the image drawing area
     thumb->w_image_box = gtk_overlay_new();
@@ -1804,6 +1850,14 @@ static void _thumb_resize_overlays(dt_thumbnail_t *thumb)
     // file extension
     gtk_widget_set_margin_top(thumb->w_ext, thumb->img_margin->top);
     gtk_widget_set_margin_start(thumb->w_ext, thumb->img_margin->left);
+
+    for(int i = 0; i < 3 && thumb->w_app[0]; i++)
+    {
+      gtk_widget_set_margin_top(thumb->w_app[i], thumb->img_margin->top);
+      gtk_widget_set_margin_bottom(thumb->w_app[i], thumb->img_margin->bottom);
+      gtk_widget_set_margin_start(thumb->w_app[i], thumb->img_margin->left);
+      gtk_widget_set_margin_end(thumb->w_app[i], thumb->img_margin->right);
+    }
 
     // bottom background
     gtk_widget_set_margin_start(thumb->w_bottom, thumb->img_margin->left);
@@ -2120,7 +2174,8 @@ void dt_thumbnail_resize(dt_thumbnail_t *thumb,
   // the idea is to reduce line-height, but it doesn't work for whatever reason...
   // PangoAttribute *attr2 = pango_attr_rise_new(-fsize * PANGO_SCALE);
   // pango_attr_list_insert(attrlist, attr2);
-  gtk_label_set_attributes(GTK_LABEL(thumb->w_ext), attrlist);
+  // the size of the app is in its css
+  if(!thumb->w_app[0]) gtk_label_set_attributes(GTK_LABEL(thumb->w_ext), attrlist);
   pango_attr_list_unref(attrlist);
 
   // for overlays different than block, we compute their size here, so
