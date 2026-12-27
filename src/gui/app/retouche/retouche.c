@@ -114,8 +114,8 @@ static void _show_panel(void)
   const dt_app_correction_t *c = _chosen();
   if(_r.gesture != _SLIDER)
   {
-    dt_app_slider_set(_r.size, c ? dt_app_brush_size(c->radius) : _r.brush[0]);
-    dt_app_slider_set(_r.soft, c ? 100.0f * c->soft : _r.brush[1]);
+    dt_app_slider_set(_r.size, c ? dt_app_brush_size(c->asked_radius) : _r.brush[0]);
+    dt_app_slider_set(_r.soft, c ? 100.0f * c->asked_soft : _r.brush[1]);
     dt_app_slider_set(_r.opacity, c ? 100.0f * c->opacity : _r.brush[2]);
   }
   const dt_app_correction_tool_t tool = c ? c->tool : _r.tool;
@@ -186,6 +186,14 @@ static void _finish(void)
   _r.timer = 0;
   if(!_r.live) return;
   dt_app_correction_t *c = _r.live;
+  // the same rule as for a click: no dust stays on the edge
+  if(_r.gesture == _MOVE && _r.moving)
+  {
+    const float radius = c->radius;
+    dt_app_correction_fit(c, NULL);
+    _r.grown = _r.grown || c->radius > radius;
+    _r.pending = TRUE;
+  }
   // a larger one may now cover its own source
   if(_r.grown && c->auto_source && c->tool != DT_APP_OTHER)
   {
@@ -262,6 +270,7 @@ static void _tool_chosen(const int index,
   {
     dt_app_correction_t *changed = dt_app_correction_copy(c);
     changed->tool = _r.tool;
+    dt_app_correction_fit(changed, NULL);
     dt_app_correction_change(changed);
     dt_app_correction_free(changed);
     _reload();
@@ -287,12 +296,14 @@ static void _slid(GtkWidget *slider,
   if(slider == _r.opacity)
     c->opacity = value / 100.0f;
   else if(slider == _r.soft)
-    c->soft = value / 100.0f;
+    c->asked_soft = value / 100.0f;
   else
+    c->asked_radius = dt_app_brush_radius(value);
+  if(slider != _r.opacity)
   {
-    const float radius = dt_app_brush_radius(value);
-    _r.grown = _r.grown || radius > c->radius;
-    c->radius = radius;
+    const float radius = c->radius;
+    dt_app_correction_fit(c, NULL);
+    _r.grown = _r.grown || c->radius > radius;
   }
   _changed();
 }

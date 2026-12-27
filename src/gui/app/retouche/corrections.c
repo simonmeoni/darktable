@@ -92,6 +92,9 @@ typedef struct _memory_t
   // those it had, from its first point: they are not proposed again
   int count;
   float had[DT_APP_SOURCE_MAX][2];
+  // the areas that were fitted: radius and soft, then those asked for
+  int areas;
+  float area[CHOSEN][4];
 } _memory_t;
 
 static GHashTable *_memory = NULL;
@@ -123,8 +126,26 @@ static int _by_app(const _memory_t *m,
   return -1;
 }
 
+// where in area the one of c is, or -1
+static int _fitted(const _memory_t *m,
+                   const dt_app_correction_t *c)
+{
+  for(int i = MIN(m->areas, CHOSEN) - 1; i >= 0; i--)
+    if(fabsf(c->radius - m->area[i][0]) < 1e-6f && fabsf(c->soft - m->area[i][1]) < 1e-4f)
+      return i;
+  return -1;
+}
+
 static void _remember(const dt_app_correction_t *c)
 {
+  _memory_t *of = _remembered(c->id);
+  int area = _fitted(of, c);
+  if(area >= 0 || c->radius != c->asked_radius || c->soft != c->asked_soft)
+  {
+    if(area < 0) area = of->areas++ % CHOSEN;
+    const float values[] = { c->radius, c->soft, c->asked_radius, c->asked_soft };
+    memcpy(of->area[area], values, sizeof(values));
+  }
   if(!c->auto_source) return;
   _memory_t *m = _remembered(c->id);
   int i = _by_app(m, c);
@@ -327,6 +348,9 @@ static dt_app_correction_t *_read(const _found_t *f)
   const int chosen = _by_app(m, c);
   c->auto_source = chosen >= 0;
   c->doubt = chosen >= 0 && m->by_app[chosen].doubt;
+  const int area = _fitted(m, c);
+  c->asked_radius = area < 0 ? c->radius : m->area[area][2];
+  c->asked_soft = area < 0 ? c->soft : m->area[area][3];
   return c;
 }
 
@@ -692,8 +716,11 @@ static void _fit(dt_app_correction_t *c,
                  const dt_app_sampler_t *sampler)
 {
   int width, height;
+  c->radius = c->asked_radius;
+  c->soft = c->asked_soft;
   // a copy as it is spreads nothing from its edge
-  if(c->count > 1 || c->tool == DT_APP_CLONE || !sampler || !dt_app_photo_size(&width, &height))
+  if(c->count > 1 || c->tool == DT_APP_CLONE || c->tool == DT_APP_OTHER || !sampler
+     || !dt_app_photo_size(&width, &height))
     return;
   const float side = MIN(width, height);
   const float edge = dt_app_correction_edge(c) * side;
@@ -989,6 +1016,8 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
   for(int i = 0; i < count; i++)
   {
     corrections[i].id = NO_MASKID;
+    corrections[i].asked_radius = corrections[i].radius;
+    corrections[i].asked_soft = corrections[i].soft;
     if(corrections[i].auto_source)
     {
       _fit(corrections + i, sampler ? sampler : screen);
@@ -1146,6 +1175,15 @@ int dt_app_corrections_enable(const dt_mask_id_t *ids,
                               const gboolean enabled)
 {
   return _each(ids, count, FALSE, enabled);
+}
+
+void dt_app_correction_fit(dt_app_correction_t *c,
+                           const dt_app_sampler_t *sampler)
+{
+  if(!_dev()) return;
+  dt_app_sampler_t *screen = sampler ? NULL : dt_app_screen_sampler_new();
+  _fit(c, sampler ? sampler : screen);
+  dt_app_screen_sampler_free(screen);
 }
 
 void dt_app_correction_find_source(dt_app_correction_t *c,

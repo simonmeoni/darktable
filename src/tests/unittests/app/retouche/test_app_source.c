@@ -396,6 +396,38 @@ static void _test_close_dusts(void **state)
   }
 }
 
+// on clean ground, a dust that would be under the edge
+static void _test_a_dust_on_the_edge(void **state)
+{
+  for(int dark = 0; dark < 2; dark++)
+    for(float gap = 14.0f; gap < 60.0f; gap += 1.0f)
+    {
+      _plain(dark ? 0.5f : 0.08f, 0.01f);
+      _spot(100 + gap, 80, 7, dark ? -0.45f : 0.8f);
+      float radius = 22.5f, soft = 0.35f;
+      dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+      const float edge = radius * (1.0f + soft);
+      assert_true(radius >= 7.0f && edge < 60.0f);
+      assert_true(edge <= gap - 7.0f || radius >= gap + 7.0f);
+    }
+}
+
+// a white one and a black one
+static void _test_a_pair_of_both_kinds(void **state)
+{
+  for(int dark = 0; dark < 2; dark++)
+    for(float gap = 18.0f; gap < 60.0f; gap += 1.0f)
+    {
+      _plain(0.5f, 0.01f);
+      _spot(100, 80, 7, dark ? -0.45f : 0.45f);
+      _spot(100 + gap, 80, 7, dark ? 0.45f : -0.45f);
+      float radius = 22.5f, soft = 0.35f;
+      dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+      const float edge = radius * (1.0f + soft);
+      assert_true(edge <= gap - 7.0f || radius >= gap + 7.0f);
+    }
+}
+
 static void _test_a_dust_larger_than_the_brush(void **state)
 {
   _plain(0.1f, 0.01f);
@@ -455,6 +487,8 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_a_cheek_is_no_doubt),
     cmocka_unit_test(_test_not_below_black),
     cmocka_unit_test(_test_close_dusts),
+    cmocka_unit_test(_test_a_dust_on_the_edge),
+    cmocka_unit_test(_test_a_pair_of_both_kinds),
     cmocka_unit_test(_test_a_dust_larger_than_the_brush),
     cmocka_unit_test(_test_as_asked),
     cmocka_unit_test(_test_nothing),

@@ -949,9 +949,10 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   float *light = malloc(sizeof(float) * size), *work = malloc(sizeof(float) * size);
   float *spots = malloc(sizeof(float) * size), *sorted = malloc(sizeof(float) * size);
   float *row = malloc(sizeof(float) * MAX(width, height));
+  float *own = malloc(sizeof(float) * size), *others = calloc(size, sizeof(float));
   uint8_t *clicked = calloc(size, 1);
   int *todo = malloc(sizeof(int) * size);
-  if(!light || !work || !spots || !sorted || !row || !clicked || !todo) goto end;
+  if(!light || !work || !spots || !sorted || !row || !own || !others || !clicked || !todo) goto end;
 
   float mean = 0.0f;
   size_t known = 0;
@@ -968,39 +969,55 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
     if(map->state[k] == DT_APP_SOURCE_OUTSIDE) light[k] = mean / known;
 
   // the one under the click, light or dark: only others like it are looked at
+  // on clean ground, those the edge may be on
   int start = -1;
   float peak = 0.0f, grain = 0.0f;
-  gboolean bright = TRUE;
-  for(int kind = 0; kind < 2; kind++)
+  gboolean bright = TRUE, under = TRUE;
+  for(int wide = 0; wide < 2 && (peak < 0.06f || peak < 6.0f * grain); wide++)
   {
-    _spots(light, spots, work, row, width, height, reach, kind == 0);
-    memcpy(sorted, spots, sizeof(float) * size);
-    qsort(sorted, size, sizeof(float), _by_value);
-    const float noise = sorted[size / 2];
-    const float near = MAX(1.5f, 0.5f * *radius);
-    for(int j = MAX(0, (int)(y - near)); j <= MIN(height - 1, (int)(y + near) + 1); j++)
-      for(int i = MAX(0, (int)(x - near)); i <= MIN(width - 1, (int)(x + near) + 1); i++)
-      {
-        const float v = spots[(size_t)j * width + i];
-        if(hypotf(i - x, j - y) > near || v <= peak) continue;
-        peak = v;
-        grain = noise;
-        start = j * width + i;
-        bright = kind == 0;
-      }
+    under = !wide;
+    peak = 0.0f;
+    for(int kind = 0; kind < 2; kind++)
+    {
+      _spots(light, spots, work, row, width, height, reach, kind == 0);
+      memcpy(sorted, spots, sizeof(float) * size);
+      qsort(sorted, size, sizeof(float), _by_value);
+      const float noise = sorted[size / 2];
+      const float near = wide ? edge + margin : MAX(1.5f, 0.5f * *radius);
+      for(int j = MAX(0, (int)(y - near)); j <= MIN(height - 1, (int)(y + near) + 1); j++)
+        for(int i = MAX(0, (int)(x - near)); i <= MIN(width - 1, (int)(x + near) + 1); i++)
+        {
+          const float v = spots[(size_t)j * width + i];
+          if(hypotf(i - x, j - y) > near || v <= peak) continue;
+          peak = v;
+          grain = noise;
+          start = j * width + i;
+          bright = kind == 0;
+        }
+    }
   }
-  if(start < 0 || peak < 0.06f || peak < 6.0f * grain) goto end;
+  // but only a dust: an ordinary photo has faint spots everywhere
+  if(start < 0 || peak < (under ? 0.06f : 0.25f) || peak < (under ? 6.0f : 20.0f) * grain) goto end;
   if(bright) _spots(light, spots, work, row, width, height, reach, TRUE);
   // a reduced photo has a faint skirt around a spot, then a dark ring, that makes
   // the ground between two of them look like a part of both. There is hardly any
   // light in these: the values are those of the eye
   const float least = MAX(3.0f * grain, 0.22f * peak);
+  memcpy(own, spots, sizeof(float) * size);
   for(size_t k = 0; k < size; k++)
     if(spots[k] < least) spots[k] = 0.0f;
 
-  int left = 1;
+  // the others are on the edge too, dark beside a light one or the other way.
+  // What is between two light ones is not dark: they are taken away first
+  for(size_t k = 0; k < size; k++) light[k] += bright ? -own[k] : own[k];
+  _spots(light, own, work, row, width, height, reach, !bright);
+  for(size_t k = 0; k < size; k++)
+    if(spots[k] <= 0.0f && own[k] > MAX(0.06f, 0.4f * peak)) others[k] = own[k];
+
+  // the one under the click is wholly inside, whatever the others are
+  int left = under;
   todo[0] = start;
-  clicked[start] = 1;
+  clicked[start] = under;
   while(left)
   {
     const int k = todo[--left], i = k % width, j = k / width;
@@ -1014,6 +1031,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
       }
   }
 
+  for(size_t k = 0; k < size; k++) spots[k] = MAX(spots[k], others[k]);
   if(_on_edge(spots, clicked, width, height, x, y, *radius, edge, margin) <= 0.0f) goto end;
   float least_change = FLT_MAX, full = 0.0f, softness = 0.0f;
   const float softs[] = { *soft, 0.5f * *soft, 0.0f };
@@ -1046,6 +1064,8 @@ end:
   free(spots);
   free(sorted);
   free(row);
+  free(own);
+  free(others);
   free(clicked);
   free(todo);
   return better;

@@ -74,6 +74,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
  *  outside: what is on its edge is spread all over it by the heal. x, y and
  *  radius in pixels of the map, that goes three times as far as the edge, and
  *  so is margin: how far from the edge they should be, less if they cannot.
+ *  On clean ground only what its edge is on matters.
  *  FALSE when they are fine as they are, or when no other one is better. */
 gboolean dt_app_source_fit(const dt_app_source_map_t *map,
                            const float x,

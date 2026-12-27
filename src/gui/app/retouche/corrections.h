@@ -65,6 +65,10 @@ typedef struct dt_app_correction_t
   float radius;     // of the full part: what is inside is all replaced
   float soft;       // how far the edge fades beyond it, as a part of radius, 0
                     // to DT_APP_CORRECTION_SOFT_MAX (more if made in darktable)
+  /** the area asked for. radius and soft are those of the photo, that
+   *  dt_app_correction_fit() set near them. The same until another photo is
+   *  opened: they are not in the sidecar. */
+  float asked_radius, asked_soft;
   float opacity;    // 0 to 1
   float source[2];  // where the first point is copied from
   gboolean disabled;// kept, without effect
@@ -125,7 +129,8 @@ void dt_app_corrections_turn_on(void);
 
 /** adds them all, in one step, over the ones already there. id, pass, source
  *  and doubt are written in the list. A source never falls on another defect
- *  of the list nor on a correction. sampler NULL: the photo as it is on
+ *  of the list nor on a correction. The areas are fitted, as by
+ *  dt_app_correction_fit() from radius and soft, where auto_source. sampler NULL: the photo as it is on
  *  screen, less precise than the photo itself unless it is shown at 100 %.
  *  Returns how many were added: all, or 0. */
 int dt_app_corrections_add(dt_app_correction_t *corrections,
@@ -147,6 +152,12 @@ int dt_app_corrections_remove_all(const gboolean elsewhere);
 int dt_app_corrections_enable(const dt_mask_id_t *ids,
                               const int count,
                               const gboolean enabled);
+
+/** sets radius and soft near asked_radius and asked_soft, so that no dust is on
+ *  the edge: it would be spread all over the area. Exactly as asked for a
+ *  stroke, a clone, or where nothing is better. */
+void dt_app_correction_fit(dt_app_correction_t *c,
+                           const dt_app_sampler_t *sampler);
 
 /** looks again for the best source of c, that is not changed in the photo
  *  until dt_app_correction_change() */
