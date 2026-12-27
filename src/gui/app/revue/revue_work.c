@@ -91,7 +91,7 @@ dt_app_work_t *dt_app_work_search(const dt_imgid_t imgid,
   dt_app_work_t *w = g_new0(dt_app_work_t, 1);
   w->order = (dt_app_search_order_t){ .imgid = imgid, .kind = kind };
   w->done = done;
-  _start(w, "Recherche des poussières…");
+  _start(w, kind == DT_APP_SEARCH_SKIN ? "Recherche des boutons…" : "Recherche des poussières…");
   return w;
 }
 

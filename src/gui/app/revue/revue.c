@@ -25,6 +25,7 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/retouche/retouche.h"
 #include "gui/app/revue/revue_batch.h"
+#include "gui/app/revue/revue_peau.h"
 #include "gui/app/revue/revue_proposals.h"
 #include "gui/app/revue/revue_series.h"
 #include "gui/app/revue/revue_sheet.h"
@@ -980,7 +981,17 @@ static GtkWidget *_build(void)
 
 /* ---- for the tests ---- */
 
+static int _skin_found = -2;
+static void _skin_spots(const dt_app_revue_spot_t *spots,
+                        const int count,
+                        const char *message)
+{
+  _skin_found = message ? -1 : count;
+}
+
 /* revue state: what the panel says, as JSON
+   revue skin: searches the spots of the skin; revue skin?: how many, -1 none, -2
+   not yet
    revue planche: what the contact sheet has
    revue series: the same of the series; revue open <id>: that photo, even with
    a sheet above
@@ -1015,6 +1026,17 @@ static void _probe(const char *argument,
   if(g_str_has_prefix(argument, "open "))
   {
     dt_app_open_photo(atoi(argument + 5));
+    return;
+  }
+  if(!strcmp(argument, "skin"))
+  {
+    _skin_found = -2;
+    g_string_append_printf(answer, "%d", dt_app_revue_search_skin(_skin_spots));
+    return;
+  }
+  if(!strcmp(argument, "skin?"))
+  {
+    g_string_append_printf(answer, "%d", _skin_found);
     return;
   }
   if(!strcmp(argument, "series"))
