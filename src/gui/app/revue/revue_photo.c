@@ -24,6 +24,7 @@
 #include "common/mipmap_cache.h"
 #include "develop/develop.h"
 #include "develop/imageop.h"
+#include "develop/imageop_math.h"
 #include "develop/pixelpipe_hb.h"
 
 // the part of the progress that goes to the pipe
@@ -35,11 +36,20 @@ typedef struct _photo_t
   int width, height; // of the original
 } _photo_t;
 
+// How to read what the module receives in the way of the file: a photo turned by
+// a quarter, or by a half, has the same defects found as if it was not.
+typedef struct _way_t
+{
+  int width, height; // of the file, without its margins
+  // pixel x, y of the file is x * right[0] + y * down[0] + start[0] there
+  int start[2], right[2], down[2];
+} _way_t;
+
 // what the search works on: one pixel for k x k of what the module receives
 typedef struct _picture_t
 {
+  _way_t way;
   int width, height, k;
-  int across;     // how wide it is for the sensor
   uint8_t *bytes; // of a scan: 3 per pixel, sRGB
   float *light;   // of a sensor: 1 per pixel, of the skin: 3. Linear
 } _picture_t;
@@ -47,7 +57,10 @@ typedef struct _picture_t
 dt_app_search_kind_t dt_app_search_kind_for(const dt_imgid_t imgid)
 {
   const dt_image_t *image = dt_image_cache_get(imgid, 'r');
-  const gboolean raw = image && dt_image_is_rawprepare_supported(image);
+  // a dng is known as a raw only once it was read
+  const char *type = image ? strrchr(image->filename, '.') : NULL;
+  const gboolean raw
+    = image && (dt_image_is_rawprepare_supported(image) || (type && !g_ascii_strcasecmp(type, ".dng")));
   dt_image_cache_read_release(image);
   return raw ? DT_APP_SEARCH_SENSOR : DT_APP_SEARCH_SCAN;
 }
@@ -168,44 +181,129 @@ static inline void _to_srgb(const _colors_t *c,
   for(int k = 0; k < 3; k++) out[k] = rgb[k] > 0.0f ? MIN(rgb[k], 1.0f) : 0.0f;
 }
 
+static _way_t _find_way(_photo_t *p,
+                        dt_dev_pixelpipe_t *pipe,
+                        const int place,
+                        const int width,
+                        const int height)
+{
+  // around the middle, where the lens and the perspective change the least
+  const float x = 0.5f * width, y = 0.5f * height, far = 0.1f * MIN(width, height);
+  float at[6] = { x, y, x + far, y, x, y + far };
+  dt_dev_distort_backtransform_plus(&p->dev, pipe, place, DT_DEV_TRANSFORM_DIR_BACK_EXCL, at, 3);
+  const float along[2] = { at[2] - at[0], at[3] - at[1] }, aside[2] = { at[4] - at[0], at[5] - at[1] };
+  // the sensors at 45 degrees are no quarter turn
+  const gboolean quarter = fabsf(along[1]) > 1.5f * fabsf(along[0]);
+  _way_t w = { 0 };
+  if(quarter)
+  {
+    w.width = height;
+    w.height = width;
+    w.right[1] = aside[0] < 0.0f ? -1 : 1;
+    w.down[0] = along[1] < 0.0f ? -1 : 1;
+  }
+  else
+  {
+    w.width = width;
+    w.height = height;
+    w.right[0] = along[0] < 0.0f ? -1 : 1;
+    w.down[1] = aside[1] < 0.0f ? -1 : 1;
+  }
+  w.start[0] = w.right[0] + w.down[0] < 0 ? width - 1 : 0;
+  w.start[1] = w.right[1] + w.down[1] < 0 ? height - 1 : 0;
+  return w;
+}
+
 static gboolean _read_scan(const _colors_t *colors,
                            const float *in,
-                           const int width,
-                           const int height,
+                           const int stride,
+                           const _way_t *way,
                            _picture_t *to)
 {
   const _colors_t *c = colors;
+  const int width = way->width, height = way->height;
+  const ptrdiff_t right = way->right[0] + (ptrdiff_t)stride * way->right[1];
+  const ptrdiff_t down = way->down[0] + (ptrdiff_t)stride * way->down[1];
+  const float *start = in + 4 * (way->start[0] + (ptrdiff_t)stride * way->start[1]);
   uint8_t *bytes = g_try_malloc_n((size_t)width * height, 3);
   if(!bytes) return FALSE;
   DT_OMP_FOR()
   for(size_t i = 0; i < (size_t)width * height; i++)
   {
     dt_aligned_pixel_t rgb;
-    _to_srgb(c, in + 4 * i, rgb);
+    _to_srgb(c, start + 4 * ((ptrdiff_t)(i / width) * down + (ptrdiff_t)(i % width) * right), rgb);
     for(int k = 0; k < 3; k++)
     {
       const float v = rgb[k] <= 0.0031308f ? 12.92f * rgb[k] : 1.055f * powf(rgb[k], 1.0f / 2.4f) - 0.055f;
       bytes[3 * i + k] = (int)(255.0f * v + 0.5f);
     }
   }
-  *to = (_picture_t){ .width = width, .height = height, .k = 1, .across = width, .bytes = bytes };
+  *to = (_picture_t){ .way = *way, .width = width, .height = height, .k = 1, .bytes = bytes };
   return TRUE;
+}
+
+// Which color the sensor measured at each pixel of the picture. FALSE if it
+// cannot be told: no Bayer sensor, or what the module receives is resampled.
+static gboolean _find_mosaic(_photo_t *p,
+                             dt_dev_pixelpipe_t *pipe,
+                             const int place,
+                             const _way_t *way,
+                             int mosaic[4])
+{
+  const int width = way->width, height = way->height;
+  const uint32_t filters = p->dev.image_storage.buf_dsc.filters;
+  if(!filters || filters == 9u || dt_image_is_monochrome(&p->dev.image_storage)
+     || (p->dev.image_storage.flags & DT_IMAGE_4BAYER) || width < 4 || height < 4)
+    return FALSE;
+  // two by two pixels, at nine places
+  float at[72];
+  int from[72];
+  for(int i = 0; i < 36; i++)
+  {
+    const int x = from[2 * i] = (i / 4 % 3 * (width - 2) / 2 & ~1) + i % 2;
+    const int y = from[2 * i + 1] = (i / 12 * (height - 2) / 2 & ~1) + i / 2 % 2;
+    for(int c = 0; c < 2; c++)
+      at[2 * i + c] = way->start[c] + x * way->right[c] + y * way->down[c];
+  }
+  dt_dev_distort_backtransform_plus(&p->dev, pipe, place, DT_DEV_TRANSFORM_DIR_BACK_EXCL, at, 36);
+  int seen[3] = { 0 };
+  for(int i = 0; i < 36; i++)
+  {
+    const float x = roundf(at[2 * i]), y = roundf(at[2 * i + 1]);
+    if(fabsf(x - at[2 * i]) > 0.02f || fabsf(y - at[2 * i + 1]) > 0.02f || x < 0.0f || y < 0.0f)
+      return FALSE;
+    const int color = FC((size_t)y, (size_t)x, filters), c = color == 3 ? 1 : color;
+    const int cell = 2 * (from[2 * i + 1] & 1) + (from[2 * i] & 1);
+    if(i < 4)
+    {
+      mosaic[cell] = c;
+      seen[c]++;
+    }
+    else if(mosaic[cell] != c)
+      return FALSE;
+  }
+  return seen[0] == 1 && seen[1] == 2 && seen[2] == 1;
 }
 
 static gboolean _read_light(const _colors_t *colors,
                             const float *in,
-                            const int width,
-                            const int height,
-                            const int across,
+                            const int stride,
+                            const _way_t *way,
                             const gboolean raw,
+                            const int *mosaic,
                             const gboolean skin,
                             _picture_t *to)
 {
   const _colors_t *c = colors;
+  const int width = way->width, height = way->height;
+  const ptrdiff_t right = way->right[0] + (ptrdiff_t)stride * way->right[1];
+  const ptrdiff_t down = way->down[0] + (ptrdiff_t)stride * way->down[1];
+  const float *start = in + 4 * (way->start[0] + (ptrdiff_t)stride * way->start[1]);
   // half of a raw first, as one pixel is made of four of the sensor
   const int half = raw ? 2 : 1;
-  const int k = half * MAX(1, (int)rint((double)(across / half) / DT_APP_SEARCH_SENSOR_WIDTH));
+  const int k = half * MAX(1, (int)rint((double)(width / half) / DT_APP_SEARCH_SENSOR_WIDTH));
   const int w = width / k, h = height / k, channels = skin ? 3 : 1;
+  const int cells = (k / half) * (k / half);
   float *light = w && h ? dt_alloc_align_float((size_t)w * h * channels) : NULL;
   if(!light) return FALSE;
   DT_OMP_FOR()
@@ -213,31 +311,32 @@ static gboolean _read_light(const _colors_t *colors,
     for(int x = 0; x < w; x++)
     {
       float sum[3] = { 0.0f };
-      for(int j = 0; j < k; j++)
-        for(int i = 0; i < k; i++)
+      for(int j = 0; j < k; j += half)
+        for(int i = 0; i < k; i += half)
         {
-          dt_aligned_pixel_t rgb;
-          _to_srgb(c, in + 4 * ((size_t)width * (y * k + j) + x * k + i), rgb);
+          const float *cell = start + 4 * ((y * k + j) * down + (x * k + i) * right);
+          dt_aligned_pixel_t rgb = { 0.0f };
+          // only what was measured: the search was tuned with it, and what is
+          // interpolated between has less noise
+          if(mosaic)
+            for(int n = 0; n < 4; n++)
+              rgb[mosaic[n]] += cell[4 * (n / 2 * down + n % 2 * right) + mosaic[n]]
+                                * (mosaic[n] == 1 ? 0.5f : 1.0f);
+          else
+            for(int n = 0; n < half * half; n++)
+              for(int m = 0; m < 3; m++)
+                rgb[m] += cell[4 * (n / half * down + n % half * right) + m] / (half * half);
+          _to_srgb(c, rgb, rgb);
           for(int n = 0; n < 3; n++) sum[n] += rgb[n];
         }
       float *out = light + channels * ((size_t)w * y + x);
       if(skin)
-        for(int n = 0; n < 3; n++) out[n] = sum[n] / (k * k);
+        for(int n = 0; n < 3; n++) out[n] = sum[n] / cells;
       else
-        out[0] = (sum[0] + sum[1] + sum[2]) / (3 * k * k);
+        out[0] = (sum[0] + sum[1] + sum[2]) / (3 * cells);
     }
-  *to = (_picture_t){ .width = w, .height = h, .k = k, .across = across / k, .light = light };
+  *to = (_picture_t){ .way = *way, .width = w, .height = h, .k = k, .light = light };
   return TRUE;
-}
-
-// the rotation of the camera is before the module
-static gboolean _is_turned(_photo_t *p,
-                           dt_dev_pixelpipe_t *pipe,
-                           const int place)
-{
-  float line[4] = { 0.25f * p->width, 0.5f * p->height, 0.75f * p->width, 0.5f * p->height };
-  dt_dev_distort_transform_plus(&p->dev, pipe, place, DT_DEV_TRANSFORM_DIR_BACK_EXCL, line, 2);
-  return fabsf(line[3] - line[1]) > fabsf(line[2] - line[0]);
 }
 
 static dt_app_search_end_t _develop(_photo_t *p,
@@ -272,10 +371,13 @@ static dt_app_search_end_t _develop(_photo_t *p,
     {
       const _colors_t colors = _find_colors(p, &pipe, place);
       const float *in = (const float *)pipe.backbuf;
+      const gboolean raw = dt_image_is_rawprepare_supported(&p->dev.image_storage);
+      const _way_t way = _find_way(p, &pipe, place, width, height);
+      int mosaic[4];
+      const gboolean measured = raw && _find_mosaic(p, &pipe, place, &way, mosaic);
       const gboolean done = order->kind == DT_APP_SEARCH_SCAN
-        ? _read_scan(&colors, in, width, height, picture)
-        : _read_light(&colors, in, width, height, _is_turned(p, &pipe, place) ? height : width,
-                      dt_image_is_rawprepare_supported(&p->dev.image_storage),
+        ? _read_scan(&colors, in, width, &way, picture)
+        : _read_light(&colors, in, width, &way, raw, measured ? mosaic : NULL,
                       order->kind == DT_APP_SEARCH_SKIN, picture);
       if(done) end = DT_APP_SEARCH_DONE;
     }
@@ -309,7 +411,13 @@ static gboolean _to_original(_photo_t *p,
     memcpy(at + n + 6, d->points, sizeof(float) * 2 * d->count);
     n += 6 + 2 * d->count;
   }
-  for(size_t i = 0; i < n; i++) at[i] = at[i] * picture->k + 0.5f * (picture->k - 1);
+  const _way_t *way = &picture->way;
+  for(size_t i = 0; i < n; i += 2)
+  {
+    const float x = at[i] * picture->k + 0.5f * (picture->k - 1);
+    const float y = at[i + 1] * picture->k + 0.5f * (picture->k - 1);
+    for(int c = 0; c < 2; c++) at[i + c] = way->start[c] + x * way->right[c] + y * way->down[c];
+  }
   if(n) dt_dev_distort_backtransform_plus(&p->dev, &pipe, place, DT_DEV_TRANSFORM_DIR_BACK_EXCL, at, n / 2);
   dt_dev_pixelpipe_cleanup(&pipe);
 
@@ -379,9 +487,9 @@ dt_app_search_end_t dt_app_search_photo(const dt_app_search_order_t *order,
     if(order->kind == DT_APP_SEARCH_SCAN)
       *found = dt_app_search_scan(picture.bytes, picture.width, picture.height, &own);
     else if(order->kind == DT_APP_SEARCH_SENSOR)
-      *found = dt_app_search_sensor(picture.light, picture.width, picture.height, picture.across, &own);
+      *found = dt_app_search_sensor(picture.light, picture.width, picture.height, picture.width, &own);
     else
-      *found = dt_app_search_skin(picture.light, picture.width, picture.height, picture.across, &own);
+      *found = dt_app_search_skin(picture.light, picture.width, picture.height, picture.width, &own);
     if(!*found)
       end = rest.stopped ? DT_APP_SEARCH_STOPPED : DT_APP_SEARCH_FAILED;
     else if(!_to_original(p, &picture, order, *found))

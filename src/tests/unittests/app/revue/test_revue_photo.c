@@ -49,7 +49,7 @@
 #define H 800
 
 static char *_dir, *_build;
-static dt_imgid_t _imgid, _lost;
+static dt_imgid_t _imgid, _lost, _raw;
 static uint8_t _rgb[3 * W * H];
 static const float _places[][2] = { { 260, 240 }, { 610, 420 }, { 850, 260 }, { 420, 560 }, { 880, 590 } };
 
@@ -200,6 +200,41 @@ static void _test_places_of_a_developed_photo(void **state)
   dt_app_defects_free(d);
 }
 
+// the pixels that a sensor measured are found again under a quarter turn
+static void _test_raw(void **state)
+{
+  if(!dt_is_valid_imgid(_raw)) skip();
+  assert_int_equal(dt_app_search_kind_for(_raw), DT_APP_SEARCH_SENSOR);
+  const dt_app_search_order_t order = { .imgid = _raw, .kind = DT_APP_SEARCH_SENSOR };
+  dt_app_defects_t *a, *b;
+  assert_int_equal(dt_app_search_photo(&order, NULL, &a), DT_APP_SEARCH_DONE);
+
+  dt_develop_t dev;
+  dt_dev_init(&dev, FALSE);
+  dt_dev_load_image(&dev, _raw);
+  dt_iop_module_t *flip = _module(&dev, "flip");
+  dt_image_orientation_t *way = flip->get_p(flip->params, "orientation");
+  *way = ORIENTATION_ROTATE_CW_90_DEG;
+  dt_dev_add_history_item_ext(&dev, flip, TRUE, TRUE);
+  dt_dev_write_history_ext(&dev, _raw);
+  const float width = dev.image_storage.width, height = dev.image_storage.height;
+  dt_dev_cleanup(&dev);
+  assert_int_equal(dt_app_search_photo(&order, NULL, &b), DT_APP_SEARCH_DONE);
+
+  assert_true(a->count >= 5);
+  for(int i = 0; i < 5; i++)
+  {
+    const dt_app_defect_t *one = a->list + i;
+    gboolean same = FALSE;
+    for(int k = 0; k < b->count; k++)
+      same |= hypotf((b->list[k].x - one->x) * width, (b->list[k].y - one->y) * height) < 2.0f
+              && fabsf(b->list[k].score - one->score) < 0.02f;
+    assert_true(same);
+  }
+  dt_app_defects_free(a);
+  dt_app_defects_free(b);
+}
+
 static gboolean _left(gpointer data, const float u, const float v)
 {
   return u < 0.45f;
@@ -310,6 +345,20 @@ static int _setup(void **state)
   _write_film(path);
   _imgid = dt_image_import(filmid, path, TRUE, FALSE);
   g_free(path);
+  // one of the integration tests, that a copy of the code may not have
+  char *from = g_build_filename(_build, "..", "src", "tests", "integration", "images", "mire1.cr2", NULL);
+  char *bytes = NULL;
+  gsize length = 0;
+  _raw = NO_IMGID;
+  if(g_file_get_contents(from, &bytes, &length, NULL))
+  {
+    path = g_build_filename(photos, "mire1.cr2", NULL);
+    g_file_set_contents(path, bytes, length, NULL);
+    _raw = dt_image_import(filmid, path, TRUE, FALSE);
+    g_free(path);
+    g_free(bytes);
+  }
+  g_free(from);
   g_free(photos);
   return dt_is_valid_imgid(_imgid) ? 0 : -1;
 }
@@ -329,6 +378,7 @@ int main(int argc, char *argv[])
   const struct CMUnitTest tests[] = {
     cmocka_unit_test(_test_same_as_the_file),
     cmocka_unit_test(_test_places_of_a_developed_photo),
+    cmocka_unit_test(_test_raw),
     cmocka_unit_test(_test_zone),
     cmocka_unit_test(_test_ends),
   };
