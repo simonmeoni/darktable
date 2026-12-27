@@ -152,6 +152,7 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `src/lua/call.c`, `src/lua/gui.c`, `src/control/signal.c` | plantages au démarrage |
 | `src/dtgtk/thumbnail.[ch]`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
 | `src/control/jobs/control_jobs.c`, `src/views/darkroom.c` | fusion HDR : échecs et messages ; photo introuvable : message du cadre |
+| `src/common/darktable.c`, `src/control/jobs/sidecar_jobs.[ch]` | fermer l'app juste après une action pouvait laisser l'ancien `.xmp`, relu à l'ouverture suivante. Prouvé en allongeant la fermeture de 1,5 s : 3 pertes sur 3 sans la correction, 0 avec. Sans allonger, `test_lot11_quitter.py` ne montre pas la perte |
 | `src/iop/hazeremoval.c` | voile : la photo attendait une mesure qui ne venait jamais |
 | `data/darktableconfig.xml.in` | réglages du cadre, aucune étoile sur une photo neuve |
 | `src/CMakeLists.txt`, `data/CMakeLists.txt`, `src/tests/unittests/CMakeLists.txt` | nos fichiers et nos tests |
