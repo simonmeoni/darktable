@@ -30,6 +30,7 @@
 #include "common/undo.h"
 #include "control/control.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "gui/drag_and_drop.h"
 #include "gui/gtk.h"
 #include "views/view.h"
@@ -106,6 +107,10 @@ static void _thumbs_update_overlays_mode(dt_thumbtable_t *table)
   gchar *txt = g_strdup_printf("plugins/lighttable/overlays/%d/%d", table->mode, ns);
   dt_thumbnail_overlay_t over = dt_conf_get_int(txt);
   g_free(txt);
+  // the app has one look: name and stars in the grid, nothing in the strip
+  if(dt_app_shell_active())
+    over = table->mode == DT_THUMBTABLE_MODE_FILEMANAGER
+      ? DT_THUMBNAIL_OVERLAYS_ALWAYS_NORMAL : DT_THUMBNAIL_OVERLAYS_NONE;
   txt = g_strdup_printf("plugins/lighttable/tooltips/%d/%d", table->mode, ns);
   table->show_tooltips = dt_conf_get_bool(txt);
   g_free(txt);
@@ -131,7 +136,7 @@ void dt_thumbtable_set_overlays_mode(dt_thumbtable_t *table,
     // if the overlay change
     txt = g_strdup_printf("plugins/lighttable/overlays/%d/%d",
                           table->mode, table->prefs_size);
-    dt_conf_set_int(txt, over);
+    if(!dt_app_shell_active()) dt_conf_set_int(txt, over);
     g_free(txt);
     gchar *cl0 = _thumbs_get_overlays_class(table->overlays);
     gchar *cl1 = _thumbs_get_overlays_class(over);
@@ -1380,6 +1385,9 @@ static void _lighttable_expose_empty(cairo_t *cr,
   dt_gui_gtk_set_source_rgb(cr, DT_GUI_COLOR_LIGHTTABLE_BG);
   cairo_rectangle(cr, 0, 0, width, height);
   cairo_fill(cr);
+
+  // gui/app/app_empty.c says it instead
+  if(dt_app_shell_active()) return;
 
   const float offy = height * 0.2f;
   const float offx = width * 0.05f;

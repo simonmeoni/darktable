@@ -25,13 +25,15 @@
 #include "common/selection.h"
 #include "control/control.h"
 #include "dtgtk/thumbtable.h"
+#include "gui/app/app_shell.h"
 #include <glib.h>
 #include <sqlite3.h>
 
 // get the algorithm set in preference
 dt_act_on_algorithm_t dt_act_on_get_algorithm()
 {
-  if(dt_conf_get_bool("plugins/lighttable/act_on"))
+  // the app acts on the chosen photos, never on the one under the pointer
+  if(dt_conf_get_bool("plugins/lighttable/act_on") && !dt_app_shell_active())
     return DT_ACT_ON_HOVER;
   else
     return DT_ACT_ON_SELECTION;

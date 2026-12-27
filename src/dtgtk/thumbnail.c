@@ -38,6 +38,7 @@
 #include "dtgtk/thumbnail_btn.h"
 #include "gui/drag_and_drop.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "develop/frame.h"
 #include "views/view.h"
 
@@ -421,10 +422,23 @@ static void _thumb_write_extension(dt_thumbnail_t *thumb)
   // fill the file extension label
   const char *ext = thumb->filename + strlen(thumb->filename);
   while(ext > thumb->filename && *ext != '.') ext--;
+  if(dt_app_shell_active())
+  {
+    // the grid of the app shows the name there
+    const size_t length = ext > thumb->filename ? ext - thumb->filename : strlen(thumb->filename);
+    gchar *name = g_strndup(thumb->filename, length);
+    gtk_label_set_text(GTK_LABEL(thumb->w_ext), name);
+    g_free(name);
+    gtk_label_set_ellipsize(GTK_LABEL(thumb->w_ext), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_margin_end(thumb->w_ext, 8);
+    return;
+  }
   ext++;
   gchar *uext = dt_view_extend_modes_str(ext, thumb->is_hdr, thumb->is_bw,
                                          thumb->is_bw_flow);
   gtk_label_set_text(GTK_LABEL(thumb->w_ext), uext);
+  gtk_label_set_ellipsize(GTK_LABEL(thumb->w_ext), PANGO_ELLIPSIZE_NONE);
+  gtk_widget_set_margin_end(thumb->w_ext, 0);
   g_free(uext);
 }
 
@@ -916,7 +930,8 @@ static void _thumb_update_icons(dt_thumbnail_t *thumb)
     (thumb->w_zoom_eb,
      (thumb->zoomable && thumb->over == DT_THUMBNAIL_OVERLAYS_HOVER_BLOCK));
   gtk_widget_show(thumb->w_bottom_eb);
-  gtk_widget_show(thumb->w_reject);
+  // the app has this button in its bottom bar only
+  gtk_widget_set_visible(thumb->w_reject, !dt_app_shell_active());
   gtk_widget_show(thumb->w_ext);
 
   // show cursor (filmstrip current-image arrow) only for the active image
@@ -1558,7 +1573,7 @@ GtkWidget *dt_thumbnail_create_widget(dt_thumbnail_t *thumb,
                      thumb->w_reject, &dt_action_def_rating);
     gtk_widget_set_valign(thumb->w_reject, GTK_ALIGN_END);
     gtk_widget_set_halign(thumb->w_reject, GTK_ALIGN_START);
-    gtk_widget_show(thumb->w_reject);
+    gtk_widget_set_visible(thumb->w_reject, !dt_app_shell_active());
     dt_gui_connect_click(thumb->w_reject, _event_rating_press_cb, _event_rating_release_cb, thumb);
     dt_gui_connect_motion(thumb->w_reject, NULL, _event_btn_enter_cb, _event_btn_leave_cb, thumb);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlays_parent), thumb->w_reject);

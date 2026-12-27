@@ -1,0 +1,5 @@
+/* for the tests: a rule of a tool wins over the one of app.css */
+#app .app-essai #app-essai-text
+{
+  color: #ff00ff;
+}
