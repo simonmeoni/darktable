@@ -643,13 +643,14 @@ popover.app-menu .app-menu-line
 }
 
 #thumbtable-filemanager #thumb-ext,
-#thumbtable-filemanager #thumb-main #thumb-star
+#thumbtable-filemanager #thumb-main:hover #thumb-ext
 {
   color: @app_muted;
+  font-size: 13px;
+  font-weight: normal;
 }
 
-#thumbtable-filemanager #thumb-main:selected #thumb-ext,
-#thumbtable-filemanager #thumb-main:selected #thumb-star
+#thumbtable-filemanager #thumb-main:selected #thumb-ext
 {
   color: @app_white;
 }
