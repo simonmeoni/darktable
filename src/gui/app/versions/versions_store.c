@@ -318,24 +318,29 @@ static void _do(const dt_imgid_t version,
 
 dt_imgid_t dt_app_version_save(const dt_imgid_t photo)
 {
-  int snapshot = 0, history_end = 0;
-  char *name = _new_name(photo);
-  const dt_imgid_t version = _new_row(photo);
-  if(!dt_is_valid_imgid(version))
-  {
-    g_free(name);
-    return NO_IMGID;
-  }
-  dt_history_snapshot_undo_create(photo, &snapshot, &history_end);
-  dt_history_snapshot_restore(photo, version, snapshot, history_end);
-  dt_history_snapshot_clear(photo, snapshot);
-  // the masks kept as pictures
-  dt_dtdata_merge(photo, version);
-
   const dt_image_t *image = dt_image_cache_get(photo, 'r');
   const int number = image ? image->version : 0;
   dt_image_cache_read_release(image);
-  char *mark = g_strdup_printf("%d", number);
+  char *name = _new_name(photo), *mark = g_strdup_printf("%d", number);
+  // a crash in the middle would leave a hidden row that nothing tells from
+  // those of darktable
+  dt_database_start_transaction(darktable.db);
+  const dt_imgid_t version = _new_row(photo);
+  if(dt_is_valid_imgid(version))
+  {
+    _copy_settings(photo, version);
+    _set_text(version, _v.mark, mark);
+    _set_text(version, _v.name, name);
+  }
+  dt_database_release_transaction(darktable.db);
+  if(!dt_is_valid_imgid(version))
+  {
+    g_free(mark);
+    g_free(name);
+    return NO_IMGID;
+  }
+  // the masks kept as pictures
+  dt_dtdata_merge(photo, version);
   _do(version, g_strconcat("-", mark, NULL), mark, g_strdup(name), name);
   return version;
 }
