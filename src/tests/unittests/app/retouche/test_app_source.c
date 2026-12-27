@@ -428,6 +428,21 @@ static void _test_a_pair_of_both_kinds(void **state)
     }
 }
 
+// the ground between two dusts may be the strongest spot near the click
+static void _test_not_the_ground_between(void **state)
+{
+  for(float gap = 15.0f; gap < 24.0f; gap += 1.0f)
+    for(int side = -1; side < 2; side += 2)
+    {
+      _plain(0.5f, 0.02f);
+      _spot(100, 80, 5, 0.94f);
+      _spot(100 + side * gap, 80, 5, 1.0f);
+      float radius = 11.5f, soft = 0.35f;
+      dt_app_source_fit(&_map, 100 + side, 80, 3.0f, &radius, &soft);
+      assert_true(radius >= 5.0f && radius * (1.0f + soft) <= gap - 4.0f);
+    }
+}
+
 // a click never takes a dust that is out of the ring it shows
 static void _test_leaves_the_others(void **state)
 {
@@ -506,6 +521,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_close_dusts),
     cmocka_unit_test(_test_a_dust_on_the_edge),
     cmocka_unit_test(_test_a_pair_of_both_kinds),
+    cmocka_unit_test(_test_not_the_ground_between),
     cmocka_unit_test(_test_leaves_the_others),
     cmocka_unit_test(_test_a_dust_larger_than_the_brush),
     cmocka_unit_test(_test_as_asked),

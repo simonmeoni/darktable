@@ -1054,6 +1054,9 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   {
     under = !wide;
     peak = 0.0f;
+    // the nearest counts more: the ground between two light dusts looks like a
+    // dark one, as strong as they are
+    float strongest = 0.0f;
     for(int kind = 0; kind < 2; kind++)
     {
       _spots(light, spots, work, row, width, height, reach, kind == 0);
@@ -1065,7 +1068,9 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
         for(int i = MAX(0, (int)(x - near)); i <= MIN(width - 1, (int)(x + near) + 1); i++)
         {
           const float v = spots[(size_t)j * width + i];
-          if(hypotf(i - x, j - y) > near || v <= peak) continue;
+          const float d = hypotf(i - x, j - y), strength = v * (1.0f - 0.5f * d / near);
+          if(d > near || strength <= strongest) continue;
+          strongest = strength;
           peak = v;
           grain = noise;
           start = j * width + i;
@@ -1092,7 +1097,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   for(size_t k = 0; k < size; k++) light[k] += bright ? -own[k] : own[k];
   _spots(light, own, work, row, width, height, reach, !bright);
   for(size_t k = 0; k < size; k++)
-    if(spots[k] <= 0.0f && own[k] > MAX(0.06f, 0.4f * peak)) others[k] = own[k];
+    if(spots[k] <= 0.0f && own[k] > MAX(0.06f, 0.25f * peak)) others[k] = own[k];
   for(size_t k = 0; k < size; k++) faint[k] = MAX(faint[k], others[k]);
 
   // the one under the click is wholly inside, whatever the others are
