@@ -27,6 +27,7 @@
 #include "gui/app/importer/importer_job.h"
 #include "gui/app/importer/importer_names.h"
 #include "gui/app/importer/importer_scan.h"
+#include "gui/app/importer/importer_tether.h"
 
 #include <glib/gstdio.h>
 
@@ -45,9 +46,12 @@ static struct
   GtkWidget *cancel, *go;
 
   char *source;        // the folder shown, NULL: none
+  char *camera;        // or the model of the camera plugged in
+  GPtrArray *sources;  // what each line of the list is: "/folder", "camera:model", ""
   gboolean scanning;
   int scan_number;     // the last one asked for
   GList *cards;        // dt_app_card_t
+  GList *cameras;      // char *
   gboolean looking;    // for cards
   guint timer;
 
@@ -57,6 +61,7 @@ static struct
   char **presets;      // names of the styles, in the order of the list
   int preset;          // 0: none
   guint pill;          // message at the bottom, once the sheet is closed
+  guint capture_pill;
 } _s;
 
 static void _update(void);
@@ -187,27 +192,39 @@ static gboolean _is_card(const char *path)
 static void _source_chosen(const int index,
                            gpointer data);
 
+static void _add_source(GPtrArray *labels,
+                        char *label,
+                        char *source)
+{
+  g_ptr_array_add(labels, label);
+  g_ptr_array_add(_s.sources, source);
+}
+
 static void _fill_sources(void)
 {
+  if(_s.sources) g_ptr_array_free(_s.sources, TRUE);
+  _s.sources = g_ptr_array_new_with_free_func(g_free);
   GPtrArray *labels = g_ptr_array_new_with_free_func(g_free);
   int active = -1;
   for(const GList *l = _s.cards; l; l = g_list_next(l))
   {
     const dt_app_card_t *card = l->data;
     if(!g_strcmp0(card->path, _s.source)) active = labels->len;
-    g_ptr_array_add(labels, g_strconcat("Carte ", card->name, NULL));
+    _add_source(labels, g_strconcat("Carte ", card->name, NULL), g_strdup(card->path));
   }
-  if(_s.source && active < 0)
+  for(const GList *l = _s.cameras; l; l = g_list_next(l))
+  {
+    if(!g_strcmp0(l->data, _s.camera)) active = labels->len;
+    _add_source(labels, g_strconcat("Capture connectée : ", l->data, NULL),
+                g_strconcat("camera:", l->data, NULL));
+  }
+  if(active < 0)
   {
     active = labels->len;
-    g_ptr_array_add(labels, g_path_get_basename(_s.source));
+    _add_source(labels, _s.source ? g_path_get_basename(_s.source) : g_strdup("Choisir une source"),
+                g_strdup(_s.source ? _s.source : ""));
   }
-  if(!_s.source)
-  {
-    active = labels->len;
-    g_ptr_array_add(labels, g_strdup("Choisir une source"));
-  }
-  g_ptr_array_add(labels, g_strdup("Dossier…"));
+  _add_source(labels, g_strdup("Dossier…"), g_strdup("?"));
   _put_list(_s.source_place,
             dt_app_list_new((const char *const *)labels->pdata, labels->len, active,
                             _source_chosen, NULL),
@@ -227,26 +244,32 @@ static void _ask_folder(gpointer data)
 // out of the handler of a list that is about to be replaced
 static gboolean _source_later(gpointer data)
 {
-  const int index = GPOINTER_TO_INT(data);
-  const int cards = g_list_length(_s.cards);
-  if(index < cards)
-    _set_source(((dt_app_card_t *)g_list_nth_data(_s.cards, index))->path);
-  else if(index > cards)
+  char *source = data;
+  if(!strcmp(source, "?"))
     _ask_folder(NULL);
+  else if(source[0])
+    _set_source(source);
   return G_SOURCE_REMOVE;
 }
 
 static void _source_chosen(const int index,
                            gpointer data)
 {
-  g_idle_add(_source_later, GINT_TO_POINTER(index));
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _source_later,
+                  g_strdup(g_ptr_array_index(_s.sources, index)), g_free);
 }
 
+// "/a/folder", "camera:model" or NULL
 static void _set_source(const char *path)
 {
-  char *source = g_strdup(path);
+  const gboolean camera = path && g_str_has_prefix(path, "camera:");
+  char *source = camera ? NULL : g_strdup(path);
+  char *model = camera ? g_strdup(path + 7) : NULL;
   g_free(_s.source);
+  g_free(_s.camera);
   _s.source = source;
+  _s.camera = model;
+  if(camera) _s.copy = TRUE;
   _fill_sources();
   _scan_source();
 }
@@ -269,7 +292,7 @@ static gboolean _cards_found(gpointer data)
   // while an import runs, or can be resumed, its photos stay on screen
   if(dt_app_import_state().phase != DT_APP_IMPORT_NONE)
     _fill_sources();
-  else if(!_s.source && cards)
+  else if(!_s.source && !_s.camera && cards)
     _set_source(((dt_app_card_t *)cards->data)->path);
   else if(lost && !_is_card(_s.source))
     _set_source(NULL);
@@ -284,8 +307,29 @@ static int32_t _look_run(dt_job_t *job)
   return 0;
 }
 
+static void _look_for_cameras(void)
+{
+  if(dt_app_tether_running()) return;
+  GList *cameras = dt_app_tether_cameras();
+  gboolean same = g_list_length(cameras) == g_list_length(_s.cameras);
+  for(const GList *l = cameras; l && same; l = g_list_next(l))
+    same = g_list_find_custom(_s.cameras, l->data, (GCompareFunc)g_strcmp0) != NULL;
+  if(same)
+  {
+    g_list_free_full(cameras, g_free);
+    return;
+  }
+  g_list_free_full(_s.cameras, g_free);
+  _s.cameras = cameras;
+  if(_s.camera && !g_list_find_custom(cameras, _s.camera, (GCompareFunc)g_strcmp0))
+    _set_source(NULL);
+  else
+    _fill_sources();
+}
+
 static gboolean _look_for_cards(gpointer data)
 {
+  _look_for_cameras();
   if(!_s.looking)
   {
     _s.looking = TRUE;
@@ -424,14 +468,14 @@ static const char *_problem(const char *folder,
                             const char *second)
 {
   const dt_app_scan_t *scan = dt_app_import_grid_scan();
-  if(!_s.copy || !scan) return NULL;
+  if(!_s.copy || !(scan || _s.camera)) return NULL;
   if(!folder) return "Ce dossier n’est pas un nom possible.";
-  if(dt_app_import_on_card(folder) || (scan->card && dt_app_copy_is_inside(folder, _s.source)))
+  if(dt_app_import_on_card(folder) || (scan && scan->card && dt_app_copy_is_inside(folder, _s.source)))
     return "Ce dossier est sur une carte : rien n’y est jamais écrit.";
   if(!second) return NULL;
   if(!g_file_test(_s.second_disk, G_FILE_TEST_IS_DIR))
     return "Le disque de la deuxième copie n’est pas branché.";
-  if(dt_app_import_on_card(second) || (scan->card && dt_app_copy_is_inside(second, _s.source)))
+  if(dt_app_import_on_card(second) || (scan && scan->card && dt_app_copy_is_inside(second, _s.source)))
     return "La deuxième copie ne peut pas être sur une carte.";
   if(dt_app_copy_is_inside(second, folder) || dt_app_copy_is_inside(folder, second))
     return "La deuxième copie irait au même endroit que la première.";
@@ -453,19 +497,15 @@ static char *_folder_path(const char *text)
   return dt_app_import_folder_path(text, _pictures());
 }
 
-static void _start(void)
+// what the right column asks for
+static dt_app_import_order_t *_order_new(void)
 {
-  const dt_app_scan_t *scan = dt_app_import_grid_scan();
   dt_app_import_order_t *order = g_new0(dt_app_import_order_t, 1);
-  order->paths = dt_app_import_grid_paths();
-  order->source = g_strdup(_s.source);
-  order->card = scan->card;
-  order->left_behind = scan->others + dt_app_import_grid_new_ones() - dt_app_import_grid_chosen();
   order->copy = _s.copy;
   if(_s.copy)
   {
     order->folder = _field(_s.folder, _folder_path);
-    if(_s.with_second)
+    if(_s.with_second && _s.second_disk)
     {
       order->second_disk = g_strdup(_s.second_disk);
       order->second_folder = _second_folder(order->folder);
@@ -473,7 +513,65 @@ static void _start(void)
   }
   order->album = _field(_s.album, dt_app_import_album_name);
   if(_s.preset) order->style = g_strdup(_s.presets[_s.preset - 1]);
+  return order;
+}
+
+static void _start(void)
+{
+  const dt_app_scan_t *scan = dt_app_import_grid_scan();
+  dt_app_import_order_t *order = _order_new();
+  order->paths = dt_app_import_grid_paths();
+  order->source = g_strdup(_s.source);
+  order->card = scan->card;
+  order->left_behind = scan->others + dt_app_import_grid_new_ones() - dt_app_import_grid_chosen();
   dt_app_import_start(order, _changed);
+}
+
+static void _capture_stop(gpointer data)
+{
+  dt_app_tether_stop();
+}
+
+static char *_capture_text(void)
+{
+  const int n = dt_app_tether_received(), single = dt_app_tether_single();
+  char *second = !single ? NULL
+    : g_strdup_printf(", dont %d sans deuxième copie", single);
+  char *text = g_strdup_printf("%d photo%s reçue%s%s", n, n > 1 ? "s" : "", n > 1 ? "s" : "",
+                               second ? second : "");
+  g_free(second);
+  return text;
+}
+
+static void _capture_changed(void)
+{
+  if(_s.capture_pill) dt_app_progress_end(_s.capture_pill);
+  _s.capture_pill = 0;
+  char *received = _capture_text();
+  if(dt_app_tether_running())
+  {
+    char *text = g_strconcat("Capture connectée : ", received, NULL);
+    _s.capture_pill = dt_app_progress_start(text, _capture_stop, NULL);
+    g_free(text);
+  }
+  else
+  {
+    char *text = g_strconcat("Capture terminée : ", received, NULL);
+    dt_app_message(text, dt_app_tether_single() > 0, NULL, NULL, NULL);
+    g_free(text);
+  }
+  g_free(received);
+}
+
+static void _capture(void)
+{
+  if(dt_app_tether_start(_s.camera, _order_new(), _capture_changed))
+  {
+    dt_app_sheet_close();
+    _capture_changed();
+  }
+  else
+    dt_app_error("L’appareil n’a pas répondu", _s.camera, NULL, NULL);
 }
 
 static void _go(gpointer data)
@@ -481,7 +579,9 @@ static void _go(gpointer data)
   switch(dt_app_import_state().phase)
   {
     case DT_APP_IMPORT_NONE:
-      _start();
+      if(dt_app_tether_running()) dt_app_tether_stop();
+      else if(_s.camera) _capture();
+      else _start();
       break;
     case DT_APP_IMPORT_RUNNING:
       break;
@@ -623,7 +723,8 @@ static void _update_photos(const gboolean idle)
   gtk_widget_set_sensitive(_s.all, idle);
   _set_label(_s.all, chosen == free_ones ? "Tout décocher" : "Tout cocher");
 
-  const char *empty = !_s.source ? "Insère une carte ou choisis un dossier."
+  const char *empty = _s.camera ? "Chaque photo prise arrive dans le dossier et l’album choisis."
+    : !_s.source ? "Insère une carte ou choisis un dossier."
     : _s.scanning ? "Lecture…"
     : scan && scan->error ? "Ce dossier n’a pas pu être ouvert."
     : "Aucune photo ici.";
@@ -646,7 +747,7 @@ static void _update(void)
 
   // darktable writes a small file beside each photo it knows: not on a card
   static const char *const files[] = { "Copier dans la bibliothèque", "Laisser sur place" };
-  const int choices = scan && scan->card ? 1 : 2;
+  const int choices = _s.camera || (scan && scan->card) ? 1 : 2;
   GtkWidget *list = gtk_bin_get_child(GTK_BIN(_s.files_place));
   if(!list || GPOINTER_TO_INT(g_object_get_data(G_OBJECT(list), "choices")) != choices)
   {
@@ -691,9 +792,15 @@ static void _update(void)
   char *import = chosen ? g_strdup_printf("Importer %d photo%s", chosen, chosen > 1 ? "s" : "")
                         : g_strdup("Importer");
   const gboolean running = state.phase == DT_APP_IMPORT_RUNNING;
+  if(idle && (_s.camera || dt_app_tether_running()))
+  {
+    g_free(import);
+    import = g_strdup(dt_app_tether_running() ? "Arrêter la capture" : "Commencer la capture");
+  }
   const gboolean finished = state.phase == DT_APP_IMPORT_FINISHED;
   _set_label(_s.go, idle || running ? import : finished ? "Voir les photos" : "Reprendre");
-  gtk_widget_set_sensitive(_s.go, !running && (!idle || (chosen && !problem)));
+  gtk_widget_set_sensitive(_s.go, !running && (!idle || dt_app_tether_running()
+                                               || ((chosen || _s.camera) && !problem)));
   _set_label(_s.cancel, idle ? "Annuler" : running ? "Arrêter" : !finished ? "Abandonner"
                         : state.failed ? "Réessayer" : "Fermer");
   g_free(import);
@@ -900,6 +1007,8 @@ static void _describe(GString *json)
   char *text = _state_text(&state);
   dt_app_probe_string(json, text ? text : "");
   g_free(text);
+  g_string_append(json, ",\"camera\":");
+  dt_app_probe_string(json, _s.camera ? _s.camera : "");
   g_string_append(json, ",\"source\":");
   dt_app_probe_string(json, _s.source ? _s.source : "");
   g_string_append_c(json, ',');
