@@ -637,7 +637,7 @@ static void _put_again(const dt_app_find_request_t *request,
     if(!dt_app_find_kind(a->form, &what) || what != request->what || !dt_app_find_is_lost(a->form))
       continue;
     dt_app_find_place(a->form, &u, &v);
-    if(u != request->u || v != request->v) continue;
+    if(u != request->u || v != request->v || a->inverse != request->rest) continue;
     dt_app_area_set_form(a, dt_masks_dup_masks_form(form));
     count++;
   }
@@ -687,6 +687,7 @@ static void _look_for(const _tool_t tool,
                                                              : DT_APP_FIND_SUBJECT,
     .u = u,
     .v = v,
+    .rest = (tool == _BACKGROUND) != (_m.combine == DT_APP_COMBINE_SUBTRACT),
     .tag = tool,
     .how = _m.combine,
     // nothing is chosen any more once the first of two new masks is there
@@ -806,7 +807,7 @@ static void _look_again(const dt_mask_id_t id)
   for(guint i = 0; m && m->zone && i < m->zone->areas->len; i++)
   {
     const dt_app_area_t *a = g_ptr_array_index(m->zone->areas, i);
-    dt_app_find_request_t request = { .tag = _AGAIN, .to = id };
+    dt_app_find_request_t request = { .rest = a->inverse, .tag = _AGAIN, .to = id };
     if(!dt_app_find_is_lost(a->form) || !dt_app_find_kind(a->form, &request.what)) continue;
     dt_app_find_place(a->form, &request.u, &request.v);
     known = TRUE;

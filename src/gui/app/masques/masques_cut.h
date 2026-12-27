@@ -33,11 +33,33 @@ typedef struct dt_app_cut_point_t
   int label;  // as dt_seg_point_t: 1 in it, 0 out of it, 2 and 3 the corners of a box
 } dt_app_cut_point_t;
 
-/** the sky: what is smooth or bright and holds to the top of the picture. NULL
+/** what is shown of the picture. A thing is looked for in it, but the mask covers
+ *  the whole picture, with what goes on beyond the frame. NULL: all is shown. */
+typedef struct dt_app_cut_frame_t
+{
+  const float *at; // x, y of each pixel in the frame, 0 to 1; beyond, it is cropped out
+  float width, height; // of the frame, in pixels of the picture
+} dt_app_cut_frame_t;
+
+/** the border of a scan: around the picture, of one color, straight and cropped
+ *  out. One byte a pixel, NULL if there is none. Free with g_free(). */
+uint8_t *dt_app_cut_border(const uint8_t *rgb,
+                           const int width,
+                           const int height,
+                           const dt_app_cut_frame_t *frame);
+
+/** the picture goes on in its place: a border is taken for a sky, or hides it */
+void dt_app_cut_fill(uint8_t *rgb,
+                     const int width,
+                     const int height,
+                     const uint8_t *border);
+
+/** the sky: what is smooth or bright and holds to the top of the frame. NULL
  *  if there is none. Free with g_free(). */
 float *dt_app_cut_sky(const uint8_t *rgb,
                       const int width,
-                      const int height);
+                      const int height,
+                      const dt_app_cut_frame_t *frame);
 
 /** the skin, light or dark: by its hue, which light does not change much, and
  *  without what is much darker than the skin around it (eyes, brows, nostrils),
@@ -45,18 +67,20 @@ float *dt_app_cut_sky(const uint8_t *rgb,
  *  there is none. */
 float *dt_app_cut_skin(const uint8_t *rgb,
                        const int width,
-                       const int height);
+                       const int height,
+                       const dt_app_cut_frame_t *frame);
 
 /** what a model answers to points; NULL if it could not. Free with g_free() */
 typedef float *(*dt_app_cut_ask_t)(const dt_app_cut_point_t *points,
                                    const int count,
                                    gpointer data);
 
-/** what stands out of the picture, cut out by the model: it is asked about
+/** what stands out of the frame, cut out by the model: it is asked about
  *  several places, and the best answer is kept. NULL if nothing stands out. */
 float *dt_app_cut_subject(const uint8_t *rgb,
                           const int width,
                           const int height,
+                          const dt_app_cut_frame_t *frame,
                           dt_app_cut_ask_t ask,
                           gpointer data);
 

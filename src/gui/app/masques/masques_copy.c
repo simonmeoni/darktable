@@ -47,8 +47,8 @@ struct dt_app_masks_copy_t
 static struct
 {
   dt_app_masks_copy_t *copy;
-  dt_masks_form_t *forms[DT_APP_FINDS]; // what was found, once for all the masks
-  gboolean looked[DT_APP_FINDS];
+  dt_masks_form_t *forms[DT_APP_FINDS][2]; // what was found, and for the rest: once for all the masks
+  gboolean looked[DT_APP_FINDS][2];
   dt_app_masks_remade_t done;
   gpointer data;
 } _r;
@@ -127,21 +127,24 @@ dt_app_masks_copy_t *dt_app_masks_copy(int *left_out)
 static void _forget(void)
 {
   dt_app_masks_copy_free(_r.copy);
-  for(int i = 0; i < DT_APP_FINDS; i++)
-    if(_r.forms[i]) dt_masks_free_form(_r.forms[i]);
+  for(int i = 0; i < 2 * DT_APP_FINDS; i++)
+    if(_r.forms[i / 2][i % 2]) dt_masks_free_form(_r.forms[i / 2][i % 2]);
   memset(&_r, 0, sizeof(_r));
 }
 
 static gboolean _make(const _mask_t *m)
 {
   for(guint i = 0; i < m->areas->len; i++)
-    if(!_r.forms[g_array_index(m->areas, _area_t, i).what]) return FALSE;
+  {
+    const _area_t *a = &g_array_index(m->areas, _area_t, i);
+    if(!_r.forms[a->what][a->inverse]) return FALSE;
+  }
   dt_app_zone_t *zone = dt_app_zone_new();
   for(guint i = 0; i < m->areas->len; i++)
   {
     const _area_t *a = &g_array_index(m->areas, _area_t, i);
     dt_app_area_t *made = dt_app_zone_add_form(zone, DT_APP_COMBINE_ADD,
-                                               dt_masks_dup_masks_form(_r.forms[a->what]));
+                                               dt_masks_dup_masks_form(_r.forms[a->what][a->inverse]));
     made->factor = a->factor;
     made->inverse = a->inverse;
   }
@@ -171,7 +174,7 @@ static void _found(const dt_app_find_request_t *request,
                    const dt_app_find_end_t end,
                    dt_masks_form_t *form)
 {
-  _r.forms[request->what] = form;
+  _r.forms[request->what][request->rest] = form;
   if(end == DT_APP_FIND_FAILED || end == DT_APP_FIND_DROPPED || !_next()) _forget();
 }
 
@@ -183,9 +186,10 @@ static gboolean _next(void)
     const _mask_t *m = g_ptr_array_index(_r.copy->masks, i);
     for(guint k = 0; k < m->areas->len; k++)
     {
-      const dt_app_find_request_t request = { .what = g_array_index(m->areas, _area_t, k).what };
-      if(_r.looked[request.what]) continue;
-      _r.looked[request.what] = TRUE;
+      const _area_t *a = &g_array_index(m->areas, _area_t, k);
+      const dt_app_find_request_t request = { .what = a->what, .rest = a->inverse };
+      if(_r.looked[a->what][a->inverse]) continue;
+      _r.looked[a->what][a->inverse] = TRUE;
       if(request.what == DT_APP_FIND_SUBJECT && dt_app_model_state() != DT_APP_MODEL_READY) continue;
       return dt_app_find(&request, _found);
     }

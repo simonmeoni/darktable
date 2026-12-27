@@ -33,6 +33,8 @@ typedef struct _small_t
 {
   int width, height;
   float *y, *b, *r; // light, and blue and red less light, of the 8-bit values
+  float *at;        // as dt_app_cut_frame_t, NULL without a frame
+  float frame_width, frame_height; // in pixels of this one
 } _small_t;
 
 static void _free_small(_small_t *s)
@@ -40,12 +42,32 @@ static void _free_small(_small_t *s)
   g_free(s->y);
   g_free(s->b);
   g_free(s->r);
+  g_free(s->at);
+}
+
+// where it is in the frame, 0 to 1. FALSE: it is cropped out
+static gboolean _place(const _small_t *s,
+                       const size_t k,
+                       float *u,
+                       float *v)
+{
+  *u = s->at ? s->at[2 * k] : (k % s->width + 0.5f) / s->width;
+  *v = s->at ? s->at[2 * k + 1] : (k / s->width + 0.5f) / s->height;
+  return *u >= 0.0f && *v >= 0.0f && *u < 1.0f && *v < 1.0f;
+}
+
+static gboolean _is_shown(const _small_t *s,
+                          const size_t k)
+{
+  float u, v;
+  return _place(s, k, &u, &v);
 }
 
 static void _shrink(_small_t *s,
                     const uint8_t *rgb,
                     const int width,
                     const int height,
+                    const dt_app_cut_frame_t *frame,
                     const int side)
 {
   const float scale = MIN(1.0f, side / (float)MAX(width, height));
@@ -55,6 +77,9 @@ static void _shrink(_small_t *s,
   s->y = g_new(float, count);
   s->b = g_new(float, count);
   s->r = g_new(float, count);
+  s->at = frame ? g_new(float, 2 * count) : NULL;
+  s->frame_width = frame ? frame->width * s->width / width : s->width;
+  s->frame_height = frame ? frame->height * s->height / height : s->height;
   for(int y = 0; y < s->height; y++)
     for(int x = 0; x < s->width; x++)
     {
@@ -71,6 +96,8 @@ static void _shrink(_small_t *s,
       s->y[k] = light;
       s->b[k] = sum[2] / n - light;
       s->r[k] = sum[0] / n - light;
+      if(frame) memcpy(s->at + 2 * k, frame->at + 2 * ((size_t)((y0 + y1) / 2) * width + (x0 + x1) / 2),
+                       2 * sizeof(float));
     }
 }
 
@@ -132,6 +159,159 @@ void dt_app_cut_refine(float *mask,
   dt_free_align(guide);
   dt_free_align(in);
   dt_free_align(out);
+}
+
+/* ---- the border of a scan ---- */
+
+#define CLOSE 26 // of 255: the same color, with the grain
+
+static int _median(const int *values,
+                   const int count,
+                   const int most)
+{
+  int *counts = g_new0(int, most + 1), middle = 0;
+  for(int i = 0; i < count; i++) counts[values[i]]++;
+  for(int below = counts[0]; 2 * below < count && middle < most; below += counts[middle]) middle++;
+  g_free(counts);
+  return middle;
+}
+
+typedef struct _side_t
+{
+  gboolean there;
+  int color[3];
+  float start, slope; // how deep it is, along the side
+} _side_t;
+
+// top, bottom, left, right: the pixel at i along that side, d from it
+static size_t _from_side(const int side,
+                         const int i,
+                         const int d,
+                         const int width,
+                         const int height)
+{
+  const int x = side < 2 ? i : side == 2 ? d : width - 1 - d;
+  const int y = side > 1 ? i : side == 0 ? d : height - 1 - d;
+  return (size_t)y * width + x;
+}
+
+// one color up to a straight line: a sky or a wall does not end that way
+static _side_t _find_side(const uint8_t *rgb,
+                          const int width,
+                          const int height,
+                          const int side)
+{
+  _side_t s = { FALSE };
+  const int along = side < 2 ? width : height, deep = side < 2 ? height : width;
+  int *values = g_new(int, along);
+  for(int c = 0; c < 3; c++)
+  {
+    for(int i = 0; i < along; i++) values[i] = rgb[3 * _from_side(side, i, 1, width, height) + c];
+    s.color[c] = _median(values, along, 255);
+  }
+  for(int i = 0; i < along; i++)
+  {
+    int d = 0;
+    for(int out = 0; d < deep && out < 3; d++)
+    {
+      const uint8_t *p = rgb + 3 * _from_side(side, i, d, width, height);
+      const int gap = MAX(MAX(abs(p[0] - s.color[0]), abs(p[1] - s.color[1])),
+                          abs(p[2] - s.color[2]));
+      out = gap > CLOSE ? out + 1 : 0;
+      if(out == 3) d -= 3;
+    }
+    values[i] = MAX(d, 0);
+  }
+  // the two halves, without the corners: a scan is rarely straight
+  const int half = 3 * along / 8;
+  const float a = _median(values + along / 8, half, deep);
+  const float b = _median(values + along / 2, half, deep);
+  s.slope = (b - a) / half;
+  s.start = a - s.slope * (along / 8 + half / 2);
+  int near = 0;
+  for(int i = along / 8; i < along / 8 + 2 * half; i++)
+    near += fabsf(values[i] - s.start - s.slope * i) <= MAX(2.0f, 0.006f * deep);
+  s.there = near > half && MIN(a, b) >= 2.0f && MAX(a, b) < 0.35f * deep;
+  g_free(values);
+  return s;
+}
+
+static gboolean _same_side(const _side_t *a,
+                           const _side_t *b)
+{
+  gboolean same = a->there && b->there;
+  for(int c = 0; c < 3; c++) same = same && abs(a->color[c] - b->color[c]) <= CLOSE;
+  return same;
+}
+
+uint8_t *dt_app_cut_border(const uint8_t *rgb,
+                           const int width,
+                           const int height,
+                           const dt_app_cut_frame_t *frame)
+{
+  if(!frame || width < 32 || height < 32) return NULL;
+  _side_t sides[4];
+  for(int i = 0; i < 4; i++) sides[i] = _find_side(rgb, width, height, i);
+  const int first = _same_side(sides, sides + 1) ? 0 : _same_side(sides + 2, sides + 3) ? 2 : -1;
+  if(first < 0) return NULL;
+  const _side_t like = sides[first];
+  uint8_t *border = g_try_malloc0((size_t)width * height);
+  if(!border) return NULL;
+  size_t shown = 0, over = 0;
+  for(int i = 0; i < 4; i++) sides[i].there = _same_side(sides + i, &like);
+  for(int y = 0; y < height; y++)
+    for(int x = 0; x < width; x++)
+    {
+      const size_t k = (size_t)y * width + x;
+      const float u = frame->at[2 * k], v = frame->at[2 * k + 1];
+      const gboolean in = u >= 0.0f && v >= 0.0f && u < 1.0f && v < 1.0f;
+      const int from[4] = { y, height - 1 - y, x, width - 1 - x };
+      // its edge is soft: a little more, where nobody sees it
+      for(int i = 0; i < 4 && !border[k]; i++)
+        border[k] = sides[i].there
+                    && from[i] < sides[i].start + sides[i].slope * (i < 2 ? x : y) + (in ? 0 : 3);
+      shown += in;
+      over += in && border[k];
+    }
+  // it goes on in the frame: it was not cropped out, or it is something else
+  if(over > shown / 30)
+  {
+    g_free(border);
+    return NULL;
+  }
+  return border;
+}
+
+void dt_app_cut_fill(uint8_t *rgb,
+                     const int width,
+                     const int height,
+                     const uint8_t *border)
+{
+  int first = -1;
+  for(int y = 0; y < height; y++)
+  {
+    uint8_t *row = rgb + 3 * (size_t)y * width;
+    const uint8_t *out = border + (size_t)y * width;
+    int from = -1;
+    for(int x = 0; x < width; x++)
+    {
+      if(out[x])
+      {
+        if(from >= 0) memcpy(row + 3 * x, row + 3 * from, 3);
+        continue;
+      }
+      if(from < 0)
+        for(int i = 0; i < x; i++) memcpy(row + 3 * i, row + 3 * x, 3);
+      from = x;
+    }
+    if(from >= 0 && first < 0)
+    {
+      first = y;
+      for(int i = 0; i < y; i++) memcpy(rgb + 3 * (size_t)i * width, row, 3 * (size_t)width);
+    }
+    else if(from < 0 && first >= 0)
+      memcpy(row, row - 3 * (size_t)width, 3 * (size_t)width);
+  }
 }
 
 /* ---- the sky ---- */
@@ -226,10 +406,11 @@ static float _find_edges(const _small_t *s,
 
 float *dt_app_cut_sky(const uint8_t *rgb,
                       const int width,
-                      const int height)
+                      const int height,
+                      const dt_app_cut_frame_t *frame)
 {
   _small_t s;
-  _shrink(&s, rgb, width, height, SMALL);
+  _shrink(&s, rgb, width, height, frame, SMALL);
   const int w = s.width, h = s.height;
   const size_t count = (size_t)w * h;
   float *edges = g_new(float, count);
@@ -238,14 +419,36 @@ float *dt_app_cut_sky(const uint8_t *rgb,
   for(int i = 0; _find_edges(&s, edges) > 0.03f && i < 3; i++) _soften(&s);
 
   uint8_t *sky = g_new0(uint8_t, count);
+  // from the top of the frame, but it goes on beyond. What is cropped out right
+  // above it is still seen a little in the first pixels
+  const int columns = MAX(1, (int)s.frame_width);
+  const float top = frame ? 1.0f + s.frame_height / 50.0f : 1.0f;
+  uint8_t *held = g_new0(uint8_t, columns);
+  size_t shown = 0;
+  for(size_t k = 0; k < count; k++)
+  {
+    float u, v;
+    if(!_place(&s, k, &u, &v)) continue;
+    shown++;
+    if(v * s.frame_height >= top || !_may_be_sky(&s, k) || edges[k] >= 0.06f) continue;
+    sky[k] = 1;
+    held[MIN((int)(u * columns), columns - 1)] = 1;
+  }
   int first = 0;
-  for(int x = 0; x < w; x++)
-    if(_may_be_sky(&s, x) && edges[x] < 0.06f)
-    {
-      sky[x] = 1;
-      first++;
-    }
+  for(int i = 0; i < columns; i++) first += held[i];
+  g_free(held);
   _grow(&s, edges, sky, 0.04f, 0.06f, NULL);
+  // the same sky behind a tree that is cropped out
+  if(frame)
+  {
+    uint8_t *more = g_memdup(sky, w);
+    for(int x = 0; x < w; x++)
+      for(int i = 0; i < w && !more[x] && edges[x] < 0.06f && _may_be_sky(&s, x); i++)
+        more[x] = sky[i] && _distance(&s, x, i) < 0.08f;
+    memcpy(sky, more, w);
+    g_free(more);
+    _grow(&s, edges, sky, 0.04f, 0.06f, NULL);
+  }
   // the clouds: rougher, but not under what the smooth sky reaches
   int *deepest = g_new(int, w);
   for(int x = 0; x < w; x++)
@@ -259,11 +462,11 @@ float *dt_app_cut_sky(const uint8_t *rgb,
 
   size_t inside = 0;
   int last = 0;
-  for(size_t k = 0; k < count; k++) inside += sky[k];
+  for(size_t k = 0; k < count; k++) inside += sky[k] && _is_shown(&s, k);
   for(int x = 0; x < w; x++) last += sky[(size_t)(h - 1) * w + x];
   float *mask = NULL;
   // a wall behind somebody goes down to the bottom, a sky does not
-  if(first > w / 8 && inside > count / 50 && last < w / 6)
+  if(first > columns / 8 && inside > shown / 50 && last < w / 6)
   {
     // what the edges took back: one pixel around, where the color goes on
     float *small = g_new(float, count);
@@ -340,7 +543,7 @@ static void _mean_around(const float *values,
 #define HUES 32
 #define STRENGTHS 16
 
-// the tint that most of the skin has, more so in the middle of the picture
+// the tint that most of the skin has, more so in the middle of the frame
 static gboolean _find_skin_tint(const _small_t *s,
                                 const uint8_t *in,
                                 float *hue,
@@ -351,10 +554,10 @@ static gboolean _find_skin_tint(const _small_t *s,
     for(int x = 0; x < s->width; x++)
     {
       const size_t k = (size_t)y * s->width + x;
-      if(!in[k]) continue;
-      float a, b;
+      float a, b, u, v;
+      if(!in[k] || !_place(s, k, &u, &v)) continue;
       _tint(s, k, &a, &b);
-      const float dx = (x + 0.5f) / s->width - 0.5f, dy = (y + 0.5f) / s->height - 0.5f;
+      const float dx = u - 0.5f, dy = v - 0.5f;
       const int i = CLAMP(a / 1.3f * HUES, 0, HUES - 1), j = CLAMP(b * STRENGTHS, 0, STRENGTHS - 1);
       counts[i][j] += expf(-(dx * dx + dy * dy) / 0.15f);
     }
@@ -372,11 +575,11 @@ static gboolean _find_skin_tint(const _small_t *s,
   return most > 0.0;
 }
 
-// leaves out the parts that are small beside the largest one; its size
+// leaves out the parts that are small beside the largest one of the frame; its size
 static size_t _drop_small_parts(uint8_t *in,
-                                const int w,
-                                const int h)
+                                const _small_t *s)
 {
+  const int w = s->width, h = s->height;
   const size_t count = (size_t)w * h;
   int *part = g_new0(int, count), *stack = g_new(int, count);
   GArray *sizes = g_array_new(FALSE, TRUE, sizeof(size_t));
@@ -386,13 +589,14 @@ static size_t _drop_small_parts(uint8_t *in,
   {
     if(!in[start] || part[start]) continue;
     const int number = sizes->len;
-    size_t size = 0, top = 0;
+    size_t size = 0, shown = 0, top = 0;
     part[start] = number;
     stack[top++] = start;
     while(top)
     {
       const int k = stack[--top], x = k % w, y = k / w;
       size++;
+      shown += _is_shown(s, k);
       for(int j = MAX(y - 1, 0); j <= MIN(y + 1, h - 1); j++)
         for(int i = MAX(x - 1, 0); i <= MIN(x + 1, w - 1); i++)
           if(in[j * w + i] && !part[j * w + i])
@@ -402,7 +606,7 @@ static size_t _drop_small_parts(uint8_t *in,
           }
     }
     g_array_append_val(sizes, size);
-    largest = MAX(largest, size);
+    largest = MAX(largest, shown);
   }
   for(size_t k = 0; k < count; k++)
     if(in[k] && 20 * g_array_index(sizes, size_t, part[k]) < largest) in[k] = 0;
@@ -414,10 +618,11 @@ static size_t _drop_small_parts(uint8_t *in,
 
 float *dt_app_cut_skin(const uint8_t *rgb,
                        const int width,
-                       const int height)
+                       const int height,
+                       const dt_app_cut_frame_t *frame)
 {
   _small_t s;
-  _shrink(&s, rgb, width, height, 2 * SMALL);
+  _shrink(&s, rgb, width, height, frame, 2 * SMALL);
   const int w = s.width, h = s.height;
   const size_t count = (size_t)w * h;
   float *edges = g_new(float, count), *mean = g_new(float, count), *share = g_new(float, count);
@@ -451,7 +656,7 @@ float *dt_app_cut_skin(const uint8_t *rgb,
     const int near = MAX(2, MAX(w, h) / 150);
     _mean_around(edges, all, w, h, near, mean, share);
     for(size_t k = 0; k < count; k++) in[k] = in[k] && mean[k] < 0.09f;
-    _drop_small_parts(in, w, h);
+    _drop_small_parts(in, &s);
     // eyes, brows, nostrils: darker than the skin around, not than the lit side
     _mean_around(s.y, in, w, h, MAX(w, h) / 20, mean, share);
     for(size_t k = 0; k < count; k++) in[k] = in[k] && s.y[k] > 0.74f * mean[k];
@@ -469,10 +674,14 @@ float *dt_app_cut_skin(const uint8_t *rgb,
       in[k] = in[k] && !brow[k];
       red[k] = !in[k] && share[k] > 0.2f && s.y[k] > 0.05f && hues[k] < mean[k] - 0.12f;
     }
-    const size_t largest = _drop_small_parts(in, w, h);
-    size_t inside = 0;
-    for(size_t k = 0; k < count; k++) inside += in[k];
-    if(largest > count / 200 && inside < 0.8 * count)
+    const size_t largest = _drop_small_parts(in, &s);
+    size_t inside = 0, shown = 0;
+    for(size_t k = 0; k < count; k++)
+    {
+      inside += in[k];
+      shown += _is_shown(&s, k);
+    }
+    if(largest > shown / 200 && inside < 0.8 * count)
     {
       // a spot on the skin is skin: only what is wide stays out
       _mean_around(s.y, in, w, h, near, mean, share);
@@ -609,24 +818,26 @@ float *dt_app_cut_object(const uint8_t *rgb,
   return mask;
 }
 
-// how much each place differs from the edges of the picture, more in the middle
+// how much each place differs from the edges of the frame, more in the middle
 static float *_salience(const _small_t *s)
 {
-  const int w = s->width, h = s->height, band = MAX(1, MIN(w, h) / 16);
+  const size_t count = (size_t)s->width * s->height;
+  const float w = s->frame_width, h = s->frame_height, band = MAX(1, (int)(MIN(w, h) / 16));
   // the bottom is left out: this is where people are cut
   GArray *border = g_array_new(FALSE, FALSE, sizeof(int));
-  for(int y = 0; y < h; y++)
-    for(int x = 0; x < w; x++)
-      if(y < band || ((x < band || x >= w - band) && y < 3 * h / 4))
-      {
-        const int k = y * w + x;
-        g_array_append_val(border, k);
-      }
-  const size_t count = (size_t)w * h;
-  float *map = g_new(float, count), most = 1e-6f;
-  float *near = g_new(float, border->len);
-  for(size_t k = 0; k < count; k++)
+  for(int k = 0; k < (int)count; k++)
   {
+    float u, v;
+    if(_place(s, k, &u, &v)
+       && (v * h < band || ((u * w < band || (1.0f - u) * w < band) && v < 0.75f)))
+      g_array_append_val(border, k);
+  }
+  float *map = g_new0(float, count), most = 1e-6f;
+  float *near = g_new(float, border->len);
+  for(size_t k = 0; k < count && border->len; k++)
+  {
+    float u, v;
+    if(!_place(s, k, &u, &v)) continue;
     // the mean of the closest tenth: a border has more than one color
     for(guint i = 0; i < border->len; i++) near[i] = _distance(s, k, g_array_index(border, int, i));
     const int closest = MAX(1, border->len / 10);
@@ -641,7 +852,7 @@ static float *_salience(const _small_t *s)
       near[i] = found;
       sum += found;
     }
-    const float dx = (k % w + 0.5f) / w - 0.5f, dy = (k / w + 0.5f) / h - 0.55f;
+    const float dx = u - 0.5f, dy = v - 0.55f;
     map[k] = sum / closest * expf(-(dx * dx + dy * dy) / 0.18f);
     most = MAX(most, map[k]);
   }
@@ -656,7 +867,7 @@ static float *_salience(const _small_t *s)
   return map;
 }
 
-// what stands out is in it, and what does not is out of it
+// what stands out is in it, and what does not is out of it. Only the frame counts
 static double _score(const float *mask,
                      const int width,
                      const int height,
@@ -664,23 +875,31 @@ static double _score(const float *mask,
                      const _small_t *s)
 {
   double in = 0.0, out = 0.0, inside = 0.0, sides = 0.0;
-  const size_t count = (size_t)s->width * s->height;
+  size_t count = 0, around = 0;
   for(int y = 0; y < s->height; y++)
     for(int x = 0; x < s->width; x++)
     {
       const int mx = MIN((int)((x + 0.5f) * width / s->width), width - 1);
       const int my = MIN((int)((y + 0.5f) * height / s->height), height - 1);
-      const float m = mask[(size_t)my * width + mx], v = map[(size_t)y * s->width + x];
-      in += m * v;
-      out += (1.0f - m) * v;
+      const size_t k = (size_t)y * s->width + x;
+      float u, v;
+      if(!_place(s, k, &u, &v)) continue;
+      const float m = mask[(size_t)my * width + mx];
+      in += m * map[k];
+      out += (1.0f - m) * map[k];
       inside += m;
-      if(!y || !x || x == s->width - 1) sides += m;
+      count++;
+      if(v * s->frame_height >= 1.0f && u * s->frame_width >= 1.0f
+         && (1.0f - u) * s->frame_width >= 1.0f)
+        continue;
+      sides += m;
+      around++;
     }
-  const double share = inside / count;
+  const double share = inside / MAX(count, 1);
   if(share < 0.005 || share > 0.8) return 0.0;
   const double whole = in / MAX(in + out, 1e-9), pure = in / MAX(inside, 1e-9);
   // the background holds to the sides
-  const double held = sides / (2 * s->height + s->width);
+  const double held = sides / MAX(around, 1);
   return whole * pure / MAX(whole + pure, 1e-9) * (1.0 - MIN(1.0, held));
 }
 
@@ -718,11 +937,14 @@ static gboolean _try(_best_t *best,
 float *dt_app_cut_subject(const uint8_t *rgb,
                           const int width,
                           const int height,
+                          const dt_app_cut_frame_t *frame,
                           dt_app_cut_ask_t ask,
                           gpointer data)
 {
   _small_t s;
-  _shrink(&s, rgb, width, height, SALIENT);
+  // the frame is as large there, whatever was cropped out
+  const float more = frame ? MAX(width, height) / MAX(MAX(frame->width, frame->height), 1.0f) : 1.0f;
+  _shrink(&s, rgb, width, height, frame, SALIENT * CLAMP(more, 1.0f, 4.0f));
   const size_t count = (size_t)s.width * s.height;
   float *map = _salience(&s), *left = map ? g_memdup(map, count * sizeof(float)) : NULL;
   _best_t best = { NULL, 0.0 };

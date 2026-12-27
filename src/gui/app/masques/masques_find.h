@@ -27,8 +27,9 @@ G_BEGIN_DECLS
    reads it. The pixels are in the .dtdata file next to the photo. GUI thread,
    photo view.
 
-   It looks at the whole photo, without its crop nor what straightens it: the
-   zone stays right when the frame changes. What is asked for while something is
+   What is looked for is what the frame shows, but its zone is that of the whole
+   photo, without its crop nor what straightens it: it stays right when the
+   frame changes. The border of a scan that is cropped out is never in it. What is asked for while something is
    looked for comes after it. An undo gives up the last one. */
 
 typedef enum dt_app_find_t
@@ -44,6 +45,7 @@ typedef struct dt_app_find_request_t
 {
   dt_app_find_t what;
   float u, v; // DT_APP_FIND_OBJECT only
+  gboolean rest; // for a zone that is all but that
   int tag, how, to; // for the one who asks, given back as they are
 } dt_app_find_request_t;
 

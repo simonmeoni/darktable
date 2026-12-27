@@ -53,7 +53,7 @@ typedef struct _job_t
 {
   dt_app_find_request_t request;
   dt_imgid_t imgid;
-  guint64 key;
+  guint64 key, frame; // of the photo without its frame, and of that frame
   GPtrArray *ours; // "exposure 2": the instances of the masks
   dt_app_found_t found; // NULL: nobody waits for it any more
   gboolean undone;
@@ -72,6 +72,14 @@ static struct
   // where each pixel of a stored mask, which covers the original, is in rgb
   float *map;
   int map_width, map_height;
+  float scale;
+  // what the frame in force shows of it
+  guint64 frame;
+  gboolean framed;
+  dt_app_cut_frame_t shown;
+  float *places;   // for shown
+  uint8_t *border; // of a scan, NULL without one
+  uint8_t *filled; // the photo with something else in its place
 } _photo;
 
 static GList *_waiting;   // _job_t, the first one is under way
@@ -79,8 +87,19 @@ static gboolean _running; // that one, or one that was given up
 static gboolean _forgets;
 static int _slow;         // ms
 
+static void _free_frame(void)
+{
+  dt_free_align(_photo.places);
+  g_free(_photo.border);
+  g_free(_photo.filled);
+  _photo.places = NULL;
+  _photo.border = _photo.filled = NULL;
+  _photo.framed = FALSE;
+}
+
 static void _free_photo(void)
 {
+  _free_frame();
   g_free(_photo.rgb);
   dt_free_align(_photo.map);
   memset(&_photo, 0, sizeof(_photo));
@@ -135,6 +154,7 @@ static void _read_photo(dt_dev_pixelpipe_t *pipe,
       _photo.rgb[3 * k + c] = CLAMP(from[4 * k + c] * 255.0f + 0.5f, 0.0f, 255.0f);
   _photo.width = width;
   _photo.height = height;
+  _photo.scale = scale;
 
   // every pixel of it in one call, as dt_masks_pixel_store() says why
   const float wide = MIN(1.0f, STORED
@@ -169,10 +189,63 @@ static void _read_photo(dt_dev_pixelpipe_t *pipe,
   _photo.map_height = h;
 }
 
+static void _get_dimensions(dt_dev_pixelpipe_t *pipe,
+                            dt_develop_t *dev)
+{
+  dt_dev_pixelpipe_get_dimensions(pipe, dev, pipe->iwidth, pipe->iheight, &pipe->processed_width,
+                                  &pipe->processed_height);
+}
+
+// frame: the modules of the frame that are on. They were left out until now
+static gboolean _read_frame(dt_dev_pixelpipe_t *pipe,
+                            dt_develop_t *dev,
+                            const GList *frame)
+{
+  _free_frame();
+  _photo.framed = TRUE;
+  if(!frame) return TRUE;
+  const int width = _photo.width, height = _photo.height;
+  const float scale = _photo.scale;
+  const size_t count = (size_t)width * height;
+  float *places = _photo.places = dt_alloc_align_float(2 * count);
+  if(!places) return FALSE;
+  DT_OMP_FOR()
+  for(size_t k = 0; k < count; k++)
+  {
+    places[2 * k] = (k % width + 0.5f) / scale;
+    places[2 * k + 1] = (k / width + 0.5f) / scale;
+  }
+  gboolean ok = dt_dev_distort_backtransform_plus(dev, pipe, 0.0, DT_DEV_TRANSFORM_DIR_ALL, places,
+                                                  count);
+  for(const GList *l = frame; l; l = g_list_next(l))
+    ((dt_dev_pixelpipe_iop_t *)l->data)->enabled = TRUE;
+  _get_dimensions(pipe, dev);
+  ok = ok && dt_dev_distort_transform_plus(dev, pipe, 0.0, DT_DEV_TRANSFORM_DIR_ALL, places, count);
+  const float across = pipe->processed_width, down = pipe->processed_height;
+  if(!ok || across < 1.0f || down < 1.0f) return FALSE;
+  DT_OMP_FOR()
+  for(size_t k = 0; k < count; k++)
+  {
+    places[2 * k] /= across;
+    places[2 * k + 1] /= down;
+  }
+  _photo.shown = (dt_app_cut_frame_t){ places, across * scale, down * scale };
+  _photo.border = dt_app_cut_border(_photo.rgb, width, height, &_photo.shown);
+  if(_photo.border)
+  {
+    _photo.filled = g_try_malloc(3 * count);
+    if(!_photo.filled) return FALSE;
+    memcpy(_photo.filled, _photo.rgb, 3 * count);
+    dt_app_cut_fill(_photo.filled, width, height, _photo.border);
+  }
+  return TRUE;
+}
+
 static gboolean _look(const _job_t *j)
 {
-  if(_photo.map && _photo.key == j->key) return TRUE;
-  _free_photo();
+  if(_photo.key != j->key) _free_photo();
+  if(_photo.map && _photo.framed && _photo.frame == j->frame) return TRUE;
+  gboolean ok = FALSE;
   dt_develop_t dev;
   dt_dev_init(&dev, FALSE);
   dt_dev_load_image(&dev, j->imgid);
@@ -187,21 +260,26 @@ static gboolean _look(const _job_t *j)
     dt_dev_pixelpipe_set_input(&pipe, &dev, (float *)buf.buf, buf.width, buf.height, buf.iscale);
     dt_dev_pixelpipe_create_nodes(&pipe, &dev);
     dt_dev_pixelpipe_synch_all(&pipe, &dev);
+    GList *frame = NULL;
     // a mask must not change what the next one finds
     for(const GList *l = pipe.nodes; l; l = g_list_next(l))
     {
       dt_dev_pixelpipe_iop_t *piece = l->data;
+      if(piece->enabled && _is_frame(piece->module)) frame = g_list_prepend(frame, piece);
       if(_is_listed(j->ours, piece->module) || _is_frame(piece->module)) piece->enabled = FALSE;
     }
-    dt_dev_pixelpipe_get_dimensions(&pipe, &dev, pipe.iwidth, pipe.iheight, &pipe.processed_width,
-                                    &pipe.processed_height);
-    _read_photo(&pipe, &dev);
+    _get_dimensions(&pipe, &dev);
+    if(!_photo.map) _read_photo(&pipe, &dev);
+    ok = _photo.map && _read_frame(&pipe, &dev, frame);
+    g_list_free(frame);
     dt_dev_pixelpipe_cleanup(&pipe);
   }
   dt_mipmap_cache_release(&buf);
   dt_dev_cleanup(&dev);
   _photo.key = j->key;
-  return _photo.map != NULL;
+  _photo.frame = j->frame;
+  if(!ok) _free_frame();
+  return ok;
 }
 
 // over the original, as it is stored
@@ -232,19 +310,21 @@ static void _lay(_job_t *j,
 static float *_search(const dt_app_find_request_t *r,
                       gboolean *failed)
 {
-  if(r->what == DT_APP_FIND_SKY) return dt_app_cut_sky(_photo.rgb, _photo.width, _photo.height);
-  if(r->what == DT_APP_FIND_SKIN) return dt_app_cut_skin(_photo.rgb, _photo.width, _photo.height);
+  const dt_app_cut_frame_t *shown = _photo.places ? &_photo.shown : NULL;
+  const uint8_t *rgb = _photo.filled ? _photo.filled : _photo.rgb;
+  if(r->what == DT_APP_FIND_SKY) return dt_app_cut_sky(rgb, _photo.width, _photo.height, shown);
+  if(r->what == DT_APP_FIND_SKIN) return dt_app_cut_skin(rgb, _photo.width, _photo.height, shown);
   if(!dt_app_model_look(_photo.key, _photo.rgb, _photo.width, _photo.height))
   {
     *failed = TRUE;
     return NULL;
   }
   if(r->what == DT_APP_FIND_SUBJECT)
-    return dt_app_cut_subject(_photo.rgb, _photo.width, _photo.height, dt_app_model_ask, NULL);
+    return dt_app_cut_subject(rgb, _photo.width, _photo.height, shown, dt_app_model_ask, NULL);
   const int x = CLAMP(r->u * _photo.map_width, 0, _photo.map_width - 1);
   const int y = CLAMP(r->v * _photo.map_height, 0, _photo.map_height - 1);
   const float *at = _photo.map + 2 * ((size_t)y * _photo.map_width + x);
-  return dt_app_cut_object(_photo.rgb, _photo.width, _photo.height, at[0], at[1], dt_app_model_ask,
+  return dt_app_cut_object(rgb, _photo.width, _photo.height, at[0], at[1], dt_app_model_ask,
                            NULL);
 }
 
@@ -435,6 +515,8 @@ static int32_t _run(dt_job_t *job)
     float *mask = _search(&j->request, &j->failed);
     if(mask)
     {
+      for(size_t k = 0; _photo.border && k < (size_t)_photo.width * _photo.height; k++)
+        if(_photo.border[k]) mask[k] = j->request.rest ? 1.0f : 0.0f;
       _lay(j, mask);
       j->failed = !j->mask;
     }
@@ -453,12 +535,18 @@ static void _describe_photo(_job_t *j)
   j->ours = g_ptr_array_new_with_free_func(g_free);
   // the job reads the history of the photo in the database
   dt_dev_write_history(dev);
-  dt_hash_t key = dt_hash(DT_INITHASH, &j->imgid, sizeof(j->imgid));
+  dt_hash_t key = dt_hash(DT_INITHASH, &j->imgid, sizeof(j->imgid)), frame = DT_INITHASH;
   dt_pthread_mutex_lock(&dev->history_mutex);
   for(const GList *l = dev->iop; l; l = g_list_next(l))
   {
     const dt_iop_module_t *module = l->data;
-    if(!module->enabled || _is_frame(module)) continue;
+    if(!module->enabled) continue;
+    if(_is_frame(module))
+    {
+      frame = dt_hash(frame, module->op, strlen(module->op));
+      frame = dt_hash(frame, module->params, module->params_size);
+      continue;
+    }
     if(dt_app_masques_is_ours(module))
     {
       g_ptr_array_add(j->ours, g_strdup_printf("%s %d", module->op, module->multi_priority));
@@ -470,6 +558,7 @@ static void _describe_photo(_job_t *j)
   dt_pthread_mutex_unlock(&dev->history_mutex);
   // 0 is for nothing
   j->key = key ? key : 1;
+  j->frame = frame;
 }
 
 // the next one that waits
@@ -520,7 +609,7 @@ gboolean dt_app_find(const dt_app_find_request_t *request,
   {
     const _job_t *j = l->data;
     const dt_app_find_request_t *r = &j->request;
-    if(j->found == found && r->what == request->what && r->u == request->u && r->v == request->v
+    if(j->found == found && r->what == request->what && r->rest == request->rest && r->u == request->u && r->v == request->v
        && r->tag == request->tag && r->how == request->how && r->to == request->to)
       return TRUE;
   }
