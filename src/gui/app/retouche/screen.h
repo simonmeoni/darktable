@@ -32,6 +32,17 @@ gboolean dt_app_screen_to_photo(float *points,
 gboolean dt_app_photo_to_screen(float *points,
                                 const size_t count);
 
+/** another photo takes a moment to load: first nothing is on screen, then a
+ *  first look at it, where nothing can be placed yet */
+typedef enum dt_app_screen_state_t
+{
+  DT_APP_SCREEN_EMPTY = 0,
+  DT_APP_SCREEN_SHOWN,
+  DT_APP_SCREEN_READY,
+} dt_app_screen_state_t;
+
+dt_app_screen_state_t dt_app_screen_state(void);
+
 /** pixels of the view for one pixel of the original */
 float dt_app_screen_scale(void);
 

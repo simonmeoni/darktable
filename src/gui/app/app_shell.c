@@ -488,6 +488,9 @@ gboolean dt_app_shell_escape(void)
   if(dt_app_shape_cancel() || _escapes(_s.live) || _escapes(_s.live_bar)
      || _escapes(_s.live_left))
     return TRUE;
+  // in the middle of a gesture, even one that Escape has just ended, nobody
+  // means to leave
+  if(darktable.control->button_down) return TRUE;
   if(dt_app_view() == DT_APP_GRID)
     for(const GList *l = _s.tools; l; l = g_list_next(l))
     {
@@ -634,11 +637,24 @@ gboolean dt_app_shell_key(GtkWidget *window,
                           GdkEvent *event,
                           gboolean *result)
 {
+  const GdkEventType type = gdk_event_get_event_type(event);
+  guint keyval = 0;
+  // the keyboard repeats a key held down: what Escape has just ended is not
+  // what is under it. Also when it began in another window, that it closed
+  static gboolean escape_down = FALSE;
+  gboolean repeated = FALSE;
+  if((type == GDK_KEY_PRESS || type == GDK_KEY_RELEASE) && gdk_event_get_keyval(event, &keyval)
+     && keyval == GDK_KEY_Escape)
+  {
+    repeated = escape_down && type == GDK_KEY_PRESS;
+    escape_down = type == GDK_KEY_PRESS;
+  }
+
   if(!_s.ready || window != _s.window || !dt_app_shell_active()) return FALSE;
 
-  const GdkEventType type = gdk_event_get_event_type(event);
   if(type == GDK_FOCUS_CHANGE && !event->focus_change.in)
   {
+    escape_down = FALSE;
     dt_app_canvas_release_key();
     dt_app_command_release_all();
   }
@@ -646,6 +662,7 @@ gboolean dt_app_shell_key(GtkWidget *window,
 
   // from here on darktable's shortcuts are out of the way
   *result = TRUE;
+  if(repeated) return TRUE;
 
   // an open menu or list reads the keyboard itself
   GtkWidget *grab = gtk_grab_get_current();
@@ -657,8 +674,6 @@ gboolean dt_app_shell_key(GtkWidget *window,
 
   if(dt_app_command_wait(event)) return TRUE;
 
-  guint keyval = 0;
-  gdk_event_get_keyval(event, &keyval);
   if(type == GDK_KEY_PRESS && dt_modifier_is(event->key.state, GDK_CONTROL_MASK)
      && gdk_keyval_to_lower(keyval) == GDK_KEY_q)
   {

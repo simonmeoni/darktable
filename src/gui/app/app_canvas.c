@@ -280,6 +280,13 @@ static void _mouse_moved(dt_view_t *view,
   _update_cursor();
 }
 
+static int _presses = 0;
+
+int dt_app_canvas_presses(void)
+{
+  return _presses;
+}
+
 static int _button_pressed(dt_view_t *view,
                            double x,
                            double y,
@@ -288,6 +295,7 @@ static int _button_pressed(dt_view_t *view,
                            int type,
                            uint32_t state)
 {
+  _presses++;
   // a second button during a gesture belongs to nobody
   if(_grab) return 1;
   if(_listening())

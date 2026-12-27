@@ -34,6 +34,7 @@ typedef enum _gesture_t
 {
   _NONE = 0,
   _PAINT,
+  _WAIT,   // painted before the photo is ready
   _MOVE,   // the correction
   _SOURCE, // where it is copied from
   _SLIDER, // of the chosen correction
@@ -60,6 +61,9 @@ static struct
   // the gesture under way
   _gesture_t gesture;
   GArray *stroke;           // u, v: the view may move while it is painted
+  GArray *early;            // x, y, as long as the photo cannot tell u, v
+  gboolean early_done;      // its button is up
+  guint loading;            // looks when the photo is there
   dt_app_correction_t *live;// the chosen one, as the gesture makes it
   float from[2];            // u, v where the gesture began
   float start[4];           // its first point and its source, then
@@ -517,10 +521,55 @@ static void _add_stroke_point(const dt_app_pointer_t *p)
   if(dt_app_screen_to_photo(point, 1)) g_array_append_vals(_r.stroke, point, 2);
 }
 
+static void _painted_end(void);
+
+// the photo that loads ends by being there: the pointer changes without moving,
+// and what was painted on the first look at it is made
+static gboolean _loaded(gpointer data)
+{
+  if(dt_app_photo() == _r.imgid && dt_app_tool_is_open("retouche")
+     && dt_app_screen_state() != DT_APP_SCREEN_READY)
+    return G_SOURCE_CONTINUE;
+  _r.loading = 0;
+  if(_r.gesture == _WAIT)
+  {
+    _r.gesture = _PAINT;
+    g_array_set_size(_r.stroke, 0);
+    if(dt_app_screen_to_photo((float *)_r.early->data, _r.early->len / 2))
+      g_array_append_vals(_r.stroke, _r.early->data, _r.early->len);
+    if(_r.early_done) _painted_end();
+  }
+  dt_app_canvas_redraw();
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean _is_loading(void)
+{
+  if(!_r.loading && dt_app_screen_scale() == 0.0f && dt_app_view() == DT_APP_PHOTO)
+    _r.loading = g_timeout_add(30, _loaded, NULL);
+  return _r.loading != 0;
+}
+
+static void _add_early_point(const dt_app_pointer_t *p)
+{
+  const float point[2] = { p->x, p->y };
+  g_array_append_vals(_r.early, point, 2);
+}
+
 static gboolean _pressed(const dt_app_pointer_t *p)
 {
   if(p->button != GDK_BUTTON_PRIMARY) return FALSE;
   _finish();
+  if(_is_loading())
+  {
+    // on an empty screen nobody sees what the click is for
+    if(_r.gesture == _WAIT || dt_app_screen_state() == DT_APP_SCREEN_EMPTY) return TRUE;
+    _r.gesture = _WAIT;
+    _r.early_done = FALSE;
+    g_array_set_size(_r.early, 0);
+    _add_early_point(p);
+    return TRUE;
+  }
   _r.pressed_x = p->x;
   _r.pressed_y = p->y;
   _r.from[0] = p->u;
@@ -553,6 +602,11 @@ static gboolean _moved(const dt_app_pointer_t *p)
     // the circles of the brush follow the pointer
     dt_app_canvas_redraw();
     return FALSE;
+  }
+  if(_r.gesture == _WAIT)
+  {
+    _add_early_point(p);
+    return TRUE;
   }
   // a click is never perfectly still
   if(!_r.moving && hypot(p->x - _r.pressed_x, p->y - _r.pressed_y) < 3.0) return TRUE;
@@ -642,14 +696,8 @@ static dt_app_correction_t *_painted(void)
   return c;
 }
 
-static void _released(const dt_app_pointer_t *p)
+static void _painted_end(void)
 {
-  if(_r.gesture != _PAINT)
-  {
-    _finish();
-    dt_app_canvas_redraw();
-    return;
-  }
   _r.gesture = _NONE;
   if(_r.imgid != dt_app_photo() || _r.stroke->len < 2) return;
   dt_app_correction_t *c = _painted();
@@ -659,6 +707,19 @@ static void _released(const dt_app_pointer_t *p)
   else
     dt_app_error("La retouche n’a pas abouti", NULL, NULL, NULL);
   dt_app_correction_free(c);
+}
+
+static void _released(const dt_app_pointer_t *p)
+{
+  if(_r.gesture == _WAIT)
+    _r.early_done = TRUE;
+  else if(_r.gesture == _PAINT)
+    _painted_end();
+  else
+  {
+    _finish();
+    dt_app_canvas_redraw();
+  }
 }
 
 static gboolean _scrolled(const dt_app_pointer_t *p)
@@ -678,6 +739,7 @@ static void _left(void)
 static const char *_cursor(const dt_app_pointer_t *p)
 {
   if(_r.gesture == _MOVE || _r.gesture == _SOURCE) return "grabbing";
+  if(_is_loading()) return "progress";
   dt_mask_id_t id;
   if(_r.gesture == _NONE && _part_at(p, &id)) return id == _r.chosen ? "grab" : "pointer";
   if(!p->on_photo && _r.gesture == _NONE) return NULL;
@@ -1100,7 +1162,7 @@ static void _history_changed(void)
 
 static gboolean _escape(void)
 {
-  if(_r.gesture == _PAINT)
+  if(_r.gesture == _PAINT || _r.gesture == _WAIT)
   {
     // the button is still down: what follows until it is released is nothing
     _r.gesture = _NONE;
@@ -1168,7 +1230,8 @@ static void _describe(GString *json)
                            c->doubt ? "true" : "false", c->pass);
   }
   dt_app_corrections_free(list);
-  g_string_append_c(json, ']');
+  static const char *const states[] = { "empty", "shown", "ready" };
+  g_string_append_printf(json, "],\"screen\":\"%s\"", states[dt_app_screen_state()]);
 }
 
 /* retouche view <u> <v>: where it is in the view, and a tenth of the smallest side
@@ -1273,6 +1336,7 @@ void dt_app_retouche_register(void)
     .canvas = &canvas,
   };
   _r.stroke = g_array_new(FALSE, FALSE, sizeof(float));
+  _r.early = g_array_new(FALSE, FALSE, sizeof(float));
   _r.seen = g_array_new(FALSE, FALSE, sizeof(_seen_t));
   dt_app_register_tool(&tool);
   dt_app_probe_connect("retouche", _probe);

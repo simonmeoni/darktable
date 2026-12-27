@@ -213,11 +213,27 @@ void dt_app_step_photo(const int step)
   dt_thumbtable_ensure_imgid_visibility(dt_ui_thumbtable(darktable.gui->ui), next);
 }
 
+// where the pointer is in the view, FALSE when it is not over the photo
+static gboolean _pointer_on_photo(int *x,
+                                  int *y)
+{
+  GdkRectangle shown;
+  GdkWindow *view = gtk_widget_get_window(dt_ui_center(darktable.gui->ui));
+  GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+  return view && seat && dt_app_photo_shown(&shown)
+         && gdk_device_get_window_at_position(gdk_seat_get_pointer(seat), x, y) == view
+         && *x >= shown.x && *y >= shown.y
+         && *x < shown.x + shown.width && *y < shown.y + shown.height;
+}
+
+// what is under the pointer stays there. From a button, the center does
 void dt_app_set_detail(const gboolean detail)
 {
   if(!dt_app_in_darkroom()) return;
+  int x = -1, y = -1;
+  if(!detail || !_pointer_on_photo(&x, &y)) x = y = -1;
   dt_dev_zoom_move(&darktable.develop->full, detail ? DT_ZOOM_1 : DT_ZOOM_FIT,
-                   0.0f, 0, -1.0f, -1.0f, TRUE);
+                   0.0f, 0, x, y, TRUE);
   dt_app_refresh();
 }
 

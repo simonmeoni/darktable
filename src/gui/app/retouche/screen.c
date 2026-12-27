@@ -245,6 +245,28 @@ dt_app_sampler_t *dt_app_screen_sampler_new(void)
   return &s->sampler;
 }
 
+dt_app_screen_state_t dt_app_screen_state(void)
+{
+  dt_app_sampler_t *sampler = dt_app_screen_sampler_new();
+  if(sampler)
+  {
+    dt_app_screen_sampler_free(sampler);
+    return DT_APP_SCREEN_READY;
+  }
+  dt_develop_t *dev = darktable.develop;
+  if(dt_app_view() != DT_APP_PHOTO || dev->gui_leaving) return DT_APP_SCREEN_EMPTY;
+  dt_dev_pixelpipe_t *pipes[] = { dev->full.pipe, dev->preview_pipe };
+  gboolean shown = FALSE;
+  for(int i = 0; i < G_N_ELEMENTS(pipes) && !shown; i++)
+  {
+    if(!pipes[i] || pipes[i]->output_imgid != dev->image_storage.id) continue;
+    dt_frame_t *frame = dt_dev_pixelpipe_frame(pipes[i]);
+    shown = frame != NULL;
+    dt_frame_unref(frame);
+  }
+  return shown ? DT_APP_SCREEN_SHOWN : DT_APP_SCREEN_EMPTY;
+}
+
 void dt_app_screen_sampler_free(dt_app_sampler_t *sampler)
 {
   if(!sampler) return;

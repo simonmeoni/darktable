@@ -410,7 +410,7 @@ static gboolean _marks(void)
    the open tool. Pressed and released without moving it, Space is the
    key "space" of the open tool. */
 static float _space_x, _space_y;
-static double _space_button_x, _space_button_y; // where a button was last pressed
+static int _space_presses; // of a button, until then
 
 static gboolean _space_pressed(void)
 {
@@ -421,8 +421,7 @@ static gboolean _space_pressed(void)
   dt_gui_cursor_set(dt_ui_center(darktable.gui->ui), "grab", G_STRFUNC);
   _space_x = darktable.develop->full.zoom_x;
   _space_y = darktable.develop->full.zoom_y;
-  _space_button_x = darktable.control->button_x;
-  _space_button_y = darktable.control->button_y;
+  _space_presses = dt_app_canvas_presses();
   return TRUE;
 }
 
@@ -434,8 +433,7 @@ static void _space_released(void)
   if(!dt_app_in_darkroom() || darktable.develop->full.zoom_x != _space_x
      || darktable.develop->full.zoom_y != _space_y
      // at the edge of the photo a drag moves nothing
-     || darktable.control->button_down || darktable.control->button_x != _space_button_x
-     || darktable.control->button_y != _space_button_y)
+     || darktable.control->button_down || dt_app_canvas_presses() != _space_presses)
     return;
   for(const GList *l = _commands; l; l = g_list_next(l))
   {

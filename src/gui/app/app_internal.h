@@ -105,6 +105,8 @@ void dt_app_canvas_set_tool(const dt_app_canvas_t *c);
 gboolean dt_app_canvas_key(const guint keyval,
                            const gboolean down);
 void dt_app_canvas_release_key(void);
+/** how many times a button was pressed over the photo, whoever used it */
+int dt_app_canvas_presses(void);
 /** where the developed photo is in the view */
 gboolean dt_app_photo_shown(GdkRectangle *shown);
 
