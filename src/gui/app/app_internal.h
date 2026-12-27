@@ -63,6 +63,9 @@ GtkWidget *dt_app_sheet_layer_new(void);
 GtkWidget *dt_app_message_layer_new(void);
 /** Tab stays inside the open sheet */
 gboolean dt_app_sheet_tab(const gboolean backwards);
+/** a click made while the sheet opens still reaches what is behind, that takes
+ *  the focus: gives it back to the sheet. Nothing when none is open */
+void dt_app_sheet_keep_focus(void);
 
 /** app_photo.c */
 void dt_app_photo_init(void);

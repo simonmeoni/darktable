@@ -666,6 +666,7 @@ gboolean dt_app_shell_key(GtkWidget *window,
     if(dt_app_export_may_quit()) dt_control_quit();
     return TRUE;
   }
+  dt_app_sheet_keep_focus();
   GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
 
   // the end of what was begun, wherever the focus went since
