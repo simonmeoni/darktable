@@ -56,6 +56,10 @@ typedef enum dt_app_disk_t
 /** what this folder is on */
 dt_app_disk_t dt_app_import_disk(const char *path);
 
+/** may a second copy go there? A USB stick is a usual place for it; the card
+ *  of a camera is not, nor what can only be read. */
+gboolean dt_app_import_takes_backup(const char *path);
+
 /** can it be taken out of the computer, whatever it is? */
 gboolean dt_app_import_is_removable(const char *path);
 

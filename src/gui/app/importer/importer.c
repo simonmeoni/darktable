@@ -473,10 +473,10 @@ static gboolean _is_with(const GPtrArray *disks,
   return FALSE;
 }
 
-static gboolean _is_on_card(const char *folder)
+static gboolean _is_on_source_card(const char *folder)
 {
   const dt_app_scan_t *scan = dt_app_import_grid_scan();
-  return dt_app_import_disk(folder) == DT_APP_DISK_CARD || (scan && _is_with(scan->cards, folder));
+  return scan && _is_with(scan->cards, folder);
 }
 
 // why it cannot start as it is asked, NULL if it can
@@ -486,14 +486,15 @@ static const char *_problem(const char *folder,
   const dt_app_scan_t *scan = dt_app_import_grid_scan();
   if(!_s.copy || !(scan || _s.camera)) return NULL;
   if(!folder) return "Ce dossier n’est pas un nom possible.";
-  if(_is_on_card(folder))
+  if(dt_app_import_disk(folder) == DT_APP_DISK_CARD || _is_on_source_card(folder))
     return "Ce dossier est sur une carte, une clé USB ou un disque en lecture seule : "
            "rien n’y est jamais écrit.";
   if(!second) return NULL;
   if(!g_file_test(_s.second_disk, G_FILE_TEST_IS_DIR))
     return "Le disque de la deuxième copie n’est pas branché.";
-  if(_is_on_card(second))
-    return "La deuxième copie ne peut pas être sur une carte ni sur une clé USB.";
+  if(!dt_app_import_takes_backup(second) || _is_on_source_card(second))
+    return "La deuxième copie ne peut pas être sur la source, sur la carte d’un appareil photo "
+           "ni sur un disque en lecture seule.";
   if(dt_app_copy_is_inside(second, folder) || dt_app_copy_is_inside(folder, second))
     return "La deuxième copie irait au même endroit que la première.";
   return NULL;

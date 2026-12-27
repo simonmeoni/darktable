@@ -434,3 +434,34 @@ def test_second_copy(app, check):
     app.send("sleep 0.3")
     check.equal("ticked for the next import", importer(app)["with_second"], True)
     close(app)
+
+
+def test_second_copy_on_a_stick(app, check):
+    """a stick is a usual place for a backup, the card of a camera is not"""
+    media(app, CARTE="1", SECOURS="1", AUTRE="1", BOITIER="0")
+    card = make(app, "CARTE", ["DCIM/1/T1.PNG", "DCIM/1/T2.PNG"], 200)
+    stick = make(app, "SECOURS", ["Vieux/U1.PNG"], 210)
+    other = make(app, "AUTRE", ["DCIM/1/V1.PNG"], 220)
+    body = make(app, "BOITIER", ["DCIM/1/W1.PNG"], 230)
+    for what, folder in (("the card itself", card), ("the card of another camera", other),
+                         ("a disk with a DCIM folder", body)):
+        open_source(app, card, 2)
+        app.send("importer second " + folder)
+        app.send("sleep 0.3")
+        check("%s: refused" % what, "carte" in text(app, "app-import-problem"))
+        close(app)
+    open_source(app, stick, 1)
+    app.send("importer second " + stick)
+    app.send("sleep 0.3")
+    check("the stick that is read: refused", "source" in text(app, "app-import-problem"))
+    close(app)
+
+    open_source(app, card, 2)
+    app.send("importer second " + stick)
+    app.send("sleep 0.3")
+    check.equal("the stick: accepted", text(app, "app-import-problem"), "")
+    state = go(app)
+    check.equal("copied", (state["phase"], state["done"]), ("finished", 2))
+    names = [os.path.basename(name) for name in photos(stick)]
+    check.equal("twice, next to what was there", sorted(names), ["T1.PNG", "T2.PNG", "U1.PNG"])
+    close(app)

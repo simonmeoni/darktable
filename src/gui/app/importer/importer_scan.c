@@ -298,6 +298,16 @@ dt_app_disk_t dt_app_import_disk(const char *path)
   return kind;
 }
 
+gboolean dt_app_import_takes_backup(const char *path)
+{
+  if(dt_app_import_disk(path) != DT_APP_DISK_CARD) return TRUE;
+  char *real = _real(path), *top = _top_of(real);
+  const gboolean takes = !_is_read_only(real) && !_is_in_card(real, top);
+  g_free(top);
+  g_free(real);
+  return takes;
+}
+
 gboolean dt_app_import_is_removable(const char *path)
 {
   char *real = _real(path), *disk = _disk_of(real);
