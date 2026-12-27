@@ -227,6 +227,32 @@ static gboolean _is_space(const _command_t *c)
   return c->tool && c->keyval == GDK_KEY_space && !c->primary && !c->alt;
 }
 
+static int _running = 0;
+static GList *_later = NULL;   // keys that came in the meantime, last one first
+
+// a command may let GTK handle what waits (dt_gui_cursor_set_busy() does): a
+// second key must not begin inside the first one, nor its release come too soon
+static gboolean _press(const _command_t *c)
+{
+  _running++;
+  const gboolean done = c->def->press();
+  if(--_running == 0)
+  {
+    GList *keys = g_list_reverse(_later);
+    _later = NULL;
+    for(const GList *l = keys; l; l = g_list_next(l)) gdk_event_put(l->data);
+    g_list_free_full(keys, (GDestroyNotify)gdk_event_free);
+  }
+  return done;
+}
+
+gboolean dt_app_command_wait(const GdkEvent *event)
+{
+  if(!_running) return FALSE;
+  _later = g_list_prepend(_later, gdk_event_copy(event));
+  return TRUE;
+}
+
 gboolean dt_app_command_key(const GdkEventKey *event)
 {
   if(event->type == GDK_KEY_RELEASE) return _released_by(event->hardware_keycode);
@@ -237,7 +263,7 @@ gboolean dt_app_command_key(const GdkEventKey *event)
   {
     const _command_t *c = l->data;
     if(!c->down || c->keycode != event->hardware_keycode || !_matches(c, event, digit)) continue;
-    if(c->def->repeat && _listens(c)) c->def->press();
+    if(c->def->repeat && _listens(c)) _press(c);
     return TRUE;
   }
 
@@ -250,7 +276,7 @@ gboolean dt_app_command_key(const GdkEventKey *event)
       if(pass != (!c->tool ? 2 : c->def->everywhere ? 1 : 0)) continue;
       if(!c->def->key || !_listens(c) || _is_space(c) || !_matches(c, event, digit)) continue;
       known = TRUE;
-      if(!c->def->press()) continue;
+      if(!_press(c)) continue;
       c->down = TRUE;
       c->keycode = event->hardware_keycode;
       return TRUE;
@@ -260,6 +286,8 @@ gboolean dt_app_command_key(const GdkEventKey *event)
 
 void dt_app_command_release_all(void)
 {
+  g_list_free_full(_later, (GDestroyNotify)gdk_event_free);
+  _later = NULL;
   for(const GList *l = _commands; l; l = g_list_next(l))
     if(((_command_t *)l->data)->down) _released(l->data);
 }
@@ -404,7 +432,7 @@ static void _space_released(void)
   for(const GList *l = _commands; l; l = g_list_next(l))
   {
     const _command_t *c = l->data;
-    if(c->def->key && _is_space(c) && _listens(c) && c->def->press()) return;
+    if(c->def->key && _is_space(c) && _listens(c) && _press(c)) return;
   }
 }
 
