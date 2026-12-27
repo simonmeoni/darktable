@@ -12,8 +12,8 @@
 | 5. Réglages simples | en cours | 2 | `app/lot-5-reglages` | |
 | 6. Masques et peau | à faire | 3, 5 | | |
 | 7. Presets Lightroom | à faire | 5 | | |
-| 8. Albums et export | à faire | 9 | | |
-| 9. Import et tri | en cours | 2 | `app/lot-9-import` | |
+| 8. Albums et export | à faire | rien | | |
+| 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
 | 10. Copier et versions | à faire | 5 | | |
 | 11. Finition | à faire | 4, 6, 7, 8, 10 | | |
 
@@ -50,11 +50,35 @@ Tests d'interface : `src/tests/gui/run.py`, 287 contrôles passés sous Linux, 0
 Reste connu :
 
 - Position d'un point : 0,8 px au plus à 100 %, jusqu'à 1,5 px en vue ajustée. À reprendre dans le lot 3.
-- Importer un dossier ignore ses sous-dossiers, et Cmd A ne fait rien dans la grille : lot 9.
+- Corrigé dans le lot 9 : importer un dossier ignorait ses sous-dossiers, et Cmd A ne faisait rien dans la grille.
 - Rétablir peut être perdu si Cmd Z est tapé avant la fin du chargement de la photo.
 - Corrigé depuis, sur `app/socle` : plantage au démarrage, dans darktable aussi. Un script Lua dessinait l'interface depuis un autre fil. Après correction, 0 plantage sur 51 premiers lancements et sur 50 démarrages en mode avancé (7 sur 50 juste avant). La touche X ignorée une fois sur deux et deux Cmd Z rapides qui annulaient trois étapes sont corrigés aussi.
 - Vu une seule fois sous Linux : plantage pendant le dessin des repères du module Retouche d'origine (`_brush_events_post_expose`, `src/develop/masks/brush.c`), photo ouverte. Le lot 3 dessine ses propres repères ; à garder en tête pour le lot 6 et le mode avancé.
 - macOS demande l'accès au réseau local à la première ouverture. Cause non cherchée.
+
+## Lot 9, exigences
+
+Sous Linux : 62 tests unitaires sans échec, 329 contrôles d'interface du lot sans échec (`src/tests/gui/run.py lot9`). Sur Mac, [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342) : 63 tests unitaires, 0 échec, 1 sauté (`test_colorin_rgb_opencl`), grille regardée. Un agent neuf a vérifié le lot cinq fois et accepté la fusion ; la dernière correction, `8a4ff68`, a été revérifiée par la session pilote.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Une carte importée puis triée au clavier | validé sous Linux, avec une carte simulée | `test_lot9_import.py`, `test_lot9_tri.py` : 12 photos importées, carte inchangée, puis notes, retenue et rejet au clavier seul |
+| Feuille d'import : vignettes à cocher, copier ou laisser sur place, dossier, album, préréglage, deuxième copie | validé | `test_lot9_import.py`, `test_lot9_surete.py` ; déjà importées grisées |
+| « Tu peux éjecter la carte » seulement après vérification de chaque copie | validé | `test_lot9_surete.py`. Contrôle à part : l'empreinte de chaque photo de la carte se retrouve dans la bibliothèque, aussi après « Réessayer » et une reprise avec une copie abîmée ou effacée entre-temps |
+| L'avertissement « N'efface pas la carte » reste tant qu'une photo manque | validé | `a_warning_stays`, `warnings_go_when_safe`, deux cartes de même nom comprises |
+| Disque plein, arrêt, carte retirée : rien n'est perdu, reprise | validé | `test_full_disk`, `test_stop_and_lost_card`, `test_importer_copy` |
+| Rien n'est écrit sur la carte, aucun fichier existant n'est remplacé | validé | empreintes de la carte avant et après, `test_importer_names` |
+| Filtres et tri comparés à la base | validé | `test_filters`, `test_filtres_rules` |
+| Fusion HDR, originaux gardés | validé | `test_hdr`, `test_lot9_hdr.py` |
+| Original introuvable, bouton Retrouver, réglages gardés | validé | `test_lost_original`, `test_lost_in_the_film_strip` |
+| Capture connectée | à juger par l'utilisateur | branchée sur le code de darktable, jamais essayée avec un vrai boîtier |
+| Vraie carte, vrai SSD externe, sur Mac | à juger par l'utilisateur | les disques des tests sont simulés |
+
+Reste connu :
+
+- Les avertissements d'une carte ne survivent pas à la fermeture de l'app. À l'ouverture suivante de la carte, les photos manquantes sont de nouveau cochées et l'app ne dit pas d'éjecter.
+- Une photo ouverte directement sur une carte depuis le Finder puis notée écrit son fichier `.xmp` sur la carte, comme darktable. À revoir au lot 11.
+- Rétablir deux corrections très vite rate parfois avec le module Retouche d'origine : le lot 3 le remplace.
 
 ## Lot 1, mesures sur les photos de contrôle
 
@@ -84,13 +108,15 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `src/common/undo.[ch]` | notes annulables après un changement de photo, type et photo de l'étape |
 | `src/common/styles.c` | pas de message pour les styles au premier lancement |
 | `src/lua/call.c`, `src/lua/gui.c`, `src/control/signal.c` | plantages au démarrage |
-| `src/dtgtk/thumbnail.c`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
+| `src/dtgtk/thumbnail.[ch]`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
+| `src/control/jobs/control_jobs.c`, `src/views/darkroom.c` | fusion HDR : échecs et messages ; photo introuvable : message du cadre |
 | `data/darktableconfig.xml.in` | réglages du cadre, aucune étoile sur une photo neuve |
 | `src/CMakeLists.txt`, `data/CMakeLists.txt`, `src/tests/unittests/CMakeLists.txt` | nos fichiers et nos tests |
 | `src/tests/unittests/common/` : `CMakeLists.txt`, `test_spektra_pack.c` | test des dossiers séparés |
 
 ## À juger par l'utilisateur
 
+- Import d'une vraie carte et d'un vrai SSD, capture avec un vrai boîtier (lot 9).
 - Marquage des poussières sur les RAW, `essai-poussieres/marquage_raw.json`.
 
 ## Décisions et blocages
