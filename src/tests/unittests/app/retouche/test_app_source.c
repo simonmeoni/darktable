@@ -428,6 +428,23 @@ static void _test_a_pair_of_both_kinds(void **state)
     }
 }
 
+// a click never takes a dust that is out of the ring it shows
+static void _test_leaves_the_others(void **state)
+{
+  for(int kind = 0; kind < 3; kind++)
+    for(float gap = 23.0f; gap < 60.0f; gap += 1.0f)
+    {
+      const float light = kind ? 0.5f : 0.08f;
+      _plain(light, 0.01f);
+      if(kind < 2) _spot(100, 80, 7, 1.0f);
+      _spot(100 + gap, 80, 7, 1.0f);
+      float radius = 22.5f, soft = 0.35f;
+      dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+      assert_true(radius <= 1.31f * 22.5f);
+      assert_true(radius * (1.0f + soft) <= MAX(22.5f, gap));
+    }
+}
+
 static void _test_a_dust_larger_than_the_brush(void **state)
 {
   _plain(0.1f, 0.01f);
@@ -489,6 +506,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_close_dusts),
     cmocka_unit_test(_test_a_dust_on_the_edge),
     cmocka_unit_test(_test_a_pair_of_both_kinds),
+    cmocka_unit_test(_test_leaves_the_others),
     cmocka_unit_test(_test_a_dust_larger_than_the_brush),
     cmocka_unit_test(_test_as_asked),
     cmocka_unit_test(_test_nothing),

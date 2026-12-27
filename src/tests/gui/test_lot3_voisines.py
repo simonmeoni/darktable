@@ -11,6 +11,8 @@ APP = {"pictures": 1}
 WIDTH, HEIGHT = 1800, 1260
 SIDE = min(WIDTH, HEIGHT)
 RADIUS = 4
+# the radius of the brush of the start, of 30
+ASKED = 0.00936 * SIDE
 SEEN = 9
 WHITE, BLACK = "white", "rgb(4,4,4)"
 
@@ -240,6 +242,31 @@ def _orders(app, check, detail):
         app.key("ctrl+z")
         _settle(app)
     _look(app, check, name + ", undo, redo, undo")
+
+
+def test_a_click_takes_one_dust(app, check):
+    """the others are out of the ring it shows: they stay as they are"""
+    for detail in (True, False):
+        for d in range(3):
+            _clear(app)
+            groups = [g for g in GROUPS if len(g) > d]
+
+            def one(g):
+                count = _r(app)["count"]
+                if len(g) > d:
+                    _click(app, g[d])
+                    check.equal("%s: one more" % (g[d],), _r(app)["count"], count + 1)
+
+            _each(app, detail, one)
+            corrections = _centers(app)
+            for g in groups:
+                taken = [o for o in g if o != g[d] and _covered(corrections, o)]
+                check("%s, %s alone" % ("100 %" if detail else "fit", g[d]),
+                      _covered(corrections, g[d]) and not taken, taken)
+                size = [c[2] for c in corrections if _covered([c], g[d])]
+                check("%s, %s: not larger than asked" % ("100 %" if detail else "fit", g[d]),
+                      size and size[0] <= 1.31 * ASKED, size)
+            _look(app, check, "%s, only the dust %d" % ("100 %" if detail else "fit", d), groups)
 
 
 def test_any_order_at_100(app, check):

@@ -891,6 +891,8 @@ static void _extreme(const float *from,
   }
 }
 
+#define OTHERS 32
+
 /* the part of light that is a spot smaller than the square: what is left of it
    once it was worn away and grown again. An edge or a slope leaves nothing. */
 static void _spots(const float *light,
@@ -917,9 +919,15 @@ static float _on_edge(const float *spots,
                       const float y,
                       const float full,
                       const float edge,
-                      const float margin)
+                      const float margin,
+                      const float room)
 {
-  const float inside = full - 0.7f * margin, outside = edge + margin;
+  // the heal reads its border just inside the edge: the spots around may be
+  // nearer to it than the clicked one. Never under it: once exported at its
+  // full size, the photo would have them spread over the area
+  const float shift = 0.675f * margin;
+  const float inside = full - shift - 1.225f * room;
+  const float outside = edge + MAX(0.25f * margin, 1.225f * room - shift);
   float sum = 0.0f;
   for(int j = 0; j < height; j++)
     for(int i = 0; i < width; i++)
@@ -930,6 +938,73 @@ static float _on_edge(const float *spots,
       if(d > inside && (d < outside || clicked[k])) sum += spots[k];
     }
   return sum;
+}
+
+// marks the spot that start is a part of; middle, if not NULL: the middle of it
+static void _grow(const float *spots,
+                  uint8_t *marks,
+                  int *todo,
+                  const int width,
+                  const int height,
+                  const int start,
+                  float *middle)
+{
+  float sx = 0.0f, sy = 0.0f;
+  int left = 1, count = 0;
+  todo[0] = start;
+  marks[start] = 1;
+  while(left)
+  {
+    const int k = todo[--left], i = k % width, j = k / width;
+    sx += i;
+    sy += j;
+    count++;
+    const int next[4] = { i ? k - 1 : -1, i < width - 1 ? k + 1 : -1, j ? k - width : -1,
+                          j < height - 1 ? k + width : -1 };
+    for(int n = 0; n < 4; n++)
+      if(next[n] >= 0 && !marks[next[n]] && spots[next[n]] > 0.0f)
+      {
+        marks[next[n]] = 1;
+        todo[left++] = next[n];
+      }
+  }
+  if(!middle) return;
+  middle[0] = sx / count;
+  middle[1] = sy / count;
+}
+
+// a radius of full takes a spot that the one asked for does not
+static gboolean _takes(const float *middles,
+                       const int count,
+                       const float x,
+                       const float y,
+                       const float asked,
+                       const float full)
+{
+  for(int i = 0; i < count; i++)
+  {
+    const float d = hypotf(middles[2 * i] - x, middles[2 * i + 1] - y);
+    if(d > asked && d <= full) return TRUE;
+  }
+  return FALSE;
+}
+
+// the light of the spots along a circle: what is spread over the area
+static float _leak(const float *spots,
+                   const int width,
+                   const int height,
+                   const float x,
+                   const float y,
+                   const float edge)
+{
+  float sum = 0.0f;
+  for(int a = 0; a < 64; a++)
+  {
+    const int i = roundf(x + edge * cosf(a * (float)G_PI / 32.0f));
+    const int j = roundf(y + edge * sinf(a * (float)G_PI / 32.0f));
+    if(i >= 0 && j >= 0 && i < width && j < height) sum += spots[(size_t)j * width + i];
+  }
+  return sum / 64.0f;
 }
 
 gboolean dt_app_source_fit(const dt_app_source_map_t *map,
@@ -949,10 +1024,12 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   float *light = malloc(sizeof(float) * size), *work = malloc(sizeof(float) * size);
   float *spots = malloc(sizeof(float) * size), *sorted = malloc(sizeof(float) * size);
   float *row = malloc(sizeof(float) * MAX(width, height));
-  float *own = malloc(sizeof(float) * size), *others = calloc(size, sizeof(float));
-  uint8_t *clicked = calloc(size, 1);
+  float *own = malloc(sizeof(float) * size), *faint = malloc(sizeof(float) * size);
+  float *others = calloc(size, sizeof(float));
+  uint8_t *clicked = calloc(size, 1), *seen = malloc(size);
   int *todo = malloc(sizeof(int) * size);
-  if(!light || !work || !spots || !sorted || !row || !own || !others || !clicked || !todo) goto end;
+  if(!light || !work || !spots || !sorted || !row || !own || !faint || !others || !clicked || !seen || !todo)
+    goto end;
 
   float mean = 0.0f;
   size_t known = 0;
@@ -1005,7 +1082,10 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   const float least = MAX(3.0f * grain, 0.22f * peak);
   memcpy(own, spots, sizeof(float) * size);
   for(size_t k = 0; k < size; k++)
+  {
+    faint[k] = MAX(0.0f, spots[k] - 2.0f * grain);
     if(spots[k] < least) spots[k] = 0.0f;
+  }
 
   // the others are on the edge too, dark beside a light one or the other way.
   // What is between two light ones is not dark: they are taken away first
@@ -1013,46 +1093,45 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   _spots(light, own, work, row, width, height, reach, !bright);
   for(size_t k = 0; k < size; k++)
     if(spots[k] <= 0.0f && own[k] > MAX(0.06f, 0.4f * peak)) others[k] = own[k];
+  for(size_t k = 0; k < size; k++) faint[k] = MAX(faint[k], others[k]);
 
   // the one under the click is wholly inside, whatever the others are
-  int left = under;
-  todo[0] = start;
-  clicked[start] = under;
-  while(left)
-  {
-    const int k = todo[--left], i = k % width, j = k / width;
-    const int next[4] = { i ? k - 1 : -1, i < width - 1 ? k + 1 : -1, j ? k - width : -1,
-                          j < height - 1 ? k + width : -1 };
-    for(int n = 0; n < 4; n++)
-      if(next[n] >= 0 && !clicked[next[n]] && spots[next[n]] > 0.0f)
-      {
-        clicked[next[n]] = 1;
-        todo[left++] = next[n];
-      }
-  }
+  if(under) _grow(spots, clicked, todo, width, height, start, NULL);
 
   for(size_t k = 0; k < size; k++) spots[k] = MAX(spots[k], others[k]);
-  if(_on_edge(spots, clicked, width, height, x, y, *radius, edge, margin) <= 0.0f) goto end;
+  float middles[2 * OTHERS];
+  int around = 0;
+  memcpy(seen, clicked, size);
+  for(size_t k = 0; k < size && around < OTHERS; k++)
+    if(spots[k] > 0.0f && !seen[k])
+      _grow(spots, seen, todo, width, height, k, middles + 2 * around++);
+  if(_on_edge(spots, clicked, width, height, x, y, *radius, edge, margin, margin) <= 0.0f)
+    goto end;
+  // what is not under the click stays, unless the middle of it is in the area
+  // asked for: a click only removes what its ring shows
+  float own_reach = 0.0f;
+  for(size_t k = 0; k < size; k++)
+    if(clicked[k])
+      own_reach = MAX(own_reach, hypotf((int)(k % width) - x, (int)(k / width) - y));
+  const float largest = MAX(1.3f * *radius, own_reach + 1.5f * margin);
   float least_change = FLT_MAX, full = 0.0f, softness = 0.0f;
   const float softs[] = { *soft, 0.5f * *soft, 0.0f };
-  // with some room, but near what was asked for; a larger one also takes what
-  // was not clicked, and is only for what a smaller one cannot leave out. Between
-  // two spots that are near, that is soon: on a reduced photo each has a faint
-  // skirt of some pixels, that a small area would have on its edge
-  gboolean crowded = FALSE;
-  for(size_t k = 0; k < size && under && !crowded; k++)
-    crowded = spots[k] > 0.0f && !clicked[k]
-              && hypotf((int)(k % width) - x, (int)(k / width) - y) < edge + 2.5f * margin;
-  const float most = crowded ? 2.5f : 1.5f, narrow = crowded ? 1.25f : 0.5f;
-  for(float room = most; room > 0.2f; room -= 0.2f)
+  // with some room, but near what was asked for. When there is none, where the
+  // least of them is on the edge
+  const float most = 1.1f, none = -0.5f;
+  for(float room = most; room > none - 0.1f; room -= 0.1f)
     for(int s = 0; s < G_N_ELEMENTS(softs); s++)
-      for(int i = -28; i <= 18; i++)
+      for(int i = -34; i <= 18; i++)
       {
         const float e = edge * powf(1.035f, i), f = MAX(1.0f, e / (1.0f + softs[s]));
+        if(f > largest || (room < none && f < own_reach)) continue;
+        const float leak = _leak(faint, width, height, x, y, e) / peak;
         const float change = logf(e / edge) * (i > 0 ? 2.0f : -1.0f) + 0.05f * s
-                             + narrow * (most - room);
-        if(change >= least_change
-           || _on_edge(spots, clicked, width, height, x, y, f, e, room * margin) > 0.0f)
+                             + 0.5f * (most - room) + 3.0f * MAX(0.0f, leak - 0.02f)
+                             + (room < none ? 10.0f : 0.0f);
+        if(change >= least_change || _takes(middles, around, x, y, *radius, f)
+           || (room >= none
+               && _on_edge(spots, clicked, width, height, x, y, f, e, margin, room * margin) > 0.0f))
           continue;
         least_change = change;
         full = f;
@@ -1072,8 +1151,10 @@ end:
   free(sorted);
   free(row);
   free(own);
+  free(faint);
   free(others);
   free(clicked);
+  free(seen);
   free(todo);
   return better;
 }
