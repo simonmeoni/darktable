@@ -46,6 +46,7 @@ typedef struct dt_app_resumed_t
   dt_app_translation_t *t;   // of the first one, for the report
   dt_imgid_t imgid;
   gboolean unwritten;        // its settings are in the library only
+  gboolean rewritten;        // it had settings here and no .xmp: it gets one
   GPtrArray *kept;           // our .xmp files that are to stay as they were
   char *print;               // of what these say, to see if somebody changes it
 } dt_app_resumed_t;

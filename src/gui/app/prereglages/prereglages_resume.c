@@ -306,9 +306,9 @@ void dt_app_resume_settle(GPtrArray *photos)
   {
     dt_app_resumed_t *photo = g_ptr_array_index(photos, i);
     keep |= photo->kept != NULL;
-    if(!photo->t && !photo->kept) continue;
+    if(!photo->t && !photo->kept && !photo->rewritten) continue;
     if(_can_write(photo->imgid)) g_ptr_array_add(waiting, photo);
-    else unwritten |= photo->unwritten = photo->t != NULL;
+    else unwritten |= photo->unwritten = photo->t || photo->rewritten;
   }
   gint64 last = g_get_monotonic_time();
   while(waiting->len && g_get_monotonic_time() - last < NO_PROGRESS)
@@ -323,7 +323,7 @@ void dt_app_resume_settle(GPtrArray *photos)
   for(guint i = 0; i < waiting->len; i++)
   {
     dt_app_resumed_t *photo = g_ptr_array_index(waiting, i);
-    photo->unwritten = photo->t != NULL;
+    photo->unwritten = photo->t || photo->rewritten;
   }
   g_ptr_array_unref(waiting);
   // it tries all the same, and what it says is to come before the end
@@ -686,6 +686,30 @@ static gboolean _has_own_settings(const dt_imgid_t imgid)
   return some;
 }
 
+// a kill may come between the settings in the library and their .xmp. TRUE if
+// one is asked for
+static gboolean _repair(const dt_imgid_t imgid)
+{
+  if(dt_image_get_xmp_mode() == DT_WRITE_XMP_NEVER) return FALSE;
+  gboolean asked = FALSE;
+  GList *ids = _versions(imgid);
+  for(const GList *l = ids; l; l = g_list_next(l))
+  {
+    const dt_imgid_t id = GPOINTER_TO_INT(l->data);
+    char path[PATH_MAX] = { 0 };
+    dt_image_full_path(id, path, sizeof(path), NULL);
+    dt_image_path_append_version(id, path, sizeof(path));
+    g_strlcat(path, ".xmp", sizeof(path));
+    GStatBuf info;
+    if((!g_stat(path, &info) && info.st_size) || !_has_history(id)) continue;
+    _set_unwritten(id);
+    dt_image_synch_xmp(id);
+    asked = TRUE;
+  }
+  g_list_free(ids);
+  return asked;
+}
+
 // not dt_app_import_add(), that has the .xmp written again in any case
 static dt_imgid_t _add(const char *path,
                        const char *album)
@@ -764,6 +788,7 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
     }
     else if(own)
       g_ptr_array_unref(own);
+    resumed->rewritten = altered && _repair(imgid);
     return resumed;
   }
   if(own) g_ptr_array_unref(own);

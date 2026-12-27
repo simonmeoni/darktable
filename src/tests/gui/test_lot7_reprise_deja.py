@@ -242,11 +242,31 @@ def test_killed(app, check):
     app.process.kill()
     app.process.wait()
     before = rows(app, done)[0][0]
+    # what the kill may leave of those that were done
+    left = [r[0] for r in rows(app, "select distinct i.filename from images i join history h on"
+                                    " h.imgid = i.id where h.multi_name = 'Lumière'"
+                                    " and i.filename like 'P%'")]
+    for k, name in enumerate(left[:2]):
+        path = os.path.join(top, name + ".xmp")
+        if k:
+            open(path, "w").close()
+        elif os.path.exists(path):
+            os.unlink(path)
+    bare = [n for n in left if not os.path.exists(os.path.join(top, n + ".xmp"))
+            or not os.path.getsize(os.path.join(top, n + ".xmp"))]
     app.empty = True
     app.start()
     said = resume(app, top)
+    app.capture("reecrit")
     print("      killed after %d photos" % before)
+    texts = [open(os.path.join(top, n + ".xmp")).read() for n in left[:2]
+             if os.path.exists(os.path.join(top, n + ".xmp"))]
+    check("the lost .xmp are written again", len(texts) == 2 and all("Lumière" in x for x in texts))
+    check("and it is said", "%d photos réglées ici n’avaient plus" % len(bare) in said["said"],
+          (len(bare), said["said"]))
     check("killed on the way", 4 < before < 24, before)
+    lost = [n for n in status(said) if not os.path.getsize(os.path.join(top, n + ".xmp"))]
+    check("each has its .xmp", not lost, lost)
     check("each photo is either kept or taken", set(status(said).values()) <= {0, 2}
           and len(status(said)) == 24, status(said))
     check("and all have their settings", rows(app, done)[0][0] == 24, rows(app, done))

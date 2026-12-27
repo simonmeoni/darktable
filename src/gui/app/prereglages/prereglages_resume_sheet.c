@@ -160,9 +160,17 @@ static char *_said_text(void)
                                     last->photos->len, last->total));
   if(last->unread)
     _add_line(said, g_strdup_printf("%d fichiers ou dossiers n’ont pas pu être lus.", last->unread));
-  int unwritten = 0;
+  int unwritten = 0, rewritten = 0;
   for(guint i = 0; i < last->photos->len; i++)
-    unwritten += ((const dt_app_resumed_t *)g_ptr_array_index(last->photos, i))->unwritten;
+  {
+    const dt_app_resumed_t *photo = g_ptr_array_index(last->photos, i);
+    unwritten += photo->unwritten;
+    rewritten += photo->rewritten && !photo->unwritten;
+  }
+  if(rewritten)
+    _add_line(said, g_strdup_printf
+      (rewritten > 1 ? "%d photos réglées ici n’avaient plus leur fichier .xmp : il est écrit à nouveau."
+       : "%d photo réglée ici n’avait plus son fichier .xmp : il est écrit à nouveau.", rewritten));
   if(unwritten)
     _add_line(said, g_strdup_printf
       ("%d photo%s : les réglages sont dans la bibliothèque, mais n’ont pas pu être écrits à côté "
