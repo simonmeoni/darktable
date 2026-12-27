@@ -567,6 +567,76 @@ static void _test_size_text(void **state)
   _is_written(1500000000000, "1 500 Go");
 }
 
+static gboolean _stop_at_once(gpointer data)
+{
+  return TRUE;
+}
+
+static void _test_compare(void **state)
+{
+  char *source = _big_file(_card, "a.raw", 1), *same = _big_file(_library, "b.raw", 1);
+  char *other = _big_file(_library, "c.raw", 2), *shorter = _file(_library, "d.raw", "x");
+  char *link = g_build_filename(_library, "e.raw", NULL);
+  assert_int_equal(symlink(source, link), 0);
+  char *none[] = { NULL }, *wrong[] = { other, shorter, "/nowhere", NULL };
+  char *right[] = { other, same, NULL }, *itself[] = { link, source, NULL };
+#define COMPARE(from, list, stop) dt_app_copy_compare(from, list, stop, NULL, NULL)
+  assert_int_equal(COMPARE(source, right, NULL), DT_APP_COPY_DONE);
+  assert_int_equal(COMPARE(source, wrong, NULL), DT_APP_COPY_DIFFERENT);
+  assert_int_equal(COMPARE(source, none, NULL), DT_APP_COPY_DIFFERENT);
+  assert_int_equal(COMPARE(source, NULL, NULL), DT_APP_COPY_DIFFERENT);
+  // the photo of the card is no copy of itself
+  assert_int_equal(COMPARE(source, itself, NULL), DT_APP_COPY_DIFFERENT);
+  assert_int_equal(COMPARE("/nowhere", right, NULL), DT_APP_COPY_UNREADABLE);
+  assert_int_equal(COMPARE(source, right, _stop_at_once), DT_APP_COPY_STOPPED);
+#undef COMPARE
+  g_free(link);
+  g_free(shorter);
+  g_free(other);
+  g_free(same);
+  g_free(source);
+}
+
+static void _test_leftovers(void **state)
+{
+  char *journal = g_build_filename(_top, "journal", NULL);
+  char *ours = _file(_library, ".é a.raw.0123456789abcdef.import", "half");
+  char *theirs = _file(_library, ".b.raw.0123456789abcdef.import", "theirs");
+  char *photo = _file(_library, "c.raw", "photo");
+  char *elsewhere = _file(_card, ".d.raw.0123456789abcdef.import", "not now");
+  char *lines[] = { ours, photo, elsewhere, "/nowhere/.e.import" };
+  GString *text = g_string_new("not a path\n");
+  for(int i = 0; i < 4; i++)
+  {
+    char *uri = g_filename_to_uri(lines[i], NULL, NULL);
+    g_string_append_printf(text, "%s\n", uri);
+    g_free(uri);
+  }
+  assert_true(g_file_set_contents(journal, text->str, -1, NULL));
+  g_string_free(text, TRUE);
+
+  _copy.journal = journal;
+  dt_app_copy_clean(&_copy);
+  assert_false(g_file_test(ours, G_FILE_TEST_EXISTS));
+  assert_true(g_file_test(theirs, G_FILE_TEST_EXISTS));
+  assert_true(g_file_test(photo, G_FILE_TEST_EXISTS));
+  assert_true(g_file_test(elsewhere, G_FILE_TEST_EXISTS));
+
+  // what is in another folder waits for an import there, whatever comes between
+  char *source = _file(_card, "f.raw", "f");
+  assert_int_equal(dt_app_copy_photo(&_copy, source), DT_APP_COPY_DONE);
+  dt_app_copy_clear(&_copy);
+  _copy.folders[0] = _card;
+  dt_app_copy_clean(&_copy);
+  assert_false(g_file_test(elsewhere, G_FILE_TEST_EXISTS));
+  g_free(source);
+  g_free(elsewhere);
+  g_free(photo);
+  g_free(theirs);
+  g_free(ours);
+  g_free(journal);
+}
+
 int main(int argc, char *argv[])
 {
 #define TEST(name) cmocka_unit_test_setup_teardown(name, _setup, _teardown)
@@ -577,6 +647,7 @@ int main(int argc, char *argv[])
     TEST(_test_folder_refuses), TEST(_test_wrong_bytes_are_seen), TEST(_test_card_taken_out),
     TEST(_test_source_cut_while_read), TEST(_test_unreadable), TEST(_test_stop),
     TEST(_test_progress), TEST(_test_bytes), TEST(_test_is_inside), TEST(_test_size_text),
+    TEST(_test_compare), TEST(_test_leftovers),
   };
 #undef TEST
   return cmocka_run_group_tests(tests, NULL, NULL);

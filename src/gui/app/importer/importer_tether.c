@@ -109,18 +109,25 @@ static int32_t _add(dt_job_t *job)
   const dt_app_import_order_t *order = photo->order;
   if(order->second_folder)
   {
+    char *journal = dt_app_import_journal("capture");
     dt_app_copy_t copy = { .root = order->folder, .folders = { order->second_folder },
-                           .n_folders = 1, .failed_folder = -1 };
+                           .n_folders = 1, .failed_folder = -1, .journal = journal };
     // a disk that was taken out must not be replaced by a folder of its name
     const gboolean there = g_file_test(order->second_disk, G_FILE_TEST_IS_DIR)
                            && !g_mkdir_with_parents(order->second_folder, 0755);
+    if(there) dt_app_copy_clean(&copy);
     if(there) copy.need[0] = dt_app_copy_bytes(photo->path, order->second_folder);
     if(!there || dt_app_copy_photo(&copy, photo->path) != DT_APP_COPY_DONE)
       g_atomic_int_inc(&_t.single);
     dt_app_copy_clear(&copy);
+    g_free(journal);
   }
-  if(dt_app_import_add(photo->path, photo->path, order->album, order->style))
+  dt_app_preset_run_t *presets = NULL;
+  if(dt_app_import_add(photo->path, photo->path, order->album, order->style, &presets))
     g_atomic_int_inc(&_t.received);
+  // here each photo is a step of its own
+  dt_app_preset_record(presets);
+  dt_app_preset_forget(presets);
   g_idle_add(_added, NULL);
   return 0;
 }

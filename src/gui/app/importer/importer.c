@@ -165,6 +165,7 @@ static int32_t _scan_run(dt_job_t *control)
 
 static void _scan_source(void)
 {
+  dt_app_import_look_at_disks();
   dt_app_import_grid_set(NULL);
   const int number = g_atomic_int_add(&_s.scan_number, 1) + 1;
   _s.scanning = _s.source != NULL;
@@ -463,6 +464,15 @@ static gboolean _same_disk(const char *a,
   return !g_stat(b, &sb) && sa.st_dev == sb.st_dev;
 }
 
+// is it on the card, or on the disk treated as one, that is being read?
+static gboolean _is_with_photos(const char *folder)
+{
+  const dt_app_scan_t *scan = dt_app_import_grid_scan();
+  for(guint i = 0; scan && i < scan->cards->len; i++)
+    if(dt_app_import_same_disk(folder, g_ptr_array_index(scan->cards, i))) return TRUE;
+  return FALSE;
+}
+
 // why it cannot start as it is asked, NULL if it can
 static const char *_problem(const char *folder,
                             const char *second)
@@ -470,12 +480,13 @@ static const char *_problem(const char *folder,
   const dt_app_scan_t *scan = dt_app_import_grid_scan();
   if(!_s.copy || !(scan || _s.camera)) return NULL;
   if(!folder) return "Ce dossier n’est pas un nom possible.";
-  if(dt_app_import_on_card(folder) || (scan && scan->card && dt_app_copy_is_inside(folder, _s.source)))
-    return "Ce dossier est sur une carte : rien n’y est jamais écrit.";
+  if(dt_app_import_on_card(folder)) return "Ce dossier est sur une carte : rien n’y est jamais écrit.";
+  if(_is_with_photos(folder))
+    return "Ce dossier est sur le même disque que les photos à importer : rien n’y est écrit.";
   if(!second) return NULL;
   if(!g_file_test(_s.second_disk, G_FILE_TEST_IS_DIR))
     return "Le disque de la deuxième copie n’est pas branché.";
-  if(dt_app_import_on_card(second) || (scan && scan->card && dt_app_copy_is_inside(second, _s.source)))
+  if(dt_app_import_on_card(second) || _is_with_photos(second))
     return "La deuxième copie ne peut pas être sur une carte.";
   if(dt_app_copy_is_inside(second, folder) || dt_app_copy_is_inside(folder, second))
     return "La deuxième copie irait au même endroit que la première.";
@@ -523,7 +534,23 @@ static void _start(void)
   order->paths = dt_app_import_grid_paths();
   order->source = g_strdup(_s.source);
   order->card = scan->card;
-  order->left_behind = scan->others + dt_app_import_grid_new_ones() - dt_app_import_grid_chosen();
+  order->left_behind = scan->others;
+  for(int i = scan->photos->len - 1; i >= 0; i--)
+  {
+    const dt_app_found_t *found = g_ptr_array_index(scan->photos, i);
+    if(dt_app_import_grid_is_chosen(i)) continue;
+    if(!found->known && !found->doubt) order->left_behind++;
+    else if(scan->card)
+    {
+      dt_app_import_known_t *known = g_new0(dt_app_import_known_t, 1);
+      known->path = g_strdup(found->path);
+      known->originals = g_strdupv(found->originals);
+      order->known = g_list_prepend(order->known, known);
+    }
+  }
+  order->unread = g_new0(char *, scan->unread->len + 1);
+  for(guint i = 0; i < scan->unread->len; i++)
+    order->unread[i] = g_strdup(g_ptr_array_index(scan->unread, i));
   dt_app_import_start(order, _changed);
 }
 
@@ -602,6 +629,12 @@ static void _cancel(gpointer data)
     dt_app_import_stop();
   else if(state.phase == DT_APP_IMPORT_FINISHED && state.failed)
     dt_app_import_resume();
+  else if(state.phase == DT_APP_IMPORT_FINISHED && state.unsure)
+  {
+    // they are not greyed any more, and ticked
+    dt_app_import_forget();
+    _scan_source();
+  }
   else if(state.phase == DT_APP_IMPORT_NONE || state.phase == DT_APP_IMPORT_FINISHED)
     dt_app_sheet_close();
   else
@@ -609,6 +642,22 @@ static void _cancel(gpointer data)
     dt_app_import_forget();
     _scan_source();
   }
+}
+
+static char *_doubt_text(const dt_app_import_state_t *state,
+                         const dt_app_import_order_t *order)
+{
+  GString *text = g_string_new(order->copy ? "Terminé, fichiers copiés vérifiés." : "Terminé.");
+  const gboolean many = state->unsure > 1, more = state->unread > 1;
+  if(state->unsure)
+    g_string_append_printf(text, " Mais %d photo%s « Déjà importée%s » n’%s pas de copie sûre "
+                           "dans la bibliothèque.", state->unsure, many ? "s" : "",
+                           many ? "s" : "", many ? "ont" : "a");
+  if(state->unread)
+    g_string_append_printf(text, " %d élément%s n’%s pas pu être lu%s.", state->unread,
+                           more ? "s" : "", more ? "ont" : "a", more ? "s" : "");
+  if(order->card) g_string_append(text, " Garde la carte, ne l’efface pas.");
+  return g_string_free(text, FALSE);
 }
 
 // what happened, in one or two sentences. To free.
@@ -621,7 +670,8 @@ static char *_state_text(const dt_app_import_state_t *state)
     case DT_APP_IMPORT_NONE:
       return NULL;
     case DT_APP_IMPORT_RUNNING:
-      return g_strdup(order->copy ? "Copie et vérification…" : "Ajout à la bibliothèque…");
+      return g_strdup(state->comparing ? "Vérification des photos déjà importées…"
+                      : order->copy ? "Copie et vérification…" : "Ajout à la bibliothèque…");
     case DT_APP_IMPORT_STOPPED:
       return g_strdup_printf("Arrêté : %d photo%s sur %d. Rien n’a été effacé.", state->done,
                              state->done > 1 ? "s" : "", state->total);
@@ -647,6 +697,7 @@ static char *_state_text(const dt_app_import_state_t *state)
     return g_strdup_printf("%d photo%s n’%s pas été importée%s.%s", state->failed, one ? "" : "s",
                            one ? "a" : "ont", one ? "" : "s",
                            order->card ? " N’efface pas la carte." : "");
+  if(state->unsure || state->unread) return _doubt_text(state, order);
   if(!order->copy) return g_strdup("Terminé.");
   if(!order->card) return g_strdup("Terminé, fichiers vérifiés.");
   if(!order->left_behind)
@@ -661,7 +712,8 @@ static char *_state_text(const dt_app_import_state_t *state)
 static gboolean _is_trouble(const dt_app_import_state_t *state)
 {
   return state->phase > DT_APP_IMPORT_STOPPED
-         || (state->phase == DT_APP_IMPORT_FINISHED && state->failed);
+         || (state->phase == DT_APP_IMPORT_FINISHED
+             && (state->failed || state->unsure || state->unread));
 }
 
 static void _show_photos(gpointer data)
@@ -694,7 +746,7 @@ static void _tell_below(void)
   dt_app_progress_end(_s.pill);
   _s.pill = 0;
   char *text = _state_text(&state);
-  const gboolean good = state.phase == DT_APP_IMPORT_FINISHED && !state.failed;
+  const gboolean good = state.phase == DT_APP_IMPORT_FINISHED && !_is_trouble(&state);
   dt_app_message(text, _is_trouble(&state), good ? "Voir les photos" : "Ouvrir",
                  good ? _show_photos : _open_sheet, NULL);
   g_free(text);
@@ -721,15 +773,23 @@ static void _update_photos(const gboolean idle)
   g_free(count);
   gtk_widget_set_visible(_s.all, free_ones > 0);
   gtk_widget_set_sensitive(_s.all, idle);
-  _set_label(_s.all, chosen == free_ones ? "Tout décocher" : "Tout cocher");
+  _set_label(_s.all, dt_app_import_grid_all_new_chosen() ? "Tout décocher" : "Tout cocher");
 
   const char *empty = _s.camera ? "Chaque photo prise arrive dans le dossier et l’album choisis."
     : !_s.source ? "Insère une carte ou choisis un dossier."
     : _s.scanning ? "Lecture…"
     : scan && scan->error ? "Ce dossier n’a pas pu être ouvert."
+    : scan && scan->unread->len ? "Ce dossier n’a pas pu être lu en entier."
     : "Aucune photo ici.";
   gtk_label_set_text(GTK_LABEL(_s.empty_text), empty);
   gtk_stack_set_visible_child_name(GTK_STACK(_s.stack), total ? "photos" : "empty");
+}
+
+// darktable writes a small file beside each photo it knows: not on a card
+static gboolean _can_stay(void)
+{
+  const dt_app_scan_t *scan = dt_app_import_grid_scan();
+  return !_s.camera && scan && !scan->card;
 }
 
 static void _update(void)
@@ -737,7 +797,6 @@ static void _update(void)
   if(!_s.go) return;
   const dt_app_import_state_t state = dt_app_import_state();
   const gboolean idle = state.phase == DT_APP_IMPORT_NONE;
-  const dt_app_scan_t *scan = dt_app_import_grid_scan();
   const int chosen = dt_app_import_grid_chosen();
 
   gtk_widget_set_sensitive(_s.source_place, idle);
@@ -745,9 +804,8 @@ static void _update(void)
   gtk_widget_set_sensitive(_s.form, idle);
   _update_photos(idle);
 
-  // darktable writes a small file beside each photo it knows: not on a card
   static const char *const files[] = { "Copier dans la bibliothèque", "Laisser sur place" };
-  const int choices = _s.camera || (scan && scan->card) ? 1 : 2;
+  const int choices = _can_stay() ? 2 : 1;
   GtkWidget *list = gtk_bin_get_child(GTK_BIN(_s.files_place));
   if(!list || GPOINTER_TO_INT(g_object_get_data(G_OBJECT(list), "choices")) != choices)
   {
@@ -802,13 +860,13 @@ static void _update(void)
   gtk_widget_set_sensitive(_s.go, !running && (!idle || dt_app_tether_running()
                                                || ((chosen || _s.camera) && !problem)));
   _set_label(_s.cancel, idle ? "Annuler" : running ? "Arrêter" : !finished ? "Abandonner"
-                        : state.failed ? "Réessayer" : "Fermer");
+                        : state.failed ? "Réessayer" : state.unsure ? "Les importer" : "Fermer");
   g_free(import);
 }
 
 static void _toggle_all(gpointer data)
 {
-  dt_app_import_grid_choose_all(dt_app_import_grid_chosen() != dt_app_import_grid_new_ones());
+  dt_app_import_grid_choose_all(!dt_app_import_grid_all_new_chosen());
 }
 
 static GtkWidget *_field_new(const char *label,
@@ -932,7 +990,14 @@ static GtkWidget *_build(void)
   _s.state = _wrapped_new("app-import-state", DT_APP_TEXT_NORMAL, 80);
   _s.detail = _wrapped_new("app-import-detail", DT_APP_TEXT_MUTED, 80);
   _s.status = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-  dt_gui_box_add(_s.status, _s.bar, _s.state, _s.detail);
+  // every photo is named, the sheet keeps its size
+  GtkWidget *details = gtk_scrolled_window_new(NULL, NULL);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(details), GTK_POLICY_NEVER,
+                                 GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(details), TRUE);
+  gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(details), 96);
+  gtk_container_add(GTK_CONTAINER(details), _s.detail);
+  dt_gui_box_add(_s.status, _s.bar, _s.state, details);
 
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
   dt_gui_add_class(box, "app-importer");
@@ -975,6 +1040,7 @@ static void _opened(gpointer data)
   if(dt_app_import_state().phase == DT_APP_IMPORT_FINISHED) dt_app_import_forget();
   if(dt_app_import_state().phase == DT_APP_IMPORT_NONE)
   {
+    _s.with_second = _s.second_disk != NULL;
     _set_day();
     _fill_presets();
     _scan_source();
@@ -1001,11 +1067,17 @@ static void _describe(GString *json)
     { "none", "running", "finished", "stopped", "full", "gone", "not-written" };
   const dt_app_import_state_t state = dt_app_import_state();
   g_string_append_printf(json, "\"phase\":\"%s\",\"total\":%d,\"done\":%d,\"failed\":%d,"
-                         "\"scanning\":%s,\"chosen\":%d,\"text\":",
+                         "\"scanning\":%s,\"chosen\":%d,\"with_second\":%s,\"in_place\":%s,"
+                         "\"text\":",
                          phases[state.phase], state.total, state.done, state.failed,
-                         _s.scanning ? "true" : "false", dt_app_import_grid_chosen());
+                         _s.scanning ? "true" : "false", dt_app_import_grid_chosen(),
+                         _s.with_second ? "true" : "false", _can_stay() ? "true" : "false");
   char *text = _state_text(&state);
   dt_app_probe_string(json, text ? text : "");
+  g_free(text);
+  text = dt_app_import_detail();
+  g_string_append(json, ",\"detail\":");
+  dt_app_probe_string(json, text);
   g_free(text);
   g_string_append(json, ",\"camera\":");
   dt_app_probe_string(json, _s.camera ? _s.camera : "");
@@ -1015,15 +1087,15 @@ static void _describe(GString *json)
   dt_app_import_grid_describe(json);
 }
 
-// "source <folder>" or "second <folder>": without the dialog
+// "source <folder>" or "second <folder>", none to forget it: without the dialog
 static void _probe(const char *argument,
                    GString *answer)
 {
   if(g_str_has_prefix(argument, "source "))
     _set_source(argument + 7);
-  else if(g_str_has_prefix(argument, "second "))
+  else if(g_str_has_prefix(argument, "second"))
   {
-    _set_second_disk(argument + 7);
+    _set_second_disk(argument + (argument[6] ? 7 : 6));
     _s.with_second = _s.second_disk != NULL;
     _update();
   }

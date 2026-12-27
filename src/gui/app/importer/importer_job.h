@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gui/app/importer/importer_preset.h"
 #include <glib.h>
 #include <stdint.h>
 
@@ -28,11 +29,20 @@ G_BEGIN_DECLS
    one is begun. When it stops halfway it knows where it was. For the GUI
    thread. */
 
+/** a photo of the card that is not in the order, as it is in the library */
+typedef struct dt_app_import_known_t
+{
+  char *path;
+  char **originals;    // files of the library to compare it with
+} dt_app_import_known_t;
+
 typedef struct dt_app_import_order_t
 {
   GList *paths;        // char *
   char *source;        // the folder they are in
   gboolean card;       // "Tu peux éjecter la carte" makes sense
+  GList *known;        // dt_app_import_known_t *, compared before saying it
+  char **unread;       // names of what could not be read in source, or NULL
   int left_behind;     // files of the card that are not in the order
   gboolean copy;       // FALSE: they stay where they are
   char *folder;        // for the copies
@@ -58,6 +68,9 @@ typedef struct dt_app_import_state_t
   dt_app_import_phase_t phase;
   int total, done;     // done: copied, verified and in the library
   int failed;
+  int unsure;          // photos known to the library that has no such file
+  int unread;          // files and folders that could not be read
+  gboolean comparing;  // running, all is copied: those of the library are read
   double fraction;
   uint64_t missing;    // bytes
   gboolean second;     // it is the folder of the second copies that refused
@@ -90,16 +103,19 @@ void dt_app_import_show(void);
 void dt_app_import_order_free(dt_app_import_order_t *order);
 
 /** adds a file to the library, with its album and its preset (or NULL). From
- *  another thread than the GUI's. FALSE if it cannot be opened. */
+ *  another thread than the GUI's. FALSE if it cannot be opened. run: the
+ *  photos whose presets are undone together. */
 gboolean dt_app_import_add(const char *path,
                            const char *source,
                            const char *album,
-                           const char *style);
+                           const char *style,
+                           dt_app_preset_run_t **run);
+
+/** where dt_app_copy_t.journal is for one kind of import. To free. */
+char *dt_app_import_journal(const char *kind);
 
 /** after dt_app_import_add(): the grid and the lists look again */
 void dt_app_import_refresh(void);
-
-G_END_DECLS
 
 G_END_DECLS
 

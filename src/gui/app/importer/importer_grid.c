@@ -170,8 +170,9 @@ static void _choose(const int from,
                     const int to,
                     const gboolean chosen)
 {
+  // a known photo is only ticked by itself, by whoever wants it
   for(int i = MIN(from, to); i <= MAX(from, to); i++)
-    if(!_found(i)->known) _g.cells[i].chosen = chosen;
+    if(!chosen || !_found(i)->known) _g.cells[i].chosen = chosen;
   gtk_widget_queue_draw(_g.area);
   if(_g.changed) _g.changed();
 }
@@ -185,6 +186,7 @@ static void _toggle(const int index,
   {
     _g.dragged_to = !_g.cells[index].chosen;
     _g.anchor = index;
+    _g.cells[index].chosen = _g.dragged_to;
     _choose(index, index, _g.dragged_to);
   }
   _g.cursor = index;
@@ -265,7 +267,7 @@ static void _draw_cell(cairo_t *cr,
   const _cell_t *cell = &_g.cells[index];
   const dt_app_found_t *found = _found(index);
   const GdkRectangle r = _place(index);
-  const double alpha = found->known ? 0.4 : 1.0;
+  const double alpha = found->known && !cell->chosen ? 0.4 : 1.0;
 
   const double x = r.x + PADDING, y = r.y + PADDING, width = r.width - 2 * PADDING;
   if(cell->picture)
@@ -391,6 +393,18 @@ int dt_app_import_grid_new_ones(void)
   int n = 0;
   for(int i = 0; i < _g.count; i++) n += !_found(i)->known;
   return n;
+}
+
+gboolean dt_app_import_grid_is_chosen(const int index)
+{
+  return _g.cells[index].chosen;
+}
+
+gboolean dt_app_import_grid_all_new_chosen(void)
+{
+  for(int i = 0; i < _g.count; i++)
+    if(!_found(i)->known && !_g.cells[i].chosen) return FALSE;
+  return TRUE;
 }
 
 void dt_app_import_grid_choose_all(const gboolean chosen)

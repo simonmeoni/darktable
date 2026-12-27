@@ -223,6 +223,132 @@ char *dt_app_copy_checksum(const char *path)
   return sum;
 }
 
+typedef struct _compare_t
+{
+  gboolean (*stop)(gpointer data);
+  void (*progress)(const double fraction, gpointer data);
+  gpointer data;
+  uint64_t done, total;
+} _compare_t;
+
+static gboolean _compared(const void *block,
+                          const size_t count,
+                          gpointer data)
+{
+  _compare_t *c = data;
+  if(c->stop && c->stop(c->data)) return FALSE;
+  c->done += count;
+  if(c->progress && c->total) c->progress(MIN(1.0, (double)c->done / c->total), c->data);
+  return TRUE;
+}
+
+dt_app_copy_status_t dt_app_copy_compare(const char *source,
+                                         char **others,
+                                         gboolean (*stop)(gpointer data),
+                                         void (*progress)(const double fraction, gpointer data),
+                                         gpointer data)
+{
+  GStatBuf st, other;
+  const int fd = _open_to_read(source, &st);
+  if(fd < 0) return DT_APP_COPY_UNREADABLE;
+  _compare_t compare = { stop, progress, data, 0, 2 * (uint64_t)st.st_size };
+  void *buffer = g_malloc(BLOCK);
+  char *sum = _checksum(fd, buffer, _compared, &compare);
+  dt_app_copy_status_t status = sum ? DT_APP_COPY_DIFFERENT
+    : errno ? DT_APP_COPY_UNREADABLE : DT_APP_COPY_STOPPED;
+  close(fd);
+  for(int i = 0; status == DT_APP_COPY_DIFFERENT && others && others[i]; i++)
+  {
+    const int there = _open_to_read(others[i], &other);
+    if(there < 0) continue;
+    // the source under another name is not a copy of it
+    if(other.st_size == st.st_size && (other.st_dev != st.st_dev || other.st_ino != st.st_ino))
+    {
+      char *same = _checksum(there, buffer, _compared, &compare);
+      if(same && !strcmp(same, sum)) status = DT_APP_COPY_DONE;
+      else if(!same && !errno) status = DT_APP_COPY_STOPPED;
+      g_free(same);
+    }
+    close(there);
+  }
+  g_free(sum);
+  g_free(buffer);
+  return status;
+}
+
+/* ---- leftovers ---- */
+
+// the files that a run that was killed left under their hidden name. Only
+// what the journal says was made here is ever erased; a name holds a random
+// number, so that nobody else can have made that file since
+
+static gboolean _is_hidden_name(const char *path)
+{
+  char *name = g_path_get_basename(path);
+  const gboolean hidden = name[0] == '.' && g_str_has_suffix(name, ".import");
+  g_free(name);
+  return hidden;
+}
+
+static void _read_journal(dt_app_copy_t *copy)
+{
+  if(copy->left) return;
+  copy->left = g_ptr_array_new_with_free_func(g_free);
+  char *text = NULL;
+  if(!copy->journal || !g_file_get_contents(copy->journal, &text, NULL, NULL)) return;
+  char **lines = g_strsplit(text, "\n", -1);
+  for(int i = 0; lines[i]; i++)
+  {
+    char *path = g_filename_from_uri(lines[i], NULL, NULL);
+    if(path && _is_hidden_name(path)) g_ptr_array_add(copy->left, path);
+    else g_free(path);
+  }
+  g_strfreev(lines);
+  g_free(text);
+}
+
+static void _add_line(GString *text,
+                      const char *path)
+{
+  char *line = path ? g_filename_to_uri(path, NULL, NULL) : NULL;
+  if(line) g_string_append_printf(text, "%s\n", line);
+  g_free(line);
+}
+
+static void _write_journal(dt_app_copy_t *copy,
+                           const _target_t *targets)
+{
+  if(!copy->journal) return;
+  _read_journal(copy);
+  GString *text = g_string_new(NULL);
+  for(guint i = 0; i < copy->left->len; i++) _add_line(text, g_ptr_array_index(copy->left, i));
+  for(int i = 0; targets && i < copy->n_folders; i++) _add_line(text, targets[i].temporary);
+  if(text->len) g_file_set_contents(copy->journal, text->str, text->len, NULL);
+  else g_unlink(copy->journal);
+  g_string_free(text, TRUE);
+}
+
+void dt_app_copy_clean(dt_app_copy_t *copy)
+{
+  if(!copy->journal) return;
+  _read_journal(copy);
+  for(int k = copy->left->len - 1; k >= 0; k--)
+  {
+    const char *path = g_ptr_array_index(copy->left, k);
+    char *folder = g_path_get_dirname(path);
+    GStatBuf there, st;
+    gboolean here = FALSE;
+    for(int i = 0; i < copy->n_folders && !here && !g_stat(folder, &there); i++)
+      here = !g_stat(copy->folders[i], &st) && st.st_dev == there.st_dev
+             && st.st_ino == there.st_ino;
+    g_free(folder);
+    if(!here) continue;
+    if(!g_lstat(path, &st) && S_ISREG(st.st_mode) && g_unlink(path)) continue;
+    g_ptr_array_remove_index(copy->left, k);
+  }
+  _write_journal(copy, NULL);
+}
+
 /* ---- one photo ---- */
 
 typedef struct _work_t
@@ -401,11 +527,14 @@ static gboolean _open_target(_work_t *work,
                              const char *name)
 {
   _target_t *t = &work->targets[i];
-  for(int n = 0; n < MAX_NUMBER; n++)
+  for(int n = 0; n < 100; n++)
   {
-    char *hidden = g_strdup_printf(".%s.%d.import", name, n);
+    // the number would make a long name too long for the disk
+    char *hidden = g_strdup_printf(".%s.%08x%08x.import", strlen(name) > 200 ? "" : name,
+                                   g_random_int(), g_random_int());
     t->temporary = g_build_filename(work->copy->folders[i], hidden, NULL);
     g_free(hidden);
+    _write_journal(work->copy, work->targets);
     t->fd = g_open(t->temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_BINARY, 0666);
     if(t->fd >= 0) return TRUE;
     const int error = errno;
@@ -654,9 +783,21 @@ dt_app_copy_status_t dt_app_copy_photo(dt_app_copy_t *copy,
   return work.status;
 }
 
+gboolean dt_app_copy_is_gone(const char *root)
+{
+  return _card_is_gone(root);
+}
+
 void dt_app_copy_clear(dt_app_copy_t *copy)
 {
   _forget_answer(copy);
+  if(copy->left)
+  {
+    // nothing is being written any more
+    _write_journal(copy, NULL);
+    g_ptr_array_free(copy->left, TRUE);
+    copy->left = NULL;
+  }
   g_clear_pointer(&copy->stem, g_free);
   for(int i = 0; i < DT_APP_COPY_FOLDERS; i++)
     g_clear_pointer(&copy->names[i], g_hash_table_destroy);

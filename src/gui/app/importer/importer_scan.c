@@ -26,7 +26,11 @@
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* ---- cards ---- */
 
@@ -92,29 +96,93 @@ GList *dt_app_import_cards(void)
   return cards;
 }
 
-gboolean dt_app_import_on_card(const char *path)
+static GMutex _disks_mutex;
+static GPtrArray *_disks = NULL; // char *: where those that can be taken out are
+
+void dt_app_import_look_at_disks(void)
 {
-  // the copy of a card on the disk of the computer is an ordinary folder
-  GStatBuf home, st;
+  GPtrArray *disks = g_ptr_array_new_with_free_func(g_free);
+  GVolumeMonitor *monitor = g_volume_monitor_get();
+  GList *mounts = g_volume_monitor_get_mounts(monitor);
+  for(const GList *l = mounts; l; l = g_list_next(l))
+  {
+    GDrive *drive = g_mount_get_drive(l->data);
+    if(g_mount_can_eject(l->data)
+       || (drive && (g_drive_can_eject(drive) || g_drive_is_removable(drive)
+                     || g_drive_is_media_removable(drive))))
+    {
+      GFile *root = g_mount_get_root(l->data);
+      char *path = g_file_get_path(root);
+      if(path) g_ptr_array_add(disks, path);
+      g_object_unref(root);
+    }
+    if(drive) g_object_unref(drive);
+  }
+  g_list_free_full(mounts, g_object_unref);
+  g_object_unref(monitor);
+  g_mutex_lock(&_disks_mutex);
+  if(_disks) g_ptr_array_free(_disks, TRUE);
+  _disks = disks;
+  g_mutex_unlock(&_disks_mutex);
+}
+
+// without its links. A folder that is still to be made is where its parent is
+static char *_real(const char *path)
+{
   char *at = g_strdup(path);
-  // a folder that is still to be made is where its parent is
-  while(g_stat(at, &st))
+#ifndef _WIN32
+  char *real;
+  while(!(real = realpath(at, NULL)))
   {
     char *parent = g_path_get_dirname(at);
-    const gboolean end = !strcmp(parent, at);
+    const gboolean top = !strcmp(parent, at);
     g_free(at);
     at = parent;
-    if(!end) continue;
-    g_free(at);
-    return FALSE;
+    if(top) return at;
   }
-  gboolean other_disk = !g_stat(g_get_home_dir(), &home) && home.st_dev != st.st_dev;
-  GList *folders = _disk_folders();
-  for(const GList *l = folders; l && !other_disk; l = g_list_next(l))
-    other_disk = g_str_has_prefix(path, l->data) && path[strlen(l->data)] == '/';
-  g_list_free_full(folders, g_free);
+  g_free(at);
+  at = g_strdup(real);
+  free(real);
+#endif
+  return at;
+}
 
-  gboolean card = FALSE, top = !other_disk;
+static gboolean _is_under(const char *path,
+                          const char *folder)
+{
+  const size_t n = strlen(folder);
+  return !strncmp(path, folder, n) && (!path[n] || path[n] == '/' || (n && folder[n - 1] == '/'));
+}
+
+// "/Volumes/CANON_EOS" for all that is on it, NULL elsewhere. real: _real()
+static char *_disk_of(const char *real)
+{
+  char *disk = NULL;
+  GList *folders = _disk_folders();
+  for(const GList *l = folders; l && !disk; l = g_list_next(l))
+  {
+    char *folder = _real(l->data);
+    const size_t n = strlen(folder);
+    // it is its parent that _real() gave when there is no such folder
+    if(g_file_test(l->data, G_FILE_TEST_IS_DIR) && _is_under(real, folder) && real[n] == '/')
+      disk = g_strndup(real, n + 1 + strcspn(real + n + 1, "/"));
+    g_free(folder);
+  }
+  g_list_free_full(folders, g_free);
+  return disk;
+}
+
+static gboolean _is_with_home(const char *real)
+{
+  GStatBuf home, st;
+  return g_stat(real, &st) || g_stat(g_get_home_dir(), &home) || home.st_dev == st.st_dev;
+}
+
+gboolean dt_app_import_on_card(const char *path)
+{
+  char *at = _real(path), *disk = _disk_of(at);
+  // the copy of a card on the disk of the computer is an ordinary folder
+  gboolean card = FALSE, top = !disk && _is_with_home(at);
   while(!card && !top)
   {
     card = _has_photos_folder(at);
@@ -123,8 +191,52 @@ gboolean dt_app_import_on_card(const char *path)
     g_free(at);
     at = parent;
   }
+  g_free(disk);
   g_free(at);
   return card;
+}
+
+static gboolean _is_read_only(const char *real)
+{
+  GFile *file = g_file_new_for_path(real);
+  GFileInfo *info = g_file_query_filesystem_info(file, G_FILE_ATTRIBUTE_FILESYSTEM_READONLY,
+                                                 NULL, NULL);
+  const gboolean only =
+    info && g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_FILESYSTEM_READONLY);
+  if(info) g_object_unref(info);
+  g_object_unref(file);
+  return only;
+}
+
+gboolean dt_app_import_is_removable(const char *path)
+{
+  char *real = _real(path), *disk = _disk_of(real);
+  gboolean removable = disk != NULL;
+  if(!removable && !_is_with_home(real))
+  {
+    removable = _is_read_only(real) || dt_app_import_on_card(real);
+    g_mutex_lock(&_disks_mutex);
+    for(guint i = 0; _disks && i < _disks->len && !removable; i++)
+      removable = _is_under(real, g_ptr_array_index(_disks, i));
+    g_mutex_unlock(&_disks_mutex);
+  }
+  g_free(disk);
+  g_free(real);
+  return removable;
+}
+
+gboolean dt_app_import_same_disk(const char *path,
+                                 const char *other)
+{
+  char *a = _real(path), *b = _real(other), *disk_a = _disk_of(a), *disk_b = _disk_of(b);
+  GStatBuf sa, sb;
+  const gboolean same = !g_stat(a, &sa) && !g_stat(b, &sb) && sa.st_dev == sb.st_dev
+                        && !g_strcmp0(disk_a, disk_b);
+  g_free(disk_b);
+  g_free(disk_a);
+  g_free(b);
+  g_free(a);
+  return same;
 }
 
 /* ---- photos ---- */
@@ -134,6 +246,7 @@ static void _found_free(gpointer data)
   dt_app_found_t *found = data;
   g_free(found->path);
   g_free(found->name);
+  g_strfreev(found->originals);
   g_free(found);
 }
 
@@ -141,6 +254,8 @@ void dt_app_scan_free(dt_app_scan_t *scan)
 {
   if(!scan) return;
   g_ptr_array_free(scan->photos, TRUE);
+  g_ptr_array_free(scan->unread, TRUE);
+  g_ptr_array_free(scan->cards, TRUE);
   g_free(scan);
 }
 
@@ -154,13 +269,31 @@ char *dt_app_import_mark(const char *name,
   return g_strconcat(name, "-", date, NULL);
 }
 
-// a name and a date are not enough to say "already imported", that keeps the
-// photo from being copied: the file must be there, and of the same size
-static gboolean _is_known(const dt_app_found_t *found)
-{
-  if(dt_is_valid_imgid(dt_image_get_id_full_path(found->path))) return TRUE;
+static GMutex _doubts_mutex;
+static GHashTable *_doubts = NULL; // paths
 
-  gboolean known = FALSE;
+void dt_app_import_set_doubt(const char *path,
+                             const gboolean doubt)
+{
+  g_mutex_lock(&_doubts_mutex);
+  if(!_doubts) _doubts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  if(doubt) g_hash_table_add(_doubts, g_strdup(path));
+  else g_hash_table_remove(_doubts, path);
+  g_mutex_unlock(&_doubts_mutex);
+}
+
+// a name and a date are not enough to say "already imported", that unticks the
+// photo: the file must be there, and of the same size. That it is the same is
+// only sure once they are compared: dt_app_copy_compare()
+static void _look_in_library(dt_app_found_t *found)
+{
+  g_mutex_lock(&_doubts_mutex);
+  found->doubt = _doubts && g_hash_table_contains(_doubts, found->path);
+  g_mutex_unlock(&_doubts_mutex);
+  // in the library from where it is: that is no copy
+  gboolean known = dt_is_valid_imgid(dt_image_get_id_full_path(found->path));
+
+  GPtrArray *originals = g_ptr_array_new();
   char *mark = dt_app_import_mark(found->name, found->mtime);
   sqlite3_stmt *stmt;
   // clang-format off
@@ -173,17 +306,28 @@ static gboolean _is_known(const dt_app_found_t *found)
                               -1, &stmt, NULL);
   // clang-format on
   DT_DEBUG_SQLITE3_BIND_TEXT(stmt, 1, mark, -1, SQLITE_TRANSIENT);
-  while(!known && sqlite3_step(stmt) == SQLITE_ROW)
+  while(sqlite3_step(stmt) == SQLITE_ROW)
   {
     char *path = g_build_filename((const char *)sqlite3_column_text(stmt, 0),
                                   (const char *)sqlite3_column_text(stmt, 1), NULL);
     GStatBuf st;
-    known = !g_stat(path, &st) && (uint64_t)st.st_size == found->size;
+    if(!g_stat(path, &st) && (uint64_t)st.st_size == found->size)
+    {
+      known = TRUE;
+      // a file of the same card does not save the photo either
+      if(!dt_app_import_same_disk(path, found->path) || !dt_app_import_is_removable(path))
+      {
+        g_ptr_array_add(originals, path);
+        path = NULL;
+      }
+    }
     g_free(path);
   }
   sqlite3_finalize(stmt);
   g_free(mark);
-  return known;
+  g_ptr_array_add(originals, NULL);
+  found->originals = (char **)g_ptr_array_free(originals, FALSE);
+  found->known = known && !found->doubt;
 }
 
 static gint _by_path(gconstpointer a,
@@ -194,48 +338,87 @@ static gint _by_path(gconstpointer a,
   return strcmp(fa->path, fb->path);
 }
 
-static void _scan(dt_app_scan_t *scan,
-                  const char *folder,
-                  const int depth,
-                  gboolean (*stop)(gpointer data),
-                  gpointer data)
+typedef struct _walk_t
 {
-  GDir *dir = g_dir_open(folder, 0, NULL);
+  dt_app_scan_t *scan;
+  size_t root; // letters of the folder that was chosen
+  gboolean (*stop)(gpointer data);
+  gpointer data;
+} _walk_t;
+
+static void _not_read(_walk_t *walk,
+                      const char *path)
+{
+  const char *name = path + walk->root;
+  while(name[0] == '/') name++;
+  g_ptr_array_add(walk->scan->unread, name[0] ? g_strdup(name) : g_path_get_basename(path));
+}
+
+static void _note_card(dt_app_scan_t *scan,
+                       const char *folder)
+{
+  for(guint i = 0; i < scan->cards->len; i++)
+    if(dt_app_import_same_disk(folder, g_ptr_array_index(scan->cards, i))) return;
+  if(dt_app_import_is_removable(folder)) g_ptr_array_add(scan->cards, g_strdup(folder));
+}
+
+static gboolean _can_be_read(const char *path)
+{
+  const int fd = g_open(path, O_RDONLY, 0);
+  if(fd >= 0) close(fd);
+  return fd >= 0;
+}
+
+static void _scan(_walk_t *walk,
+                  const char *folder,
+                  const int depth)
+{
+  dt_app_scan_t *scan = walk->scan;
+  GDir *dir = depth < 32 ? g_dir_open(folder, 0, NULL) : NULL;
   if(!dir)
   {
     if(!depth) scan->error = TRUE;
+    _not_read(walk, folder);
     return;
   }
-  for(const char *name = g_dir_read_name(dir); name && !(stop && stop(data));
-      name = g_dir_read_name(dir))
+  _note_card(scan, folder);
+  while(!(walk->stop && walk->stop(walk->data)))
   {
+    errno = 0;
+    const char *name = g_dir_read_name(dir);
+    if(!name)
+    {
+      // the end, or a card that fails
+      if(errno) _not_read(walk, folder);
+      break;
+    }
     // what a Mac leaves on a card: ._IMG_0001.CR2, .Trashes
     if(name[0] == '.') continue;
     char *path = g_build_filename(folder, name, NULL);
     GStatBuf st;
     if(g_stat(path, &st))
-      ; // a link to nowhere
+      _not_read(walk, path);
     else if(S_ISDIR(st.st_mode))
     {
       // a link to a folder could lead back here
-      if(depth < 32 && !g_file_test(path, G_FILE_TEST_IS_SYMLINK))
-      {
-        // the card may be under the folder that was chosen
-        if(!scan->card && !strcmp(name, "DCIM")) scan->card = dt_app_import_on_card(path);
-        _scan(scan, path, depth + 1, stop, data);
-      }
+      if(g_file_test(path, G_FILE_TEST_IS_SYMLINK)) _not_read(walk, path);
+      else _scan(walk, path, depth + 1);
     }
-    else if(S_ISREG(st.st_mode) && dt_supported_image(name))
+    else if(!S_ISREG(st.st_mode))
+      ; // nothing that a camera writes
+    else if(!_can_be_read(path))
+      _not_read(walk, path);
+    else if(dt_supported_image(name))
     {
       dt_app_found_t *found = g_new0(dt_app_found_t, 1);
       found->path = g_strdup(path);
       found->name = g_strdup(name);
       found->size = st.st_size;
       found->mtime = st.st_mtime;
-      found->known = _is_known(found);
+      _look_in_library(found);
       g_ptr_array_add(scan->photos, found);
     }
-    else if(S_ISREG(st.st_mode))
+    else
       scan->others++;
     g_free(path);
   }
@@ -248,8 +431,11 @@ dt_app_scan_t *dt_app_import_scan(const char *folder,
 {
   dt_app_scan_t *scan = g_new0(dt_app_scan_t, 1);
   scan->photos = g_ptr_array_new_with_free_func(_found_free);
-  scan->card = dt_app_import_on_card(folder);
-  _scan(scan, folder, 0, stop, data);
+  scan->unread = g_ptr_array_new_with_free_func(g_free);
+  scan->cards = g_ptr_array_new_with_free_func(g_free);
+  _walk_t walk = { scan, strlen(folder), stop, data };
+  _scan(&walk, folder, 0);
+  scan->card = scan->cards->len > 0;
   g_ptr_array_sort(scan->photos, _by_path);
   return scan;
 }

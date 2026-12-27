@@ -63,6 +63,7 @@ typedef struct dt_app_copy_t
   void (*progress)(const double fraction,    // of this photo, reading back included
                    gpointer data);
   gpointer data;
+  const char *journal;                       // file where the hidden names are kept, or NULL
   ssize_t (*write)(int fd, const void *buffer, size_t count); // for tests, NULL: write()
 
   // the answer for the last photo
@@ -75,6 +76,7 @@ typedef struct dt_app_copy_t
 
   // private
   GHashTable *names[DT_APP_COPY_FOLDERS];
+  GPtrArray *left;
   char *stem;
   int number[DT_APP_COPY_FOLDERS];
 } dt_app_copy_t;
@@ -82,6 +84,10 @@ typedef struct dt_app_copy_t
 /** may last: not for the GUI thread */
 dt_app_copy_status_t dt_app_copy_photo(dt_app_copy_t *copy,
                                        const char *source);
+
+/** erases what an earlier run, killed while it wrote, left in these folders.
+ *  Only files that the journal knows. */
+void dt_app_copy_clean(dt_app_copy_t *copy);
 
 /** what it leaves in copy; the struct itself belongs to the caller */
 void dt_app_copy_clear(dt_app_copy_t *copy);
@@ -95,6 +101,18 @@ uint64_t dt_app_copy_bytes(const char *source,
  *  may still be to make; both are absolute */
 gboolean dt_app_copy_is_inside(const char *path,
                                const char *folder);
+
+/** is one of the others, NULL-terminated, a copy of source? By their content:
+ *  DT_APP_COPY_DONE if so, or _DIFFERENT, _UNREADABLE (the source), _STOPPED.
+ *  Nothing is written. */
+dt_app_copy_status_t dt_app_copy_compare(const char *source,
+                                         char **others,
+                                         gboolean (*stop)(gpointer data),
+                                         void (*progress)(const double fraction, gpointer data),
+                                         gpointer data);
+
+/** the card was taken out */
+gboolean dt_app_copy_is_gone(const char *root);
 
 /** SHA-256 of a file, NULL if it cannot be read. To free. */
 char *dt_app_copy_checksum(const char *path);

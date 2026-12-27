@@ -18,10 +18,10 @@
 
 #include "gui/app/importer/importer_job.h"
 #include "common/collection.h"
+#include "common/file_location.h"
 #include "common/film.h"
 #include "common/image.h"
 #include "common/metadata.h"
-#include "common/styles.h"
 #include "common/tags.h"
 #include "control/conf.h"
 #include "control/control.h"
@@ -51,6 +51,8 @@ static struct
   char *trouble;
   dt_app_import_order_t *order;
   GList *items;
+  GString *unsure;     // a line for each photo of state.unsure
+  dt_app_preset_run_t *presets;
   void (*changed)(void);
   dt_atomic_int stop;
   gint told;           // an idle is on its way
@@ -96,7 +98,8 @@ static gboolean _stopped(gpointer data)
 gboolean dt_app_import_add(const char *path,
                            const char *source,
                            const char *album,
-                           const char *style)
+                           const char *style,
+                           dt_app_preset_run_t **run)
 {
   // found in the library already: its settings are not to be touched
   const gboolean known = dt_is_valid_imgid(dt_image_get_id_full_path(path));
@@ -129,9 +132,19 @@ gboolean dt_app_import_add(const char *path,
     if(dt_tag_new(tag, &id)) dt_tag_attach(id, imgid, FALSE, FALSE);
     g_free(tag);
   }
-  if(style && !known) dt_styles_apply_to_image(style, FALSE, FALSE, imgid);
+  if(style && !known) dt_app_preset_apply(run, style, imgid);
   dt_image_synch_xmp(imgid);
   return TRUE;
+}
+
+char *dt_app_import_journal(const char *kind)
+{
+  char folder[PATH_MAX] = { 0 };
+  dt_loc_get_user_config_dir(folder, sizeof(folder));
+  char *name = g_strdup_printf("import-%s.journal", kind);
+  char *path = g_build_filename(folder, name, NULL);
+  g_free(name);
+  return path;
 }
 
 void dt_app_import_refresh(void)
@@ -210,12 +223,14 @@ static gboolean _import_item(_item_t *item,
         return FALSE;
     }
   }
-  if(!dt_app_import_add(path, order->copy ? item->path : NULL, order->album, order->style))
+  if(!dt_app_import_add(path, order->copy ? item->path : NULL, order->album, order->style,
+                        &_i.presets))
   {
     _set_failure(item, "impossible à ouvrir");
     return TRUE;
   }
   item->done = TRUE;
+  dt_app_import_set_doubt(item->path, FALSE);
   g_mutex_lock(&_i.mutex);
   _i.state.done++;
   g_mutex_unlock(&_i.mutex);
@@ -243,10 +258,72 @@ static gboolean _make_folders(dt_app_copy_t *copy)
   return TRUE;
 }
 
+static void _set_unsure(const char *path,
+                        const char *why)
+{
+  dt_app_import_set_doubt(path, TRUE);
+  char *name = g_path_get_basename(path);
+  g_mutex_lock(&_i.mutex);
+  if(!_i.unsure) _i.unsure = g_string_new(NULL);
+  g_string_append_printf(_i.unsure, "%s : %s\n", name, why);
+  _i.state.unsure++;
+  g_mutex_unlock(&_i.mutex);
+  g_free(name);
+}
+
+static uint64_t _size(const char *path)
+{
+  GStatBuf st;
+  return g_stat(path, &st) ? 0 : st.st_size;
+}
+
+// the photos that stay on the card because the library has them: does it?
+// FALSE: nothing more can be done for now
+static gboolean _compare_known(void)
+{
+  const dt_app_import_order_t *order = _i.order;
+  g_mutex_lock(&_i.mutex);
+  _i.state.comparing = order->known != NULL;
+  g_mutex_unlock(&_i.mutex);
+  for(const GList *l = order->known; l; l = g_list_next(l))
+  {
+    const dt_app_import_known_t *known = l->data;
+    _i.bytes_now = _size(known->path);
+    const dt_app_copy_status_t status =
+      dt_app_copy_compare(known->path, known->originals, _stopped, _progress, NULL);
+    // also for the ones that have nothing to read
+    if(status == DT_APP_COPY_STOPPED || _stopped(NULL))
+    {
+      _finish(DT_APP_IMPORT_STOPPED, NULL);
+      return FALSE;
+    }
+    if(status == DT_APP_COPY_UNREADABLE && dt_app_copy_is_gone(order->source))
+    {
+      _finish(DT_APP_IMPORT_SOURCE_GONE, NULL);
+      return FALSE;
+    }
+    gboolean there = FALSE;
+    for(int i = 0; known->originals && known->originals[i]; i++)
+      there |= !g_access(known->originals[i], R_OK);
+    if(status == DT_APP_COPY_UNREADABLE)
+      _set_unsure(known->path, "illisible sur la carte");
+    else if(status != DT_APP_COPY_DONE)
+      _set_unsure(known->path, there ? "le fichier de la bibliothèque n’est pas identique"
+                                     : "pas de copie dans la bibliothèque");
+    _i.bytes_done += _i.bytes_now;
+    _i.bytes_now = 0;
+    _progress(0.0, NULL);
+  }
+  return TRUE;
+}
+
 static int32_t _run(dt_job_t *job)
 {
-  dt_app_copy_t copy = { .stop = _stopped, .progress = _progress, .failed_folder = -1 };
+  char *journal = dt_app_import_journal("copie");
+  dt_app_copy_t copy = { .stop = _stopped, .progress = _progress, .failed_folder = -1,
+                         .journal = journal };
   gboolean go_on = !_i.order->copy || _make_folders(&copy);
+  if(go_on && _i.order->copy) dt_app_copy_clean(&copy);
 
   _i.bytes = _i.bytes_done = 0;
   for(GList *l = _i.items; l && go_on; l = g_list_next(l))
@@ -268,6 +345,9 @@ static int32_t _run(dt_job_t *job)
     }
   }
 
+  for(const GList *l = _i.order->known; l; l = g_list_next(l))
+    _i.bytes += _size(((dt_app_import_known_t *)l->data)->path);
+
   for(GList *l = _i.items; l && go_on; l = g_list_next(l))
   {
     _item_t *item = l->data;
@@ -287,6 +367,10 @@ static int32_t _run(dt_job_t *job)
     _progress(0.0, NULL);
   }
   dt_app_copy_clear(&copy);
+  g_free(journal);
+  dt_app_preset_record(_i.presets);
+  // a photo that could not be copied keeps the card anyway
+  if(go_on && !dt_app_import_state().failed) go_on = _compare_known();
   if(go_on) _finish(DT_APP_IMPORT_FINISHED, NULL);
   if(dt_control_running()) g_idle_add(_refresh, NULL);
   _tell(TRUE);
@@ -299,7 +383,10 @@ void dt_app_import_resume(void)
   g_mutex_lock(&_i.mutex);
   for(GList *l = _i.items; l; l = g_list_next(l))
     g_clear_pointer(&((_item_t *)l->data)->failure, g_free);
+  if(_i.unsure) g_string_truncate(_i.unsure, 0);
   _i.state.failed = 0;
+  _i.state.unsure = 0;
+  _i.state.comparing = FALSE;
   _i.state.missing = 0;
   _i.state.phase = DT_APP_IMPORT_RUNNING;
   g_mutex_unlock(&_i.mutex);
@@ -310,10 +397,20 @@ void dt_app_import_resume(void)
 
 /* ---- the order ---- */
 
+static void _known_free(gpointer data)
+{
+  dt_app_import_known_t *known = data;
+  g_free(known->path);
+  g_strfreev(known->originals);
+  g_free(known);
+}
+
 void dt_app_import_order_free(dt_app_import_order_t *order)
 {
   if(!order) return;
   g_list_free_full(order->paths, g_free);
+  g_list_free_full(order->known, _known_free);
+  g_strfreev(order->unread);
   g_free(order->source);
   g_free(order->folder);
   g_free(order->second_disk);
@@ -337,8 +434,11 @@ void dt_app_import_forget(void)
   g_mutex_lock(&_i.mutex);
   g_list_free_full(_i.items, _item_free);
   _i.items = NULL;
+  if(_i.unsure) g_string_truncate(_i.unsure, 0);
   memset(&_i.state, 0, sizeof(_i.state));
   g_mutex_unlock(&_i.mutex);
+  dt_app_preset_forget(_i.presets);
+  _i.presets = NULL;
   dt_app_import_order_free(_i.order);
   _i.order = NULL;
 }
@@ -362,6 +462,7 @@ void dt_app_import_start(dt_app_import_order_t *order,
   }
   _i.items = g_list_reverse(_i.items);
   _i.state.total = g_list_length(_i.items);
+  _i.state.unread = order->unread ? g_strv_length(order->unread) : 0;
   dt_app_import_resume();
 }
 
@@ -391,6 +492,10 @@ char *dt_app_import_detail(void)
   for(const GList *l = _i.items; l; l = g_list_next(l))
     if(((_item_t *)l->data)->failure)
       g_string_append_printf(text, "%s\n", ((_item_t *)l->data)->failure);
+  if(_i.unsure) g_string_append(text, _i.unsure->str);
+  if(_i.state.phase == DT_APP_IMPORT_FINISHED)
+    for(int i = 0; i < _i.state.unread; i++)
+      g_string_append_printf(text, "%s : illisible\n", _i.order->unread[i]);
   g_mutex_unlock(&_i.mutex);
   if(text->len) g_string_truncate(text, text->len - 1);
   return g_string_free(text, FALSE);

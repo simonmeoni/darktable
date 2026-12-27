@@ -31,16 +31,23 @@ G_BEGIN_DECLS
 /** changed(): a photo was ticked or not */
 GtkWidget *dt_app_import_grid_new(void (*changed)(void));
 
-/** takes scan, NULL for an empty grid. Every photo is ticked but the known ones. */
+/** takes scan, NULL for an empty grid. Every photo is ticked but the known
+ *  ones, that can be one by one. */
 void dt_app_import_grid_set(dt_app_scan_t *scan);
 
 const dt_app_scan_t *dt_app_import_grid_scan(void);
 
 int dt_app_import_grid_chosen(void);
 
-/** photos that can be ticked */
+/** photos that are not known */
 int dt_app_import_grid_new_ones(void);
 
+gboolean dt_app_import_grid_is_chosen(const int index);
+
+/** all those that are not known, and no other */
+gboolean dt_app_import_grid_all_new_chosen(void);
+
+/** a known photo is left as it is, unless none is to be chosen */
 void dt_app_import_grid_choose_all(const gboolean chosen);
 
 /** paths of the ticked photos. To free with g_free(). */
@@ -48,8 +55,6 @@ GList *dt_app_import_grid_paths(void);
 
 /** for the tests: name, state and place in the drawing of each photo */
 void dt_app_import_grid_describe(GString *json);
-
-G_END_DECLS
 
 G_END_DECLS
 

@@ -40,22 +40,38 @@ GList *dt_app_import_cards(void);
 
 void dt_app_card_free(gpointer card);
 
+/** the disks that can be taken out, for dt_app_import_is_removable(): to call
+ *  now and then, on the GUI thread */
+void dt_app_import_look_at_disks(void);
+
 /** is this folder on the card of a camera? Nothing may be written there. */
 gboolean dt_app_import_on_card(const char *path);
+
+/** or on a disk that can be taken out, or only read: it is treated as a card,
+ *  that has no DCIM folder when it is new or was in another device */
+gboolean dt_app_import_is_removable(const char *path);
+
+/** are these folders on the same disk? path may be still to make. */
+gboolean dt_app_import_same_disk(const char *path,
+                                 const char *other);
 
 typedef struct dt_app_found_t
 {
   char *path, *name;
   uint64_t size;
   int64_t mtime;
-  gboolean known; // already in the library, and its file is still there
+  gboolean known; // already in the library, by its name, date and size
+  gboolean doubt; // but its file there was not the same: known is FALSE
+  char **originals; // the files of the library it should be a copy of, or NULL
 } dt_app_found_t;
 
 typedef struct dt_app_scan_t
 {
   GPtrArray *photos; // dt_app_found_t, in the order of the names
   int others;        // files that are not photos: films, sounds...
-  gboolean card;     // some of them are on the card of a camera
+  GPtrArray *unread; // char *, from the folder: what could not be read there
+  GPtrArray *cards;  // char *, a folder of each card they are on
+  gboolean card;     // there is one
   gboolean error;    // the folder could not be opened
 } dt_app_scan_t;
 
@@ -66,6 +82,10 @@ dt_app_scan_t *dt_app_import_scan(const char *folder,
 
 void dt_app_scan_free(dt_app_scan_t *scan);
 
+/** the file of the library was compared with this one, and is not the same */
+void dt_app_import_set_doubt(const char *path,
+                             const gboolean doubt);
+
 /** what darktable remembers of an imported file, to know it again */
 char *dt_app_import_mark(const char *name,
                          const int64_t mtime);
@@ -74,8 +94,6 @@ char *dt_app_import_mark(const char *name,
  *  is none that can be read quickly. */
 GdkPixbuf *dt_app_import_thumbnail(const char *path,
                                    const int size);
-
-G_END_DECLS
 
 G_END_DECLS
 

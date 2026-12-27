@@ -151,8 +151,6 @@ def test_known_photos(app, check):
     state = until(app, lambda s: len(s["cells"]) == 12)
     check("all known", all(c["known"] for c in state["cells"]))
     check.equal("none ticked", state["chosen"], 0)
-    click_cell(app, "IMG_0003.PNG")
-    check.equal("nor to be ticked", importer(app)["chosen"], 0)
     app.capture("deja-importees")
     app.key("Escape")
     check.equal("closed", app.state()["sheet"], "")
@@ -220,6 +218,7 @@ def test_full_disk(app, check):
         copies = {k: v[0] for k, v in files(os.path.join(small, "photos")).items() if not k.endswith(".xmp")}
         check.equal("three copies", copies, {k: v[0] for k, v in files(source).items()})
         app.capture("repris")
+        app.send("importer second")
         app.key("Escape")
         app.send("ready")
     finally:
