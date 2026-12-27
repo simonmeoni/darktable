@@ -57,6 +57,7 @@ void dt_app_prereglages_register(void)
   dt_app_photo_preset_init();
   dt_app_register_tool(&tool);
   dt_app_presets_sheet_register();
+  dt_app_resume_register();
 }
 
 // clang-format off

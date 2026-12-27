@@ -64,6 +64,9 @@ void dt_app_report_open(const char *title,
 /** "3 repris, 2 approchés, 1 ignoré". To free. */
 char *dt_app_report_summary(const dt_app_translation_t *t);
 
+/** the sheet "reprise": the folders that Lightroom has exported */
+void dt_app_resume_register(void);
+
 G_END_DECLS
 
 // clang-format off

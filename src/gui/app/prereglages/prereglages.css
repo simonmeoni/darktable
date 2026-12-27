@@ -53,3 +53,31 @@
 {
   color: @app_attention;
 }
+
+#app .app-prereglages .app-resume-failed .app-preset-note
+{
+  color: @app_attention;
+}
+
+/* the photos that have nothing more to say */
+#app .app-prereglages .app-preset:disabled
+{
+  background-color: transparent;
+}
+
+#app .app-prereglages progressbar trough,
+#app .app-prereglages progressbar progress
+{
+  border-radius: 2px;
+  min-height: 4px;
+}
+
+#app .app-prereglages progressbar trough
+{
+  background-color: @app_rail;
+}
+
+#app .app-prereglages progressbar progress
+{
+  background-color: @app_rail_fill;
+}
