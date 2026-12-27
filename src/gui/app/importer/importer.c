@@ -28,6 +28,7 @@
 #include "gui/app/importer/importer_names.h"
 #include "gui/app/importer/importer_scan.h"
 #include "gui/app/importer/importer_tether.h"
+#include "gui/app/prereglages/prereglages.h"
 
 #include <glib/gstdio.h>
 
@@ -58,7 +59,7 @@ static struct
   gboolean copy;
   char *second_disk;
   gboolean with_second;
-  char **presets;      // names of the styles, in the order of the list
+  char **presets;      // names of the styles and of our presets, in the order of the list
   int preset;          // 0: none
   guint pill;          // message at the bottom, once the sheet is closed
   guint capture_pill;
@@ -423,6 +424,15 @@ static void _fill_presets(void)
     g_ptr_array_add(names, g_strdup(style->name));
   }
   g_list_free_full(styles, dt_style_free);
+  char **own = dt_app_preset_names();
+  for(char **name = own; *name; name++)
+  {
+    char *key = g_strconcat(DT_APP_PRESET_OWN, *name, NULL);
+    if(!g_strcmp0(was, key)) _s.preset = labels->len;
+    g_ptr_array_add(labels, g_strdup(*name));
+    g_ptr_array_add(names, key);
+  }
+  g_strfreev(own);
   g_ptr_array_add(names, NULL);
   g_strfreev(_s.presets);
   _s.presets = (char **)g_ptr_array_free(names, FALSE);

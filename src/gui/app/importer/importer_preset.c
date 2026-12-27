@@ -18,6 +18,7 @@
 
 
 #include "gui/app/importer/importer_preset.h"
+#include "gui/app/prereglages/prereglages.h"
 #include "common/debug.h"
 #include "common/history.h"
 #include "common/history_snapshot.h"
@@ -287,7 +288,9 @@ void dt_app_preset_apply(dt_app_preset_run_t **run,
                          const char *style,
                          const dt_imgid_t imgid)
 {
-  if(dt_styles_exists(style))
+  if(g_str_has_prefix(style, DT_APP_PRESET_OWN))
+    dt_app_preset_apply_named(run, style + strlen(DT_APP_PRESET_OWN), imgid, NULL);
+  else if(dt_styles_exists(style))
     dt_app_preset_apply_with(run, imgid, _put_style, (gpointer)style);
 }
 
