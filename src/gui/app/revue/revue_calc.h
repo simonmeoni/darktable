@@ -64,6 +64,13 @@ static inline gboolean dt_app_search_step(const dt_app_search_watch_t *watch,
   return !watch || watch->step(watch->data, done);
 }
 
+/** as dt_app_search_scan(), about tile_size pixels at a time */
+dt_app_defects_t *dt_app_search_scan_tiled(const uint8_t *rgb,
+                                           const int width,
+                                           const int height,
+                                           const size_t tile_size,
+                                           const dt_app_search_watch_t *watch);
+
 /** as dt_app_search_sensor(), down to the score least */
 dt_app_defects_t *dt_app_search_hollows(const float *light,
                                         const int width,

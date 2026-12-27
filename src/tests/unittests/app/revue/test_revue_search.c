@@ -33,6 +33,7 @@
 #include <cmocka.h>
 
 #include "common/darktable.h"
+#include "gui/app/revue/revue_calc.h"
 #include "gui/app/revue/revue_filters.h"
 #include "gui/app/revue/revue_search.h"
 #include "gui/app/revue/revue_stroke.h"
@@ -380,6 +381,34 @@ static void _test_hair(void **state)
 }
 
 // all of it stays along the line: a branch, and a hair that closes on itself
+// a large picture is worked on in tiles: nothing shows it
+static void _test_tiles(void **state)
+{
+  _new_film(4.0);
+  for(int i = 0; i < 12; i++) _add_speck(60 + 77 * i, 35 + 53 * i, 1.5 + i % 4, i % 3 ? 70 : -60);
+  // longer than a tile, and a wide one
+  for(int y = 60; y < 640; y++)
+    for(int x = 520; x < 522; x++) _film[FW * y + x + y / 9] += 40;
+  dt_app_defects_t *a = _search_film(NULL);
+  assert_true(a->count > 10);
+  const size_t sizes[] = { FW * 120, FW * 240, FW * 360 };
+  for(int n = 0; n < G_N_ELEMENTS(sizes); n++)
+  {
+    dt_app_defects_t *b = dt_app_search_scan_tiled(_rgb, FW, FH, sizes[n], NULL);
+    assert_non_null(b);
+    assert_int_equal(a->count, b->count);
+    for(int i = 0; i < a->count; i++)
+    {
+      const dt_app_defect_t *d = a->list + i, *e = b->list + i;
+      assert_true(fabsf(d->score - e->score) < 1e-4f);
+      assert_true(d->x == e->x && d->y == e->y && d->count == e->count && d->cover == e->cover);
+      assert_memory_equal(d->box, e->box, sizeof(d->box));
+    }
+    dt_app_defects_free(b);
+  }
+  dt_app_defects_free(a);
+}
+
 static void _test_hairs_that_are_not_simple(void **state)
 {
   _new_film(4);
@@ -540,6 +569,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_speck),
     cmocka_unit_test(_test_hair),
     cmocka_unit_test(_test_hairs_that_are_not_simple),
+    cmocka_unit_test(_test_tiles),
     cmocka_unit_test(_test_scratch),
     cmocka_unit_test(_test_not_defects),
     cmocka_unit_test(_test_sensitivity),
