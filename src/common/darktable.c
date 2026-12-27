@@ -2807,6 +2807,9 @@ void dt_cleanup()
      more so we can safely close all mentioned subsystems and continue.
 */
     dt_control_shutdown();
+    // leaving the darkroom above enqueued the photo that was open; the job that
+    // writes the sidecars may have stopped before
+    dt_control_sidecar_synch_finish();
   }
 #ifdef USE_LUA
   dt_lua_finalize();

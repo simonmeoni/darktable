@@ -24,6 +24,9 @@
 void dt_sidecar_synch_enqueue(dt_imgid_t imgid);
 void dt_sidecar_synch_enqueue_list(const GList *imgs);
 void dt_control_sidecar_synch_start();
+/** once the background job is over: writes what was enqueued after it looked for
+ *  the last time. From then on sidecars are written at once. */
+void dt_control_sidecar_synch_finish(void);
 
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py

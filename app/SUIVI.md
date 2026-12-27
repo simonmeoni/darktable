@@ -11,7 +11,7 @@
 | 4. Revue des défauts | à faire | 1, 3 | | |
 | 5. Réglages simples | validé sous Linux, vitesse à mesurer sur Mac | rien | `app/lot-5-reglages` | détail ci-dessous |
 | 6. Masques et peau | à faire | 3, 5 | | |
-| 7. Presets Lightroom | en cours | rien | `app/lot-7-presets` | |
+| 7. Presets Lightroom | validé sous Linux, ressemblance avec Lightroom à juger | rien | `app/lot-7-presets` | détail ci-dessous |
 | 8. Albums et export | en cours | rien | `app/lot-8-albums` | |
 | 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
 | 10. Copier et versions | en cours | rien | `app/lot-10-versions` | |
@@ -98,6 +98,30 @@ Après la fusion, sous Linux : 64 tests unitaires sans échec, 919 contrôles d'
 
 Reste connu : le défaut corrigé dans `hazeremoval.c` a la même forme dans `colorreconstruction.c`, `globaltonemap.c` et `levels.c`, que l'app n'utilise pas. Non touchés.
 
+## Lot 7, exigences
+
+Après la fusion, sous Linux : aucun test unitaire en échec, 873 contrôles d'interface sans échec (`run.py lot7 lot9 lot2 lot5_reglages lot5_sections`), 4 tests d'images sur 4. Un agent neuf a vérifié le lot trois fois ; tous ses défauts graves sont corrigés. Presets et dossiers Lightroom fabriqués pour les tests : aucun vrai fichier de l'utilisateur.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| 20 presets importés, chacun avec son bilan : repris, approché, ignoré | validé | `test_lot7_fichiers.py`, `test_prereglages_read`, `test_prereglages_translate` ; 24 fichiers piégés lus ou refusés par leur nom |
+| Même image dans darktable 5.8.0 | validé | 40 exports identiques |
+| Aperçu au survol, intensité de 0 à 200 %, annulation | validé | `test_lot7_photo.py` |
+| Cadre, retouche et masques jamais touchés | validé | contrôle de l'agent neuf, 5 photos |
+| « Préréglage… » sur les photos choisies, une seule annulation | validé | `test_lot7_grille.py`, 50 photos ; arrêt en route et coupure brutale essayés par l'agent neuf |
+| Préréglage à l'import | validé | `test_lot7_import.py` |
+| Reprendre un dossier de Lightroom : albums, réglages, bilan par photo | validé | `test_lot7_reprise.py`, `test_prereglages_resume` ; originaux et `.xmp` de Lightroom inchangés |
+| Une photo déjà réglée dans darktable, ou déjà rendue par Lightroom, n'est pas réglée une deuxième fois | validé | `test_lot7_reprise.py`, relu par l'agent neuf |
+| Ressemblance avec Lightroom | à juger par l'utilisateur | échelles non calibrées, aucune comparaison possible ici |
+
+Limites connues :
+
+- Après un redémarrage, l'app ne dit plus quel préréglage est sur la photo ni à quelle intensité. Les réglages restent.
+- Coupure brutale pendant la reprise d'un dossier : un `.xmp` peut rester incomplet. La bibliothèque, elle, est complète.
+- Un préréglage qui contient un réglage à 0 ne remet pas à 0 celui de la photo, comme dans la maquette.
+- À l'import, un RAW abîmé arrive sans son préréglage, sans message.
+- `test_lot7_photo.py` a échoué deux fois chez son auteur, machine très chargée, cause non trouvée ; quatre passages complets sans échec depuis.
+
 ## Lot 1, mesures sur les photos de contrôle
 
 Première approche : relevé des taches à plusieurs tailles, puis score par somme pondérée. Mesures refaites à l'identique sur une copie propre, 37 tests passent.
@@ -128,6 +152,7 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `src/lua/call.c`, `src/lua/gui.c`, `src/control/signal.c` | plantages au démarrage |
 | `src/dtgtk/thumbnail.[ch]`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
 | `src/control/jobs/control_jobs.c`, `src/views/darkroom.c` | fusion HDR : échecs et messages ; photo introuvable : message du cadre |
+| `src/common/darktable.c`, `src/control/jobs/sidecar_jobs.[ch]` | fermer l'app juste après une action pouvait laisser l'ancien `.xmp`, relu à l'ouverture suivante. Prouvé en allongeant la fermeture de 1,5 s : 3 pertes sur 3 sans la correction, 0 avec. Sans allonger, `test_lot11_quitter.py` ne montre pas la perte |
 | `src/iop/hazeremoval.c` | voile : la photo attendait une mesure qui ne venait jamais |
 | `data/darktableconfig.xml.in` | réglages du cadre, aucune étoile sur une photo neuve |
 | `src/CMakeLists.txt`, `data/CMakeLists.txt`, `src/tests/unittests/CMakeLists.txt` | nos fichiers et nos tests |
@@ -136,6 +161,7 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 ## À juger par l'utilisateur
 
 - Agrément des curseurs, et leur vitesse sur son Mac (lot 5).
+- Ressemblance des presets avec Lightroom, sur ses propres presets et photos (lot 7).
 - Import d'une vraie carte et d'un vrai SSD, capture avec un vrai boîtier (lot 9).
 - Marquage des poussières sur les RAW, `essai-poussieres/marquage_raw.json`.
 
