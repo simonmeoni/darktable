@@ -49,11 +49,12 @@ gboolean dt_app_can_paste(void)
 
 /* ---- the sheet ---- */
 
-// a part inside a mask stays out: without the mask it would be on the whole
+// a section with a mask stays out: without the mask it would be on the whole
 // photo, and a mask belongs to its photo
 static guint32 _group_parts(const dt_app_group_t group)
 {
-  return dt_app_group_parts(group) & ~_c.masked;
+  const guint32 parts = dt_app_group_parts(group);
+  return parts & _c.masked ? 0 : parts;
 }
 
 static void _follow(void)
