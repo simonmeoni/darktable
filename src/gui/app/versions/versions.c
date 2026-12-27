@@ -76,7 +76,7 @@ static void _go_back(gpointer data)
 {
   const dt_app_version_t *version = _version(data);
   const dt_imgid_t photo = _photo();
-  if(!version || !dt_is_valid_imgid(photo)) return;
+  if(!version || !dt_is_valid_imgid(photo) || dt_app_paste_refuses()) return;
   dt_app_versions_compare_end();
   int snapshot = 0, history_end = 0;
   char *label = g_strdup_printf("Retour à %s", version->name);
@@ -91,7 +91,7 @@ static void _go_back(gpointer data)
 
 static void _original(gpointer data)
 {
-  if(!dt_is_valid_imgid(_photo())) return;
+  if(!dt_is_valid_imgid(_photo()) || dt_app_paste_refuses()) return;
   dt_app_versions_compare_end();
   dt_app_session_restore(NO_IMGID, 0, 0, "Retour à l’original");
   dt_app_toast("Retour à l’original");
@@ -290,6 +290,7 @@ static void _show_versions(void)
 
 static void _step(gpointer data)
 {
+  if(dt_app_paste_refuses()) return;
   dt_app_versions_compare_end();
   dt_app_session_go(GPOINTER_TO_INT(data));
 }

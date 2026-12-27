@@ -286,6 +286,7 @@ void dt_app_paste(void)
   if(_waits(dt_app_paste)) return;
   if(dt_app_view() == DT_APP_PHOTO)
   {
+    if(dt_app_paste_refuses()) return;
     _paste_open();
     return;
   }

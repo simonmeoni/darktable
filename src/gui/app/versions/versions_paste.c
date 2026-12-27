@@ -36,21 +36,38 @@ typedef struct _photo_t
   dt_app_state_t before, after;
 } _photo_t;
 
+// what an undo gives back. In the list of undos from the start of the paste: an
+// undo meanwhile is one of this paste, not of what was done before it
+typedef struct _step_t
+{
+  int users;           // the list of undos, and the paste
+  GPtrArray *photos;   // of _photo_t
+  gboolean undone;     // as last asked for
+} _step_t;
+
 typedef struct _run_t
 {
   dt_app_copied_t copied;
   GList *asked;
   int count;
-  GPtrArray *done;     // of _photo_t
+  _step_t *step;
   GPtrArray *failed;   // names of the files
   gint stop;
   guint message;
 } _run_t;
 
 static _run_t *_running = NULL;
+// steps that were undone or done again while a paste was stopping
+static GList *_waiting = NULL;
 
 gboolean dt_app_paste_running(void)
 {
+  return _running != NULL;
+}
+
+gboolean dt_app_paste_refuses(void)
+{
+  if(_running) dt_app_toast("Attends la fin du collage des réglages");
   return _running != NULL;
 }
 
@@ -86,16 +103,18 @@ static void _reload_open(const GPtrArray *photos)
 
 /* ---- the step to undo ---- */
 
-static void _pop(gpointer user_data,
-                 const dt_undo_type_t type,
-                 const dt_undo_data_t data,
-                 const dt_undo_action_t action,
-                 GList **imgs)
+static void _step_free(gpointer data)
 {
-  const GPtrArray *photos = data;
-  const gboolean undo = action == DT_ACTION_UNDO;
+  _step_t *step = data;
+  if(--step->users) return;
+  g_ptr_array_free(step->photos, TRUE);
+  g_free(step);
+}
+
+static void _put(const GPtrArray *photos,
+                 const gboolean undo)
+{
   if(dt_app_in_darkroom()) dt_dev_write_history(darktable.develop);
-  // imgs stays empty: darktable would date the last change of its photos to now
   int newer = 0;
   dt_database_start_transaction(darktable.db);
   for(guint i = 0; i < photos->len; i++)
@@ -120,9 +139,25 @@ static void _pop(gpointer user_data,
   }
 }
 
-static void _step_free(gpointer data)
+static void _pop(gpointer user_data,
+                 const dt_undo_type_t type,
+                 const dt_undo_data_t data,
+                 const dt_undo_action_t action,
+                 GList **imgs)
 {
-  g_ptr_array_free(data, TRUE);
+  // imgs stays empty: darktable would date the last change of its photos to now
+  _step_t *step = data;
+  step->undone = action == DT_ACTION_UNDO;
+  if(!_running)
+    _put(step->photos, step->undone);
+  else if(step == _running->step)
+    // the photo at work is finished first, see _finished()
+    g_atomic_int_set(&_running->stop, 1);
+  else
+  {
+    step->users++;
+    _waiting = g_list_append(_waiting, step);
+  }
 }
 
 /* ---- the work ---- */
@@ -150,15 +185,21 @@ static void _run_free(gpointer data)
 {
   _run_t *run = data;
   g_list_free(run->asked);
-  if(run->done) g_ptr_array_free(run->done, TRUE);
+  _step_free(run->step);
   g_ptr_array_free(run->failed, TRUE);
   g_free(run);
 }
 
 static void _tell(const _run_t *run)
 {
-  const int done = run->done->len, failed = run->failed->len;
+  const int done = run->step->photos->len, failed = run->failed->len;
   GString *text = g_string_new(NULL);
+  if(run->step->undone)
+  {
+    dt_app_toast(done ? "Collage arrêté et annulé" : "Collage arrêté");
+    g_string_free(text, TRUE);
+    return;
+  }
   if(done + failed < run->count) g_string_append(text, "Arrêté : ");
   g_string_append_printf(text, done + failed < run->count ? "réglages collés sur %d photo%s"
                          : "Réglages collés sur %d photo%s", done, done > 1 ? "s" : "");
@@ -186,15 +227,16 @@ static gboolean _finished(gpointer data)
   dt_app_progress_end(run->message);
   _trace(NULL);
   _tell(run);
-  _reload_open(run->done);
-  if(run->done->len)
+  if(run->step->undone)
+    _put(run->step->photos, TRUE);
+  else
+    _reload_open(run->step->photos);
+  while(_waiting)
   {
-    // a type that the photo view does not forget when it opens a photo; a
-    // group, or a second one in the same half second would be the same step
-    dt_undo_start_group(darktable.undo, DT_UNDO_RATINGS);
-    dt_undo_record(darktable.undo, NULL, DT_UNDO_RATINGS, run->done, _pop, _step_free);
-    dt_undo_end_group(darktable.undo);
-    run->done = NULL;
+    _step_t *step = _waiting->data;
+    _waiting = g_list_delete_link(_waiting, _waiting);
+    _put(step->photos, step->undone);
+    _step_free(step);
   }
   dt_app_refresh();
   return G_SOURCE_REMOVE;
@@ -202,8 +244,8 @@ static gboolean _finished(gpointer data)
 
 static void _keep_count(const _run_t *run)
 {
-  char *text = g_strdup_printf("%d/%d/%d", run->done->len + run->failed->len, run->done->len,
-                               run->count);
+  const int done = run->step->photos->len;
+  char *text = g_strdup_printf("%d/%d/%d", done + (int)run->failed->len, done, run->count);
   _trace(text);
   g_free(text);
 }
@@ -223,7 +265,7 @@ static int32_t _work(dt_job_t *job)
     {
       dt_app_state_changed(imgid);
       photo->after = dt_app_state_read(imgid);
-      g_ptr_array_add(run->done, photo);
+      g_ptr_array_add(run->step->photos, photo);
     }
     else
     {
@@ -258,10 +300,17 @@ void dt_app_paste_start(GList *photos,
   run->copied = *copied;
   run->asked = photos;
   run->count = g_list_length(photos);
-  run->done = g_ptr_array_new_with_free_func(_photo_free);
+  run->step = g_new0(_step_t, 1);
+  run->step->users = 2;
+  run->step->photos = g_ptr_array_new_with_free_func(_photo_free);
   run->failed = g_ptr_array_new_with_free_func(g_free);
   run->message = dt_app_progress_start("Collage des réglages…", _stop, NULL);
   _running = run;
+  // a type that the photo view does not forget when it opens a photo; a group,
+  // or a second one in the same half second would be the same step
+  dt_undo_start_group(darktable.undo, DT_UNDO_RATINGS);
+  dt_undo_record(darktable.undo, NULL, DT_UNDO_RATINGS, run->step, _pop, _step_free);
+  dt_undo_end_group(darktable.undo);
   _keep_count(run);
   dt_job_t *job = dt_control_job_create(_work, "app paste settings");
   dt_control_job_set_params(job, run, NULL);

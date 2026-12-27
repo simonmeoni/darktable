@@ -87,6 +87,17 @@ def differ(a, b):
     return sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))
 
 
+def back_to(app, wanted, timeout=20):
+    """histories() once they are the wanted ones, or at the end of the time: a
+    thumbnail that is being made delays what the library writes on the disk"""
+    end = time.time() + timeout
+    while True:
+        now = histories(app)
+        if not set(differ(now, wanted)) - {"a_raw.cr2"} or time.time() > end:
+            return now
+        app.send("sleep 0.3")
+
+
 def export(app, name):
     """the pixels of a photo with its .xmp"""
     out = os.path.join(app.home, "export.ppm")
@@ -197,7 +208,7 @@ def test_cinquante(app, check):
     app.key("ctrl+z")
     app.send("ready")
     app.send("sleep 0.5")
-    now = histories(app)
+    now = back_to(app, before)
     check.equal("one undo: every history as before", differ(now, before), [])
     check.equal("one undo: every .xmp as before", differ(settled(app), files), [])
     app.capture("annule")
@@ -205,13 +216,13 @@ def test_cinquante(app, check):
     app.key("ctrl+shift+z")
     app.send("ready")
     app.send("sleep 0.5")
-    now = histories(app)
+    now = back_to(app, after)
     check.equal("one redo: every history", differ(now, after), [])
     redone = settled(app)
     check.equal("one redo: every .xmp", differ(redone, new_files), [])
     app.key("ctrl+z")
     app.send("sleep 0.5")
-    now = histories(app)
+    now = back_to(app, before)
     check.equal("undone again", differ(now, before), [])
     check.equal("and the .xmp too", differ(settled(app), files), [])
 
@@ -224,7 +235,7 @@ def test_vite(app, check):
     pasted(app)
     app.key("ctrl+z")
     app.send("sleep 0.5")
-    now = histories(app)
+    now = back_to(app, before)
     check.equal("every history as before", differ(now, before), [])
     settled(app)
     check.equal("every .xmp says the same", differ(contents(app), files), [])
@@ -250,7 +261,7 @@ def test_illisible(app, check):
         check.equal("the 47 others did", len(set(differ(now, before)) - {"a_raw.cr2"}), 47)
         app.key("ctrl+z")
         app.send("sleep 0.5")
-        now = histories(app)
+        now = back_to(app, before)
         check.equal("undone", differ(now, before), [])
     finally:
         for path, data in zip(broken, kept):

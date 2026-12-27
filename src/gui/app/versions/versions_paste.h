@@ -30,6 +30,10 @@ void dt_app_paste_start(GList *photos,
 
 gboolean dt_app_paste_running(void);
 
+/** what changes the open photo as a whole waits for the end of a paste, that
+ *  may write it too: TRUE, and says so */
+gboolean dt_app_paste_refuses(void);
+
 /** says that the last one was cut by the end of the app; once, at its start */
 void dt_app_paste_tell_interrupted(void);
 

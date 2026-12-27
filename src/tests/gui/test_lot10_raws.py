@@ -15,7 +15,7 @@ _spec.loader.exec_module(_coller)
 versions, rows, histories, differ, contents, settled, copy, open_first, choose_all, pasted = (
     _coller.versions, _coller.rows, _coller.histories, _coller.differ, _coller.contents,
     _coller.settled, _coller.copy, _coller.open_first, _coller.choose_all, _coller.pasted)
-close_messages = _coller.close_messages
+close_messages, back_to = _coller.close_messages, _coller.back_to
 
 APP = {"pictures": 0}
 
@@ -61,7 +61,7 @@ def test_cinquante_raw(app, check):
     app.state()
     print("  undone in %.1f s" % (time.time() - start))
     app.send("sleep 0.5")
-    check.equal("undone: every history", differ(histories(app), before), [])
+    check.equal("undone: every history", differ(back_to(app, before), before), [])
     settled(app)
     check.equal("undone: every .xmp", differ(contents(app), files), [])
 
@@ -86,9 +86,78 @@ def test_arret(app, check):
     check("it says how many", "Arrêté : réglages collés sur" in said and " sur 50" in said and "sur %d photo" % n in said, said)
     app.key("ctrl+z")
     app.send("sleep 0.5")
-    now = histories(app)
+    now = back_to(app, before)
     check.equal("one undo for those that were done", differ(now, before), [])
     close_messages(app)
+
+
+def test_annuler_pendant(app, check):
+    """undo while a paste runs is one of this paste, not of the one before"""
+    before = histories(app)
+    choose_all(app)
+    app.key("ctrl+shift+v")
+    pasted(app)
+    app.send("sleep 0.5")
+    first = histories(app)
+    open_first(app)
+    app.send("tool reglages")
+    app.send("ready")
+    app.send("reglages-set exp 0")
+    copy(app, "vib 60")
+    choose_all(app)
+    app.send("sleep 0.5")
+    second = histories(app)
+    app.key("ctrl+shift+v")
+    started(app)
+    app.key("ctrl+z")
+    app.send("sleep 0.1")
+    app.capture("annule-pendant")
+    check("it stops", pasted(app, 20))
+    app.send("sleep 0.5")
+    said = app.send("text app-messages")
+    check("it is said", "Collage arrêté et annulé" in said and "depuis" not in said, said)
+    now = back_to(app, second)
+    check.equal("as before this paste", differ(now, second), [])
+
+    app.key("ctrl+shift+v")
+    started(app)
+    app.key("ctrl+z", "ctrl+z")
+    pasted(app)
+    app.send("sleep 1")
+    said = app.send("text app-messages")
+    # the first one was, by hand
+    check("twice: no other was changed since", "photos ont été modifiées" not in said, said)
+    now = back_to(app, before)
+    check.equal("  the one before is undone too", set(differ(now, before)) - {"a_raw.cr2"}, set())
+    app.key("ctrl+shift+z")
+    app.send("sleep 1")
+    now = back_to(app, first)
+    check.equal("  and done again", set(differ(now, first)) - {"a_raw.cr2"}, set())
+
+    # what is refused meanwhile
+    choose_all(app)
+    app.key("ctrl+shift+v")
+    started(app)
+    app.key("ctrl+shift+v")
+    app.send("sleep 0.1")
+    check("a second paste is refused", "Un collage est déjà en cours" in app.send("text app-messages"),
+          app.send("text app-messages"))
+    app.send("show photo")
+    app.send("ready")
+    app.send("tool versions")
+    app.send("ready")
+    if check("it still runs", versions(app)["pasting"]):
+        app.click_on("app-version-originale")
+        app.send("sleep 0.1")
+        said = app.send("text app-messages")
+        check("so is going back", "Attends la fin du collage" in said, said)
+    pasted(app)
+    app.send("sleep 0.5")
+    _coller.grid(app)
+    app.key("ctrl+z")
+    app.send("sleep 1")
+    now = back_to(app, first)
+    check.equal("undone from the grid", set(differ(now, first)) - {"a_raw.cr2"}, set())
 
 
 def test_quitter(app, check):
