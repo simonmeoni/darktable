@@ -27,6 +27,7 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/prereglages/prereglages_apply.h"
 #include "gui/app/prereglages/prereglages_panel.h"
+#include "gui/app/versions/versions_paste.h"
 
 /* a preset on the chosen photos of the grid */
 
@@ -55,6 +56,7 @@ static gboolean _finished(gpointer data)
 {
   _batch_t *batch = data;
   _running = NULL;
+  dt_app_paste_hold(NULL);
   dt_app_progress_end(batch->pill);
   char *done = batch->done == 1 ? g_strdup_printf("Préréglage %s sur 1 photo", batch->preset->name)
     : g_strdup_printf("Préréglage %s sur %d photos", batch->preset->name, batch->done);
@@ -139,6 +141,7 @@ static void _start(dt_app_preset_t *preset)
     dt_app_toast("Un préréglage est déjà en cours d’application");
     return;
   }
+  if(dt_app_paste_refuses()) return;
   GList *photos = dt_app_photos();
   if(!photos) return;
   _batch_t *batch = g_new0(_batch_t, 1);
@@ -152,6 +155,7 @@ static void _start(dt_app_preset_t *preset)
   g_free(text);
   dt_atomic_set_int(&_stop, FALSE);
   _running = batch;
+  dt_app_paste_hold("Attends la fin du préréglage");
   dt_job_t *job = dt_control_job_create(&_run, "app preset on photos");
   _batch_t **params = g_new(_batch_t *, 1);
   *params = batch;

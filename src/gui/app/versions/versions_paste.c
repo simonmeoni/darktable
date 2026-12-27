@@ -59,6 +59,13 @@ typedef struct _run_t
 static _run_t *_running = NULL;
 // steps that were undone or done again while a paste was stopping
 static GList *_waiting = NULL;
+// why nothing may be pasted now, NULL: nothing prevents it
+static const char *_held = NULL;
+
+void dt_app_paste_hold(const char *why)
+{
+  _held = why;
+}
 
 gboolean dt_app_paste_running(void)
 {
@@ -67,8 +74,8 @@ gboolean dt_app_paste_running(void)
 
 gboolean dt_app_paste_refuses(void)
 {
-  if(_running) dt_app_toast("Attends la fin du collage des réglages");
-  return _running != NULL;
+  if(_running || _held) dt_app_toast(_held ? _held : "Attends la fin du collage des réglages");
+  return _running != NULL || _held;
 }
 
 static void _photo_free(gpointer data)
@@ -290,9 +297,9 @@ static void _stop(gpointer data)
 void dt_app_paste_start(GList *photos,
                         const dt_app_copied_t *copied)
 {
-  if(_running)
+  if(_running || _held)
   {
-    dt_app_toast("Un collage est déjà en cours");
+    dt_app_toast(_held ? _held : "Un collage est déjà en cours");
     g_list_free(photos);
     return;
   }

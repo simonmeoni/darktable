@@ -221,6 +221,7 @@ typedef struct _found_t
   dt_masks_form_t *group, *form;
   dt_masks_point_group_t *member;
   _shape_t *shape;
+  gboolean closed; // not on screen: nothing is remembered of it
 } _found_t;
 
 static gboolean _find_any(dt_develop_t *dev,
@@ -339,11 +340,14 @@ static dt_app_correction_t *_read(const _found_t *f)
     dt_app_correction_free(c);
     return NULL;
   }
-  c->opacity = f->member->formid == _left_out ? _left_out_opacity : f->member->opacity;
+  c->opacity = !f->closed && f->member->formid == _left_out ? _left_out_opacity : f->member->opacity;
   c->source[0] = form->source[0];
   c->source[1] = form->source[1];
   c->disabled = f->shape->scale == SCALE_OFF;
   c->pass = f->pass;
+  c->asked_radius = c->radius;
+  c->asked_soft = c->soft;
+  if(f->closed) return c;
   const _memory_t *m = _remembered(c->id);
   const int chosen = _by_app(m, c);
   c->auto_source = chosen >= 0;
@@ -807,10 +811,9 @@ void dt_app_correction_free(dt_app_correction_t *c)
   g_free(c);
 }
 
-GList *dt_app_corrections_list(void)
+static GList *_list(dt_develop_t *dev,
+                    const gboolean closed)
 {
-  dt_develop_t *dev = _dev();
-  if(!dev) return NULL;
   // by id at once: one lookup per shape would walk all of them each time
   GHashTable *forms = g_hash_table_new(NULL, NULL);
   _lock(dev);
@@ -821,7 +824,7 @@ GList *dt_app_corrections_list(void)
   int pass = 0;
   for(GList *l = passes; l; l = g_list_next(l))
   {
-    _found_t f = { .module = l->data, .pass = ++pass, .group = _group(dev, l->data) };
+    _found_t f = { .module = l->data, .pass = ++pass, .group = _group(dev, l->data), .closed = closed };
     // usually both are in the same order
     int next = 0;
     for(GList *k = f.group ? f.group->points : NULL; k; k = g_list_next(k))
@@ -840,6 +843,17 @@ GList *dt_app_corrections_list(void)
   g_list_free(passes);
   g_hash_table_destroy(forms);
   return g_list_reverse(list);
+}
+
+GList *dt_app_corrections_list(void)
+{
+  dt_develop_t *dev = _dev();
+  return dev ? _list(dev, FALSE) : NULL;
+}
+
+GList *dt_app_corrections_list_closed(dt_develop_t *dev)
+{
+  return _list(dev, TRUE);
 }
 
 static void _free(gpointer data)
@@ -1059,6 +1073,42 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
   }
   _show(dev);
   dt_app_corrections_end();
+  return added;
+}
+
+int dt_app_corrections_add_closed(dt_develop_t *dev,
+                                  dt_app_correction_t *corrections,
+                                  const int count)
+{
+  _lock(dev);
+  GList *passes = _passes(dev);
+  dt_iop_module_t *last = passes ? g_list_last(passes)->data : NULL;
+  for(const GList *l = passes; l; l = g_list_next(l))
+  {
+    // as _turn_on()
+    dt_iop_module_t *module = l->data;
+    if(_group(dev, module) && !module->enabled)
+      dt_dev_add_masks_history_item_ext(dev, module, TRUE, TRUE);
+  }
+  int pass = g_list_length(passes), added = 0;
+  g_list_free(passes);
+  while(last && added < count)
+  {
+    if(_size_of(dev, last) >= PER_PASS)
+    {
+      last = dt_dev_module_duplicate(dev, last);
+      if(!last) break;
+      dt_iop_reload_defaults(last);
+      pass++;
+    }
+    for(int room = PER_PASS - _size_of(dev, last); room > 0 && added < count; room--, added++)
+    {
+      _add_one(dev, last, corrections + added);
+      corrections[added].pass = pass;
+    }
+    dt_dev_add_masks_history_item_ext(dev, last, TRUE, TRUE);
+  }
+  _unlock(dev);
   return added;
 }
 

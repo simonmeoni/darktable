@@ -34,6 +34,11 @@ gboolean dt_app_paste_running(void);
  *  may write it too: TRUE, and says so */
 gboolean dt_app_paste_refuses(void);
 
+/** another tool is writing photos of the grid: pastes, and what
+ *  dt_app_paste_refuses() is asked for, wait for its end. why is said to the
+ *  person, NULL: it is over. GUI thread. */
+void dt_app_paste_hold(const char *why);
+
 /** says that the last one was cut by the end of the app; once, at its start */
 void dt_app_paste_tell_interrupted(void);
 

@@ -140,6 +140,19 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
                            const int count,
                            const dt_app_sampler_t *sampler);
 
+/** adds them to a photo that is not on screen: dev belongs to the calling
+ *  thread and has no interface. Their sources are already found. Nothing is
+ *  shown, remembered nor recorded for an undo: the history is to be written by
+ *  the caller, unless fewer than count were added. */
+int dt_app_corrections_add_closed(struct dt_develop_t *dev,
+                                  dt_app_correction_t *corrections,
+                                  const int count);
+
+/** as dt_app_corrections_list(), for a photo that is not on screen: from any
+ *  thread. What is only remembered (asked_radius, auto_source, doubt) is not
+ *  known. */
+GList *dt_app_corrections_list_closed(struct dt_develop_t *dev);
+
 /** gives the correction of that id its new tool, points, radius, softness,
  *  opacity, source and state. What is as dt_app_correction_get() gives it
  *  stays to the byte in darktable's shape, even what c does not tell: the
