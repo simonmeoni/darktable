@@ -643,14 +643,16 @@ typedef struct _menu_row_t
 static gboolean _destroy_later(gpointer popover)
 {
   gtk_widget_destroy(popover);
+  g_object_unref(popover);
   return G_SOURCE_REMOVE;
 }
 
 static void _menu_closed(GtkWidget *popover,
                          gpointer data)
 {
-  // the row that was clicked is still running its handler
-  g_idle_add(_destroy_later, popover);
+  // the row that was clicked is still running its handler; what the menu hangs
+  // on may be gone, and the menu with it, before the idle call
+  g_idle_add(_destroy_later, g_object_ref(popover));
 }
 
 static void _menu_row_clicked(gpointer data)

@@ -18,6 +18,7 @@
 
 
 #include "gui/app/importer/importer_preset.h"
+#include "gui/app/prereglages/prereglages.h"
 #include "common/debug.h"
 #include "common/history.h"
 #include "common/history_snapshot.h"
@@ -276,15 +277,38 @@ static void _apply(const char *style,
   dt_image_cache_set_change_timestamp(imgid);
 }
 
+static gboolean _put_style(const dt_imgid_t imgid,
+                           gpointer data)
+{
+  _apply(data, imgid);
+  return TRUE;
+}
+
 void dt_app_preset_apply(dt_app_preset_run_t **run,
                          const char *style,
                          const dt_imgid_t imgid)
 {
-  if(!dt_styles_exists(style)) return;
+  if(g_str_has_prefix(style, DT_APP_PRESET_OWN))
+    dt_app_preset_apply_named(run, style + strlen(DT_APP_PRESET_OWN), imgid, NULL);
+  else if(dt_styles_exists(style))
+    dt_app_preset_apply_with(run, imgid, _put_style, (gpointer)style);
+}
+
+gboolean dt_app_preset_apply_with(dt_app_preset_run_t **run,
+                                  const dt_imgid_t imgid,
+                                  gboolean (*put)(const dt_imgid_t imgid,
+                                                  gpointer data),
+                                  gpointer data)
+{
   _photo_t *photo = g_new0(_photo_t, 1);
   photo->imgid = imgid;
   photo->before = _read_state(imgid);
-  _apply(style, imgid);
+  if(!put(imgid, data))
+  {
+    _clear_state(imgid, &photo->before);
+    g_free(photo);
+    return FALSE;
+  }
   photo->after = _read_state(imgid);
   _show(imgid);
 
@@ -310,6 +334,7 @@ void dt_app_preset_apply(dt_app_preset_run_t **run,
   g_mutex_lock(&(*run)->mutex);
   g_ptr_array_add((*run)->photos, photo);
   g_mutex_unlock(&(*run)->mutex);
+  return TRUE;
 }
 
 G_END_DECLS
