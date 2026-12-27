@@ -20,8 +20,12 @@
 #include "gui/app/selection/selection_hdr.h"
 #include "gui/app/app_shell.h"
 
+static gint _refused = 0; // the message of the last merge that failed
+
 guint dt_app_hdr_begin(void)
 {
+  dt_app_message_end(g_atomic_int_get(&_refused));
+  g_atomic_int_set(&_refused, 0);
   return dt_app_progress_start("Fusion HDR…", NULL, NULL);
 }
 
@@ -39,7 +43,7 @@ void dt_app_hdr_end(const guint id,
   char *text = name ? g_strdup_printf("Fusion HDR terminée : %s", name)
     : why ? g_strdup_printf("Fusion HDR impossible : %s", why) : NULL;
   if(name) dt_app_toast(text);
-  else if(why) dt_app_error(text, NULL, NULL, NULL);
+  else if(why) g_atomic_int_set(&_refused, dt_app_error(text, NULL, NULL, NULL));
   g_free(text);
 }
 

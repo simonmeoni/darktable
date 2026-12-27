@@ -61,6 +61,7 @@ def fails(app, check, what, folder, reason, before=None):
     log = app.send("log")
     text = merge(app)
     check("%s: said" % what, "Fusion HDR impossible : " + reason in text, text)
+    check.equal("%s: the message of the last one is gone" % what, text.count("HDR impossible"), 1)
     check("%s: not that it is done" % what, "terminée" not in text, text)
     # but for the sidecars, that darktable writes when it likes
     left = {k: v for k, v in files(folder).items() if not k.endswith(".xmp")}
