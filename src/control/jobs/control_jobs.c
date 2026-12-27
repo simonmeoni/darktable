@@ -738,7 +738,7 @@ static gboolean _control_merge_hdr_app_written(dt_control_merge_hdr_t *d,
 {
   GStatBuf st;
   if(g_stat(path, &st))
-    d->app_why = "impossible d’écrire dans le dossier des photos.";
+    d->app_why = "le dossier des photos refuse l’écriture.";
   else if((size_t)st.st_size < (size_t)d->wd * d->ht * sizeof(float))
   {
     g_unlink(path);

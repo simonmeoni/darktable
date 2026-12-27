@@ -88,7 +88,7 @@ def test_failures(app, check):
     folder = raws(app, "FERME")
     if not subprocess.run(["chattr", "+i", folder], capture_output=True).returncode:
         try:
-            fails(app, check, "the folder refuses", folder, "impossible d’écrire")
+            fails(app, check, "the folder refuses", folder, "le dossier des photos refuse l’écriture.")
         finally:
             subprocess.run(["chattr", "-i", folder])
 
