@@ -50,6 +50,7 @@
 #include "dtgtk/thumbtable.h"
 #include "gui/accelerators.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/export/export_job.h"
 #include "gui/gtk.h"
 
 #include "common/styles.h"
@@ -1342,6 +1343,8 @@ void dt_gui_gtk_quit()
 
 static void _quit_callback(dt_action_t *action)
 {
+  if(dt_app_shell_active() && !dt_app_export_may_quit()) return;
+
   if(darktable.develop && dt_view_get_current() == DT_VIEW_DARKROOM)
   {
     dt_dev_write_history(darktable.develop);

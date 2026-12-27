@@ -222,14 +222,13 @@ def test_an_album_comes_behind_an_open_menu(app, check):
 
 def test_quitting_too_early(app, check):
     close_messages(app)
-    app.send("export quit")
-    app.send("sleep 0.2")
     app.send("export album %d 0" % app.tout)
     while export(app)["done"] < 2:
         time.sleep(0.02)
-    app.send("export quit")
+    app.key("ctrl+q")
     app.send("sleep 0.3")
     app.capture("quitter")
+    check("Ctrl+Q asks", app.where("app-message-button"))
     check("the app is still there, and the export goes on", export(app)["running"] == 1)
     said = app.send("log")
     check("no message of darktable", not re.search("[a-z]", said), said)

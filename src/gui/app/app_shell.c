@@ -20,6 +20,7 @@
 #include "common/undo.h"
 #include "gui/app/app_commands.h"
 #include "gui/app/app_probe.h"
+#include "gui/app/export/export_job.h"
 #include "bauhaus/bauhaus.h"
 #include "common/collection.h"
 #include "common/image_cache.h"
@@ -662,7 +663,7 @@ gboolean dt_app_shell_key(GtkWidget *window,
   if(type == GDK_KEY_PRESS && dt_modifier_is(event->key.state, GDK_CONTROL_MASK)
      && gdk_keyval_to_lower(keyval) == GDK_KEY_q)
   {
-    dt_control_quit();
+    if(dt_app_export_may_quit()) dt_control_quit();
     return TRUE;
   }
   GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));

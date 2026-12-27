@@ -687,8 +687,6 @@ static void _probe(const char *argument,
   char **words = g_strsplit(argument, " ", -1);
   if(g_strv_length(words) == 3 && !strcmp(words[0], "album"))
     dt_app_export_album(atoi(words[1]), CLAMP(atoi(words[2]), 0, DT_APP_EXPORT_PRESETS - 1));
-  else if(!strcmp(argument, "quit"))
-    dt_app_export_may_quit();
   g_strfreev(words);
   g_string_append_c(answer, '{');
   dt_app_export_describe(answer);

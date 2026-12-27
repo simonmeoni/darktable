@@ -126,10 +126,22 @@ class App:
             raise RuntimeError("the app did not open its probe in 60 s")
         os.set_blocking(self.probe.fileno(), True)
         self.send("ready")
-        self.window = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()[-1]
+        self.window = self._main_window()
         self.xdotool("windowfocus", self.window)
         # away from everything
         self.move(self.size()[0] // 2, 3)
+
+    def _main_window(self):
+        # the window of the start may still be there: it is small, and closes
+        def area(window):
+            try:
+                g = self.xdotool("getwindowgeometry", "--shell", window)
+            except subprocess.CalledProcessError:
+                return 0
+            g = dict(l.split("=") for l in g.split())
+            return int(g["WIDTH"]) * int(g["HEIGHT"])
+        return max(self.xdotool("search", "--onlyvisible", "--class", "darktable").split(),
+                   key=area)
 
     def _read(self, process, answers):
         # not self.answers: the end of a run must not be read as that of the next
