@@ -509,6 +509,8 @@ gboolean dt_app_shell_escape(void)
 
 /* ---- what darktable tells ---- */
 
+static dt_imgid_t _opened = NO_IMGID;
+
 static void _view_changed(gpointer instance,
                           dt_view_t *old_view,
                           dt_view_t *new_view,
@@ -517,6 +519,7 @@ static void _view_changed(gpointer instance,
   // the modules are gone with the photo view: this one would be drawn at the
   // next visit, and crash, before the photo is computed (views/darkroom.c)
   if(darktable.develop && dt_app_view() == DT_APP_GRID) darktable.develop->cropping.exposer = NULL;
+  if(dt_app_view() == DT_APP_GRID) _opened = NO_IMGID;
   if(dt_app_shell_active() && dt_app_view() == DT_APP_GRID) dt_app_grid_restore();
   _make_room();
   dt_app_photo_changed();
@@ -525,6 +528,11 @@ static void _view_changed(gpointer instance,
 static void _image_changed(gpointer instance,
                            gpointer data)
 {
+  // darktable also says so when only the size of the photo changed, by a crop
+  // for instance (common/image.c, dt_image_update_final_size())
+  const dt_imgid_t imgid = darktable.develop->image_storage.id;
+  if(imgid == _opened) return;
+  _opened = imgid;
   // the modules of the photo are not the same ones any more
   _switch_live(&_s.live, NULL);
   // darktable records the settings it gives to a photo it opens as a step:
@@ -646,6 +654,8 @@ gboolean dt_app_shell_key(GtkWidget *window,
     *result = FALSE;
     return TRUE;
   }
+
+  if(dt_app_command_wait(event)) return TRUE;
 
   guint keyval = 0;
   gdk_event_get_keyval(event, &keyval);
@@ -771,7 +781,9 @@ static void _handle_leave(GtkEventControllerMotion *controller,
 static void _shown(GtkWidget *widget,
                    gpointer data)
 {
-  if(dt_app_shell_active()) dt_ui_restore_panels(darktable.gui->ui);
+  // the first view may come after the window: it restores them itself
+  if(dt_app_shell_active() && dt_view_manager_get_current_view(darktable.view_manager))
+    dt_ui_restore_panels(darktable.gui->ui);
   _update(NULL);
 }
 

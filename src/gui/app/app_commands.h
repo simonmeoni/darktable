@@ -28,6 +28,10 @@ G_BEGIN_DECLS
 void dt_app_command_register(const dt_app_key_t *keys,
                              const char *tool);
 
+/** answers TRUE when a command is still at work: the key is kept, and comes
+ *  again once it is over */
+gboolean dt_app_command_wait(const GdkEvent *event);
+
 /** answers TRUE when the event belongs to a command */
 gboolean dt_app_command_key(const GdkEventKey *event);
 
