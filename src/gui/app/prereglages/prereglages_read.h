@@ -62,7 +62,8 @@ typedef enum dt_app_lr_error_t
   DT_APP_LR_ENCODING,
   DT_APP_LR_DAMAGED,
   DT_APP_LR_FORBIDDEN,  // it holds what such a file never does: entities, code
-  DT_APP_LR_NO_SETTINGS // a good file, of something else
+  DT_APP_LR_NO_SETTINGS, // a good file, of something else
+  DT_APP_LR_NOT_WRITTEN  // our copy of it could not be made
 } dt_app_lr_error_t;
 
 /** a preset: 4 MB at most */

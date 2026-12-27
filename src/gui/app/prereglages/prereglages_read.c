@@ -871,6 +871,7 @@ const char *dt_app_lr_error_text(const dt_app_lr_error_t error)
     case DT_APP_LR_ENCODING:    return "texte illisible";
     case DT_APP_LR_FORBIDDEN:   return "contenu interdit dans un preset";
     case DT_APP_LR_NO_SETTINGS: return "aucun réglage dedans";
+    case DT_APP_LR_NOT_WRITTEN: return "copie impossible, le disque est peut-être plein";
     default:                    return "fichier illisible";
   }
 }
