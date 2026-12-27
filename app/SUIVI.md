@@ -121,6 +121,7 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 
 ## Décisions et blocages
 
+- DMG : à la demande de l'utilisateur (27 décembre 2026), « DMG Mac » ne tourne que sur un tag `app-v…`, et le lien est envoyé pour la version finale. Les lots 3, 5 et suivants sont donc validés sous Linux ; ce qui est propre au Mac reste à prouver sur le tag, avant d'envoyer le lien.
 - Outil Retouche : l'utilisateur demande de suivre strictement le dessin de Lightroom (27 décembre 2026). Cette demande passe avant `DESIGN.md` et la maquette pour cet outil : une seule série de curseurs, repères fins et vides au milieu, cachés quand le pointeur quitte la photo, aucune trace peinte sur le résultat, `Option` + clic pour supprimer.
 - L'essai de l'utilisateur sur un TIFF portait sur l'ancien module de darktable, réglé sur une seule couche d'ondelettes : il ne corrigeait presque rien. Le nouvel outil enlève les poussières sur des TIFF simulés de 8, 16 et 32 bits, gris ou avec couche alpha.
 - Curseur Contraste : l'utilisateur garde la version actuelle, faite avec `colorbalancergb`, plutôt que `sigmoid` cité dans `TECHNIQUE.md` (27 décembre 2026, sur images de comparaison).

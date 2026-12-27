@@ -1,13 +1,10 @@
 name: DMG Mac
 
+# only a release: the Mac runners are scarce, the lots are checked on Linux
 on:
   push:
-    branches:
-      - 'app/**'
-    paths-ignore:
-      - 'app/**'
-      - '**.md'
-  workflow_dispatch:
+    tags:
+      - 'app-v*'
 
 permissions:
   contents: read
