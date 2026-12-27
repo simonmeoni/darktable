@@ -33,6 +33,12 @@
   border-color: @app_white;
 }
 
+#app .app-albums entry selection
+{
+  background-color: @app_text;
+  color: @app_on_active;
+}
+
 #app .app-albums-selection
 {
   margin-top: 4px;

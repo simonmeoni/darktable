@@ -49,6 +49,7 @@ static struct
 #define NEW G_MAXUINT
 
 static void _refresh_later(void);
+static gboolean _refresh(gpointer data);
 
 /* ---- what is done, and said ---- */
 
@@ -213,12 +214,25 @@ static void _export_sheet(gpointer data)
   dt_app_export_open_album(GPOINTER_TO_UINT(data));
 }
 
+static gboolean _open_menu(gpointer data);
+
 static void _menu(GtkWidget *widget,
                   const int x,
                   const int y,
                   gpointer data)
 {
   const guint id = GPOINTER_TO_UINT(data);
+  if(_a.editing)
+  {
+    // the menu takes the keyboard, that is the end of the typing: the rows are
+    // built again, and the menu would go with this one
+    _use_name(TRUE);
+    if(_a.refresh_id) g_source_remove(_a.refresh_id);
+    _refresh(NULL);
+    // once the new rows have their place
+    g_idle_add(_open_menu, data);
+    return;
+  }
   dt_app_album_t *album = dt_app_album_get(id);
   if(!album) return;
   dt_app_menu_t *menu = dt_app_menu_new(dt_app_album_title(album->tag));
@@ -239,10 +253,38 @@ static void _menu(GtkWidget *widget,
   dt_app_menu_popup(menu, widget, x, y);
 }
 
-static void _dots(gpointer data)
+static gboolean _open_menu(gpointer data)
 {
   GtkWidget *button = g_hash_table_lookup(_a.rows, data);
   if(button) _menu(button, gtk_widget_get_allocated_width(button), 0, data);
+  return G_SOURCE_REMOVE;
+}
+
+static void _dots(gpointer data)
+{
+  _open_menu(data);
+}
+
+// not while a menu is open: it would cover its title
+static gboolean _tooltip(GtkWidget *widget,
+                         const int x,
+                         const int y,
+                         const gboolean keyboard,
+                         GtkTooltip *tooltip,
+                         gpointer text)
+{
+  if(gtk_grab_get_current()) return FALSE;
+  gtk_tooltip_set_text(tooltip, text);
+  return TRUE;
+}
+
+static void _set_tooltip(GtkWidget *widget,
+                         const char *text)
+{
+  gtk_widget_set_tooltip_text(widget, NULL);
+  gtk_widget_set_has_tooltip(widget, TRUE);
+  g_signal_connect_data(widget, "query-tooltip", G_CALLBACK(_tooltip), g_strdup(text),
+                        (GClosureNotify)g_free, 0);
 }
 
 /* ---- rows ---- */
@@ -313,8 +355,8 @@ static GtkWidget *_row_new(const dt_app_album_t *album)
   char *name = g_strdup_printf("app-album-%u", album->id);
   gtk_widget_set_name(button, name);
   g_free(name);
-  // only for a name that is cut: the tooltip would cover the menu
-  if(g_utf8_strlen(title, -1) > 13) gtk_widget_set_tooltip_text(button, title);
+  // only for a name that is cut
+  if(g_utf8_strlen(title, -1) > 13) _set_tooltip(button, title);
   atk_object_set_name(gtk_widget_get_accessible(button), title);
 
   GtkWidget *label = gtk_label_new(title);
@@ -339,6 +381,7 @@ static GtkWidget *_row_new(const dt_app_album_t *album)
   g_signal_connect(button, "drag-data-received", G_CALLBACK(_dropped), id);
 
   GtkWidget *dots = dt_app_icon_button_new(DT_APP_ICON_DOTS, "Exporter, renommer…", _dots, id);
+  _set_tooltip(dots, "Exporter, renommer…");
   char *actions = g_strdup_printf("Actions pour l’album %s", title);
   atk_object_set_name(gtk_widget_get_accessible(dots), actions);
   g_free(actions);
