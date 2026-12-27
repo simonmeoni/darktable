@@ -20,7 +20,7 @@ import zlib
 import app as gui
 
 sys.path.insert(0, gui.HERE)
-from test_lot8_albums import pick, rows  # noqa: E402
+from test_lot8_albums import pick, rows, take_keyboard  # noqa: E402
 from test_lot8_export import choose, fill, preset, text  # noqa: E402
 from test_lot8_pixels import cli, pixels  # noqa: E402
 
@@ -187,6 +187,7 @@ def button(app, wanted, timeout=20):
 
 
 def open_print(app):
+    take_keyboard(app)
     app.click_on("app-export")
     sheet(app, "exporter")
     button(app, "Imprimer…")

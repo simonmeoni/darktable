@@ -187,6 +187,39 @@ def test_a_menu_ends_the_typing(app, check):
     app.key("Escape")
 
 
+def test_an_album_comes_behind_an_open_menu(app, check):
+    """the rows are built again only once the menu is closed"""
+    card = app.home + "/carte"
+    os.mkdir(card)
+    for i in range(60):
+        gui._png(card + "/IMG_%02d.png" % i, 900, 600, 30 + i)
+    app.send("sheet importer")
+    app.send("importer source " + card)
+    app.wait(lambda s: s["tools"]["importer"]["chosen"] == 60)
+    on_screen(app, "app-import-album")
+    for _ in range(5):
+        app.click_on("app-import-album")
+        app.key("ctrl+a")
+        app.xdotool("type", "--delay", "30", "Bord de mer")
+        app.send("sleep 0.3")
+        if app.send("text app-import-album").strip() == "Bord de mer":
+            break
+    check.equal("the name of the new album", app.send("text app-import-album").strip(), "Bord de mer")
+    app.click_on("app-import-go")
+    app.send("sheet -")
+    app.click_on("app-album-menu-%d" % app.mer)
+    check("the menu is open", on_screen(app, "app-menu"))
+    check("the album comes", "albums|Bord de mer" in tags(until(app, lambda a: "albums|Bord de mer" in tags(a))))
+    app.wait(lambda s: s["tools"]["importer"]["phase"] not in ("copying", "running"))
+    app.send("sleep 1")
+    app.screenshot("menu-et-import")
+    check("the menu is still there", app.where("app-menu"))
+    app.key("Escape")
+    on_screen(app, "app-menu", False)
+    new_id = album(albums(app), "Bord de mer")["id"]
+    check("then the list has it", on_screen(app, "app-album-%d" % new_id))
+
+
 def test_quitting_too_early(app, check):
     close_messages(app)
     app.send("export quit")

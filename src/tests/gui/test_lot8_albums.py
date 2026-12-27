@@ -117,9 +117,26 @@ def drag(app, a, b):
     app.send("sleep 0.4")
 
 
+def take_keyboard(app):
+    """after a restart app.window may be a window of the start, gone since: the
+    arrows then stay on the first row of a menu"""
+    end = time.time() + 10
+    while time.time() < end:
+        windows = app.xdotool("search", "--onlyvisible", "--class", "darktable").split()
+        if windows:
+            # the main one is made first
+            app.window = min(windows, key=int)
+            app.xdotool("windowfocus", app.window)
+            if app.xdotool("getwindowfocus").strip() == app.window:
+                return
+        time.sleep(0.05)
+    raise AssertionError("the window does not take the keyboard")
+
+
 def menu_row(app, album_id, row, button=3):
     """right click on an album, then a row of its menu by the keyboard"""
     app.click_on("app-album-%d" % album_id, button)
+    take_keyboard(app)
     time.sleep(0.4)
     app.xdotool("key", *["Tab"] * 0 + ["Down"] * row + ["Return"])
     app.send("sleep 0.3")

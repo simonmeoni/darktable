@@ -555,9 +555,24 @@ static gboolean _all_shown(void)
   return all;
 }
 
+static gboolean _menu_is_open(void)
+{
+  GtkWidget *grab = gtk_grab_get_current();
+  GtkWidget *popover = grab ? gtk_widget_get_ancestor(grab, GTK_TYPE_POPOVER) : NULL;
+  GtkWidget *row = popover ? gtk_popover_get_relative_to(GTK_POPOVER(popover)) : NULL;
+  return row && _a.list && gtk_widget_is_ancestor(row, _a.list);
+}
+
 static gboolean _refresh(gpointer data)
 {
   _a.refresh_id = 0;
+  // a menu goes with its row when the rows are built again
+  if(_menu_is_open())
+  {
+    // after the idle that destroys a closed menu: its row must outlive it
+    _a.refresh_id = g_timeout_add_full(G_PRIORITY_LOW, 100, _refresh, NULL, NULL);
+    return G_SOURCE_REMOVE;
+  }
   if(!dt_app_shell_active()) return G_SOURCE_REMOVE;
   dt_app_album_follow();
   _attach_to_selection();
