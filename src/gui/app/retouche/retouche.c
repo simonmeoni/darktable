@@ -29,6 +29,12 @@
 
 #define SOFTNESS_MAX ((int)(100.0f * DT_APP_CORRECTION_SOFT_MAX + 0.5f))
 #define STROKE_MAX 160 // points of a stroke, once thinned
+#define ERASE_SOFT 0.35f
+// a mark never gets smaller: what it is about would be hidden under its line
+#define RING 6.5f
+#define NEAR 60.0f
+// smaller than that the brush is a cross
+#define BRUSH_SEEN 3.0f
 
 typedef enum _gesture_t
 {
@@ -38,6 +44,7 @@ typedef enum _gesture_t
   _MOVE,   // the correction
   _SOURCE, // where it is copied from
   _SLIDER, // of the chosen correction
+  _REMOVE, // Option: those of a rectangle
 } _gesture_t;
 
 typedef struct _seen_t
@@ -48,8 +55,8 @@ typedef struct _seen_t
 static struct
 {
   // the panel
-  GtkWidget *tiles, *size, *soft, *reveal, *threshold, *card, *card_title, *doubt;
-  GtkWidget *chosen_size, *chosen_soft, *chosen_opacity, *help;
+  GtkWidget *tiles, *size, *soft, *opacity, *reveal, *threshold;
+  GtkWidget *place, *help, *row, *doubt, *reset, *elsewhere, *elsewhere_text;
   GSList *sections;
 
   dt_app_correction_tool_t tool;
@@ -57,6 +64,10 @@ static struct
   GList *corrections; // as they are in the history
   dt_mask_id_t chosen;
   gboolean marks_hidden, without;
+  float brush[3];           // size, softness, opacity: the sliders show those of
+                            // the chosen correction while there is one
+  gboolean away;            // the pointer is not over the photo
+  gboolean fresh;           // nor did it move since a correction was made
 
   // the gesture under way
   _gesture_t gesture;
@@ -66,6 +77,7 @@ static struct
   guint loading;            // looks when the photo is there
   dt_app_correction_t *live;// the chosen one, as the gesture makes it
   float from[2];            // u, v where the gesture began
+  float to[2];              // x, y where the rectangle ends
   float start[4];           // its first point and its source, then
   double pressed_x, pressed_y;
   gboolean moving, pending, grown;
@@ -75,9 +87,7 @@ static struct
   // the sweep
   int step;
   GArray *seen;
-} _r = { .tool = DT_APP_HEAL };
-
-static const char *const _tool_names[] = { "Effacer", "Corriger", "Cloner", "Réglé dans darktable" };
+} _r = { .tool = DT_APP_HEAL, .brush = { 30.0f, 35.0f, 100.0f } };
 
 /* ---- what is chosen ---- */
 
@@ -95,37 +105,37 @@ static const dt_app_correction_t *_chosen(void)
   return _r.live ? _r.live : _find(_r.chosen);
 }
 
-static void _show_card(void)
+static void _show_panel(void)
 {
-  if(!_r.card) return;
+  if(!_r.tiles) return;
   const dt_app_correction_t *c = _chosen();
-  gtk_widget_set_visible(_r.card, c != NULL);
-  gtk_widget_set_visible(_r.help, c == NULL);
-  if(c)
+  if(_r.gesture != _SLIDER)
   {
-    gchar *title = g_strdup_printf("%s : correction choisie", _tool_names[c->tool]);
-    gtk_label_set_text(GTK_LABEL(_r.card_title), title);
-    g_free(title);
-    const gboolean ours = c->tool != DT_APP_OTHER;
-    gtk_widget_set_visible(_r.chosen_size, ours);
-    gtk_widget_set_visible(_r.chosen_soft, ours);
-    gtk_widget_set_visible(_r.doubt, c->doubt);
-    if(_r.gesture != _SLIDER)
-    {
-      dt_app_slider_set(_r.chosen_size, dt_app_brush_size(c->radius));
-      dt_app_slider_set(_r.chosen_soft, 100.0f * c->soft);
-      dt_app_slider_set(_r.chosen_opacity, 100.0f * c->opacity);
-    }
-    return;
+    dt_app_slider_set(_r.size, c ? dt_app_brush_size(c->radius) : _r.brush[0]);
+    dt_app_slider_set(_r.soft, c ? 100.0f * c->soft : _r.brush[1]);
+    dt_app_slider_set(_r.opacity, c ? 100.0f * c->opacity : _r.brush[2]);
   }
+  const dt_app_correction_tool_t tool = c ? c->tool : _r.tool;
+  gtk_widget_set_visible(_r.size, tool != DT_APP_OTHER);
+  gtk_widget_set_visible(_r.soft, tool == DT_APP_HEAL || tool == DT_APP_CLONE);
+  // one place for both: nothing under it moves
+  gtk_stack_set_visible_child(GTK_STACK(_r.place), c ? _r.row : _r.help);
+  gtk_widget_set_opacity(_r.doubt, c && c->doubt ? 1.0 : 0.0);
 
   int passes = 0;
   const int count = dt_app_corrections_count(&passes);
   gchar *text = !count ? g_strdup("Clique un défaut, ou peins par-dessus.")
-    : passes > 1 ? g_strdup_printf("%d taches, %d passes. Clique un point pour la reprendre.", count, passes)
-    : g_strdup_printf("%d correction%s. Clique un point pour la reprendre.", count,
-                      count > 1 ? "s" : "");
+    : passes > 1 ? g_strdup_printf("%d taches, %d passes", count, passes)
+    : g_strdup_printf("%d correction%s", count, count > 1 ? "s" : "");
   gtk_label_set_text(GTK_LABEL(_r.help), text);
+  g_free(text);
+  gtk_widget_set_visible(_r.reset, count > 0);
+
+  const int elsewhere = dt_app_corrections_elsewhere();
+  gtk_widget_set_visible(_r.elsewhere, elsewhere > 0);
+  text = g_strdup_printf(elsewhere > 1 ? "%d retouches faites dans darktable"
+                         : "%d retouche faite dans darktable", elsewhere);
+  gtk_label_set_text(GTK_LABEL(_r.elsewhere_text), text);
   g_free(text);
 }
 
@@ -141,7 +151,7 @@ static void _reload(void)
     _r.tool = c->tool;
     if(_r.tiles) dt_app_choice_set(_r.tiles, c->tool);
   }
-  _show_card();
+  _show_panel();
   dt_app_canvas_redraw();
 }
 
@@ -228,12 +238,13 @@ static void _changed(void)
 
 static float _radius(void)
 {
-  return dt_app_brush_radius(dt_app_slider_get(_r.size));
+  return dt_app_brush_radius(_r.brush[0]);
 }
 
 static float _softness(void)
 {
-  return dt_app_slider_get(_r.soft) / 100.0f;
+  // it has no slider for it
+  return _r.tool == DT_APP_ERASE ? ERASE_SOFT : _r.brush[1] / 100.0f;
 }
 
 static void _tool_chosen(const int index,
@@ -250,35 +261,37 @@ static void _tool_chosen(const int index,
     dt_app_correction_free(changed);
     _reload();
   }
+  _show_panel();
   dt_app_canvas_redraw();
 }
 
-static void _brush_changed(GtkWidget *slider,
-                           gpointer data)
+// the chosen correction, else the brush
+static void _slid(GtkWidget *slider,
+                  gpointer data)
 {
-  dt_app_canvas_redraw();
-}
-
-static void _chosen_changed(GtkWidget *slider,
-                            gpointer data)
-{
-  if(!_begin(_SLIDER)) return;
+  const float value = dt_app_slider_get(slider);
+  if(!_begin(_SLIDER))
+  {
+    _r.brush[slider == _r.size ? 0 : slider == _r.soft ? 1 : 2] = value;
+    dt_app_canvas_redraw();
+    return;
+  }
   dt_app_correction_t *c = _r.live;
-  if(slider == _r.chosen_opacity)
-    c->opacity = dt_app_slider_get(slider) / 100.0f;
-  else if(slider == _r.chosen_soft)
-    c->soft = dt_app_slider_get(slider) / 100.0f;
+  if(slider == _r.opacity)
+    c->opacity = value / 100.0f;
+  else if(slider == _r.soft)
+    c->soft = value / 100.0f;
   else
   {
-    const float radius = dt_app_brush_radius(dt_app_slider_get(slider));
+    const float radius = dt_app_brush_radius(value);
     _r.grown = _r.grown || radius > c->radius;
     c->radius = radius;
   }
   _changed();
 }
 
-static void _chosen_committed(GtkWidget *slider,
-                              gpointer data)
+static void _slid_end(GtkWidget *slider,
+                      gpointer data)
 {
   _finish();
 }
@@ -334,6 +347,21 @@ static void _remove_clicked(gpointer data)
   _remove();
 }
 
+static void _reset_clicked(gpointer data)
+{
+  _finish();
+  _r.chosen = NO_MASKID;
+  dt_app_corrections_remove_all(FALSE);
+  _reload();
+}
+
+static void _elsewhere_clicked(gpointer data)
+{
+  _finish();
+  dt_app_corrections_remove_all(TRUE);
+  _reload();
+}
+
 static GtkWidget *_slider(const char *name,
                           const char *label,
                           const double min,
@@ -358,56 +386,56 @@ static GtkWidget *_build(void)
   };
   _r.tiles = dt_app_tiles_new(tiles, G_N_ELEMENTS(tiles), _r.tool, _tool_chosen, NULL);
   gtk_widget_set_name(_r.tiles, "app-retouche-tiles");
-  _r.size = _slider("app-retouche-size", "Taille du pinceau", 1, DT_APP_BRUSH_MAX, 30, NULL,
-                    G_CALLBACK(_brush_changed));
-  _r.soft = _slider("app-retouche-soft", "Douceur du bord", 0, SOFTNESS_MAX, 35, NULL,
-                    G_CALLBACK(_brush_changed));
+  _r.size = _slider("app-retouche-size", "Taille", 1, DT_APP_BRUSH_MAX, _r.brush[0], NULL,
+                    G_CALLBACK(_slid));
+  _r.soft = _slider("app-retouche-soft", "Douceur du bord", 0, SOFTNESS_MAX, _r.brush[1], NULL,
+                    G_CALLBACK(_slid));
+  _r.opacity = _slider("app-retouche-opacity", "Opacité", 0, 100, _r.brush[2], NULL,
+                       G_CALLBACK(_slid));
+  GtkWidget *sliders[] = { _r.size, _r.soft, _r.opacity };
+  for(int i = 0; i < G_N_ELEMENTS(sliders); i++)
+    g_signal_connect(G_OBJECT(sliders[i]), "value-committed", G_CALLBACK(_slid_end), NULL);
   _r.reveal = dt_app_check_new("Visualiser les taches", FALSE, _reveal_toggled, NULL);
   gtk_widget_set_name(_r.reveal, "app-retouche-reveal");
   _r.threshold = _slider("app-retouche-threshold", "Seuil", 1, 25, 5, NULL,
                          G_CALLBACK(_threshold_changed));
 
-  _r.card = dt_app_card_new();
-  gtk_widget_set_name(_r.card, "app-retouche-card");
-  dt_app_card_set_hot(_r.card, TRUE);
-  gtk_box_set_spacing(GTK_BOX(_r.card), 8);
-  _r.card_title = dt_app_text_new("", DT_APP_TEXT_NORMAL);
-  gtk_widget_set_name(_r.card_title, "app-retouche-card-title");
-  _r.doubt = dt_app_text_new("À vérifier", DT_APP_TEXT_ATTENTION);
-  _r.chosen_size = _slider("app-retouche-chosen-size", "Taille", 1, DT_APP_BRUSH_MAX, 30, NULL,
-                           G_CALLBACK(_chosen_changed));
-  _r.chosen_soft = _slider("app-retouche-chosen-soft", "Douceur du bord", 0, SOFTNESS_MAX, 35,
-                           NULL, G_CALLBACK(_chosen_changed));
-  _r.chosen_opacity = _slider("app-retouche-chosen-opacity", "Opacité", 0, 100, 100, NULL,
-                              G_CALLBACK(_chosen_changed));
-  GtkWidget *sliders[] = { _r.chosen_size, _r.chosen_soft, _r.chosen_opacity };
-  for(int i = 0; i < G_N_ELEMENTS(sliders); i++)
-    g_signal_connect(G_OBJECT(sliders[i]), "value-committed", G_CALLBACK(_chosen_committed), NULL);
   GtkWidget *other = dt_app_button_new("Autre source", _other_source_clicked, NULL);
   gtk_widget_set_name(other, "app-retouche-other");
   GtkWidget *remove = dt_app_button_new("Supprimer", _remove_clicked, NULL);
   gtk_widget_set_name(remove, "app-retouche-remove");
-  dt_gui_box_add(_r.card, _r.card_title, _r.doubt, _r.chosen_size, _r.chosen_soft,
-                 _r.chosen_opacity, dt_app_row_new(other, remove, NULL),
-                 dt_app_text_new("Glisse le rond blanc pour changer la source. "
-                                 "Garde V enfoncé pour voir sans.", DT_APP_TEXT_MUTED));
-
+  _r.doubt = dt_app_text_new("À vérifier", DT_APP_TEXT_MUTED);
+  gtk_widget_set_name(_r.doubt, "app-retouche-doubt");
+  gtk_label_set_line_wrap(GTK_LABEL(_r.doubt), FALSE);
+  _r.row = dt_app_row_new(other, remove, _r.doubt, NULL);
   _r.help = dt_app_text_new("", DT_APP_TEXT_MUTED);
   gtk_widget_set_name(_r.help, "app-retouche-help");
+  _r.place = gtk_stack_new();
+  gtk_container_add(GTK_CONTAINER(_r.place), _r.help);
+  gtk_container_add(GTK_CONTAINER(_r.place), _r.row);
+
+  _r.reset = dt_app_button_new("Tout réinitialiser", _reset_clicked, NULL);
+  gtk_widget_set_name(_r.reset, "app-retouche-reset");
+  _r.elsewhere_text = dt_app_text_new("", DT_APP_TEXT_MUTED);
+  gtk_widget_set_name(_r.elsewhere_text, "app-retouche-elsewhere");
+  GtkWidget *elsewhere_remove = dt_app_button_new("Supprimer", _elsewhere_clicked, NULL);
+  gtk_widget_set_name(elsewhere_remove, "app-retouche-elsewhere-remove");
+  _r.elsewhere = dt_app_row_new(_r.elsewhere_text, elsewhere_remove, NULL);
 
   GtkWidget *pad = dt_app_pad_new();
   dt_gui_add_class(pad, "app-retouche");
-  dt_gui_box_add(pad, _r.tiles, _r.size, _r.soft, _r.reveal, _r.threshold, _r.card, _r.help);
+  dt_gui_box_add(pad, _r.tiles, _r.size, _r.soft, _r.opacity, _r.reveal, _r.threshold, _r.place,
+                 _r.reset, _r.elsewhere);
   GtkWidget *panel = dt_gui_vbox(pad);
   for(const GSList *l = _r.sections; l; l = g_slist_next(l))
     dt_gui_box_add(panel, ((GtkWidget *(*)(void))l->data)());
   gtk_widget_show_all(panel);
 
-  // shown by _show_card() and _set_reveal() only
-  GtkWidget *alone[] = { _r.card, _r.help, _r.threshold, _r.doubt, _r.chosen_size, _r.chosen_soft };
+  // shown by _show_panel() and _set_reveal() only
+  GtkWidget *alone[] = { _r.threshold, _r.size, _r.soft, _r.reset, _r.elsewhere };
   for(int i = 0; i < G_N_ELEMENTS(alone); i++) gtk_widget_set_no_show_all(alone[i], TRUE);
   gtk_widget_set_visible(_r.threshold, FALSE);
-  _show_card();
+  _show_panel();
   return panel;
 }
 
@@ -462,28 +490,44 @@ static float _length(const float *at,
   return dt_app_length_to_view(at[0], at[1], length);
 }
 
+// the marks are only there for the pointer: they never cover the photo when it
+// is only looked at
+static gboolean _marks_shown(const dt_app_pointer_t *p)
+{
+  return !_r.marks_hidden && !_r.without && !_r.away && p && p->on_photo;
+}
+
+// how far the pointer is from the chosen correction, or from its source
+static float _from_chosen(const dt_app_pointer_t *p,
+                          _part_t *part)
+{
+  const dt_app_correction_t *c = _chosen();
+  float *here = c ? _on_screen(c, FALSE) : NULL, *there = c ? _on_screen(c, TRUE) : NULL;
+  float best = FLT_MAX;
+  if(here && there)
+  {
+    const float radius = MAX(9.0f, _length(c->points, dt_app_correction_edge(c)));
+    const float to_here = _distance(here, c->count, p->x, p->y);
+    const float to_there = _distance(there, c->count, p->x, p->y);
+    best = MAX(0.0f, MIN(to_here, to_there) - radius);
+    if(part) *part = to_there < to_here ? _ON_SOURCE : _ON_CORRECTION;
+  }
+  g_free(here);
+  g_free(there);
+  return best;
+}
+
 // what a press at that place takes; id is the correction
 static _part_t _part_at(const dt_app_pointer_t *p,
                         dt_mask_id_t *id)
 {
   *id = NO_MASKID;
-  if(_r.marks_hidden) return _NOTHING;
-  const dt_app_correction_t *c = _chosen();
-  if(c)
+  if(!_marks_shown(p)) return _NOTHING;
+  _part_t part = _NOTHING;
+  if(_from_chosen(p, &part) == 0.0f)
   {
-    *id = c->id;
-    float *here = _on_screen(c, FALSE), *there = _on_screen(c, TRUE);
-    _part_t part = _NOTHING;
-    if(here && there)
-    {
-      const float radius = MAX(9.0f, _length(c->points, dt_app_correction_edge(c)));
-      const float to_here = _distance(here, c->count, p->x, p->y);
-      const float to_there = _distance(there, c->count, p->x, p->y);
-      if(MIN(to_here, to_there) <= radius) part = to_there < to_here ? _ON_SOURCE : _ON_CORRECTION;
-    }
-    g_free(here);
-    g_free(there);
-    if(part) return part;
+    *id = _chosen()->id;
+    return part;
   }
 
   const int count = g_list_length(_r.corrections);
@@ -575,6 +619,17 @@ static gboolean _pressed(const dt_app_pointer_t *p)
   _r.from[0] = p->u;
   _r.from[1] = p->v;
   _r.moving = FALSE;
+  _r.fresh = FALSE;
+
+  if(p->alt)
+  {
+    // what is not seen is not removed
+    if(!_marks_shown(p)) return p->on_photo;
+    _r.gesture = _REMOVE;
+    _r.to[0] = p->x;
+    _r.to[1] = p->y;
+    return TRUE;
+  }
 
   dt_mask_id_t id;
   const _part_t part = _part_at(p, &id);
@@ -597,8 +652,10 @@ static gboolean _pressed(const dt_app_pointer_t *p)
 
 static gboolean _moved(const dt_app_pointer_t *p)
 {
+  _r.away = FALSE;
   if(!p->button)
   {
+    if(_r.fresh && hypot(p->x - _r.pressed_x, p->y - _r.pressed_y) > 4.0) _r.fresh = FALSE;
     // the circles of the brush follow the pointer
     dt_app_canvas_redraw();
     return FALSE;
@@ -614,6 +671,12 @@ static gboolean _moved(const dt_app_pointer_t *p)
   if(_r.gesture == _PAINT)
   {
     _add_stroke_point(p);
+    dt_app_canvas_redraw();
+  }
+  else if(_r.gesture == _REMOVE)
+  {
+    _r.to[0] = p->x;
+    _r.to[1] = p->y;
     dt_app_canvas_redraw();
   }
   else if((_r.gesture == _MOVE || _r.gesture == _SOURCE) && _r.live)
@@ -649,7 +712,7 @@ static dt_app_correction_t *_painted(void)
   c->tool = _r.tool;
   c->radius = _radius();
   c->soft = _softness();
-  c->opacity = 1.0f;
+  c->opacity = _r.brush[2] / 100.0f;
   c->auto_source = TRUE;
   c->points = g_new(float, 2 * (STROKE_MAX + 2));
   memcpy(c->points, _r.stroke->data, 2 * sizeof(float));
@@ -703,15 +766,51 @@ static void _painted_end(void)
   dt_app_correction_t *c = _painted();
   g_array_set_size(_r.stroke, 0);
   if(dt_app_corrections_add(c, 1, NULL))
+  {
     dt_app_retouche_select(c->id);
+    _r.fresh = TRUE;
+  }
   else
     dt_app_error("La retouche n’a pas abouti", NULL, NULL, NULL);
   dt_app_correction_free(c);
 }
 
+static void _removed(const dt_app_pointer_t *p)
+{
+  _r.gesture = _NONE;
+  if(_r.imgid != dt_app_photo()) return;
+  GArray *ids = g_array_new(FALSE, FALSE, sizeof(dt_mask_id_t));
+  dt_mask_id_t id;
+  if(!_r.moving)
+  {
+    if(_part_at(p, &id)) g_array_append_val(ids, id);
+  }
+  else
+  {
+    const float x0 = MIN(_r.pressed_x, _r.to[0]), x1 = MAX(_r.pressed_x, _r.to[0]);
+    const float y0 = MIN(_r.pressed_y, _r.to[1]), y1 = MAX(_r.pressed_y, _r.to[1]);
+    for(const GList *l = _r.corrections; l; l = g_list_next(l))
+    {
+      const dt_app_correction_t *c = l->data;
+      float at[2] = { c->points[0], c->points[1] };
+      // where its ring is
+      if(dt_app_photo_to_screen(at, 1) && at[0] >= x0 && at[0] <= x1 && at[1] >= y0 && at[1] <= y1)
+        g_array_append_val(ids, c->id);
+    }
+  }
+  if(ids->len) dt_app_corrections_remove((const dt_mask_id_t *)ids->data, ids->len);
+  g_array_free(ids, TRUE);
+  _reload();
+}
+
 static void _released(const dt_app_pointer_t *p)
 {
-  if(_r.gesture == _WAIT)
+  // where the hand stopped
+  _r.pressed_x = _r.gesture == _PAINT ? p->x : _r.pressed_x;
+  _r.pressed_y = _r.gesture == _PAINT ? p->y : _r.pressed_y;
+  if(_r.gesture == _REMOVE)
+    _removed(p);
+  else if(_r.gesture == _WAIT)
     _r.early_done = TRUE;
   else if(_r.gesture == _PAINT)
     _painted_end();
@@ -722,17 +821,54 @@ static void _released(const dt_app_pointer_t *p)
   }
 }
 
+// by the wheel or a key. Away from the chosen correction the hand is about to
+// make another one: what is made stays as it is
+static void _step(GtkWidget *slider,
+                  const double by,
+                  const dt_app_pointer_t *p)
+{
+  if(!slider || !gtk_widget_get_visible(slider)) return;
+  if(_marks_shown(p) && dt_is_valid_maskid(_r.chosen) && _from_chosen(p, NULL) > 0.0f)
+  {
+    _finish();
+    _r.chosen = NO_MASKID;
+    _reload();
+  }
+  dt_app_slider_set(slider, dt_app_slider_get(slider) + by);
+  _slid(slider, NULL);
+}
+
 static gboolean _scrolled(const dt_app_pointer_t *p)
 {
   if(!p->alt && !p->shift) return FALSE;
-  GtkWidget *slider = p->alt ? _r.size : _r.soft;
-  dt_app_slider_set(slider, dt_app_slider_get(slider) + (p->alt ? 2.0 : 5.0) * p->scroll);
-  dt_app_canvas_redraw();
+  _step(p->alt ? _r.size : _r.soft, (p->alt ? 2.0 : 5.0) * p->scroll, p);
   return TRUE;
+}
+
+// not in the table of the keys: Option and Shift may be needed to write them,
+// as on a French Mac
+static gboolean _key(const guint keyval,
+                     const dt_app_key_state_t state,
+                     const dt_app_pointer_t *p)
+{
+  const gboolean less = keyval == GDK_KEY_bracketleft || keyval == GDK_KEY_braceleft;
+  const gboolean soft = keyval == GDK_KEY_braceleft || keyval == GDK_KEY_braceright;
+  if(!less && keyval != GDK_KEY_bracketright && keyval != GDK_KEY_braceright) return FALSE;
+  if(p->command) return FALSE;
+  if(state != DT_APP_KEY_RELEASED && (_r.gesture == _NONE || _r.gesture == _SLIDER))
+    _step(soft ? _r.soft : _r.size, (soft ? 5.0 : 2.0) * (less ? -1.0 : 1.0), p);
+  return TRUE;
+}
+
+static void _entered(void)
+{
+  _r.away = FALSE;
+  dt_app_canvas_redraw();
 }
 
 static void _left(void)
 {
+  _r.away = TRUE;
   dt_app_canvas_redraw();
 }
 
@@ -740,11 +876,14 @@ static const char *_cursor(const dt_app_pointer_t *p)
 {
   if(_r.gesture == _MOVE || _r.gesture == _SOURCE) return "grabbing";
   if(_is_loading()) return "progress";
+  // a hand would hide what has just been corrected
+  if(_r.fresh) return "none";
+  if(_r.gesture == _REMOVE || (p->alt && p->on_photo)) return "crosshair";
   dt_mask_id_t id;
   if(_r.gesture == _NONE && _part_at(p, &id)) return id == _r.chosen ? "grab" : "pointer";
   if(!p->on_photo && _r.gesture == _NONE) return NULL;
   const float at[2] = { p->u, p->v };
-  return _length(at, _radius()) > 5.0f ? "none" : "crosshair";
+  return _length(at, _radius()) * (1.0f + _softness()) > BRUSH_SEEN ? "none" : "crosshair";
 }
 
 /* ---- the drawing ---- */
@@ -752,8 +891,8 @@ static const char *_cursor(const dt_app_pointer_t *p)
 static void _white_on_black(cairo_t *cr,
                             const double width)
 {
-  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.75);
-  cairo_set_line_width(cr, width + 2.0);
+  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.55);
+  cairo_set_line_width(cr, width + 1.6);
   cairo_stroke_preserve(cr);
   cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
   cairo_set_line_width(cr, width);
@@ -782,73 +921,46 @@ static void _path(cairo_t *cr,
   }
 }
 
-// the edge of the zone a line or a point covers
+// the outline of what a line or a point covers: nothing is drawn inside
 static void _zone(cairo_t *cr,
                   const float *points,
                   const int count,
-                  const float radius,
-                  const gboolean coral)
+                  const float radius)
 {
-  cairo_save(cr);
   if(count < 2)
   {
     // many times lighter than the group below
     cairo_new_path(cr);
     cairo_arc(cr, points[0], points[1], radius, 0.0, 2.0 * G_PI);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
-    cairo_set_line_width(cr, 3.5);
-    cairo_stroke_preserve(cr);
-    if(coral)
-      dt_app_set_source_color(cr, dt_ui_center(darktable.gui->ui), "app_attention", 1.0);
-    else
-      cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-    cairo_set_line_width(cr, 1.5);
-    cairo_stroke(cr);
-    cairo_restore(cr);
+    _white_on_black(cr, 1.2);
     return;
   }
+  cairo_save(cr);
   cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
   cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
   cairo_push_group(cr);
   _path(cr, points, count);
-  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
-  cairo_set_line_width(cr, 2.0 * radius + 3.5);
-  cairo_stroke_preserve(cr);
-  if(coral)
-    dt_app_set_source_color(cr, dt_ui_center(darktable.gui->ui), "app_attention", 1.0);
-  else
-    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-  cairo_set_line_width(cr, 2.0 * radius + 1.5);
-  cairo_stroke_preserve(cr);
-  // black inside the white too, then nothing
-  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
-  cairo_set_line_width(cr, MAX(0.5, 2.0 * radius - 1.5));
+  // each one replaces the middle of the one before: dark, white, dark, nothing
+  const struct { double wider, light, alpha; } lines[] =
+    { { 2.8, 0.0, 0.55 }, { 1.2, 1.0, 1.0 }, { -1.2, 0.0, 0.55 }, { -2.8, 0.0, 0.0 } };
   cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-  cairo_stroke_preserve(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-  cairo_set_line_width(cr, MAX(0.5, 2.0 * radius - 3.5));
-  cairo_stroke(cr);
+  for(int i = 0; i < G_N_ELEMENTS(lines); i++)
+  {
+    const double light = lines[i].light;
+    cairo_set_source_rgba(cr, light, light, light, lines[i].alpha);
+    cairo_set_line_width(cr, 2.0 * radius + lines[i].wider);
+    cairo_stroke_preserve(cr);
+  }
+  cairo_new_path(cr);
   cairo_pop_group_to_source(cr);
   cairo_paint(cr);
   cairo_restore(cr);
 }
 
-static void _dot(cairo_t *cr,
-                 const float *at,
-                 const double radius)
-{
-  cairo_new_path(cr);
-  cairo_arc(cr, at[0], at[1], radius, 0.0, 2.0 * G_PI);
-  cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-  cairo_set_line_width(cr, 3.0);
-  cairo_stroke_preserve(cr);
-  cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-  cairo_fill(cr);
-}
-
 static void _draw_marks(cairo_t *cr,
                         const int width,
-                        const int height)
+                        const int height,
+                        const gboolean chosen_too)
 {
   const int count = g_list_length(_r.corrections);
   if(!count) return;
@@ -858,12 +970,18 @@ static void _draw_marks(cairo_t *cr,
     memcpy(marks + 2 * i, ((dt_app_correction_t *)l->data)->points, 2 * sizeof(float));
   if(dt_app_photo_to_screen(marks, count))
   {
+    // all in one path: there may be hundreds
+    cairo_new_path(cr);
     i = 0;
     for(const GList *l = _r.corrections; l; l = g_list_next(l), i++)
-      if(((dt_app_correction_t *)l->data)->id != _r.chosen && marks[2 * i] > -10.0f
+      if((chosen_too || ((dt_app_correction_t *)l->data)->id != _r.chosen) && marks[2 * i] > -10.0f
          && marks[2 * i + 1] > -10.0f && marks[2 * i] < width + 10.0f
          && marks[2 * i + 1] < height + 10.0f)
-        _dot(cr, marks + 2 * i, 4.0);
+      {
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, marks[2 * i], marks[2 * i + 1], RING, 0.0, 2.0 * G_PI);
+      }
+    _white_on_black(cr, 1.2);
   }
   g_free(marks);
 }
@@ -874,26 +992,19 @@ static void _draw_chosen(cairo_t *cr)
   float *here = c ? _on_screen(c, FALSE) : NULL, *there = c ? _on_screen(c, TRUE) : NULL;
   if(here && there)
   {
-    const float radius = MAX(2.0f, _length(c->points, dt_app_correction_edge(c)));
-    if(_r.gesture == _NONE || _r.gesture == _SLIDER)
+    const float radius = MAX(RING, _length(c->points, dt_app_correction_edge(c)));
+    const float dx = there[0] - here[0], dy = there[1] - here[1], far = hypotf(dx, dy);
+    if(_r.gesture == _NONE && far > 2.0f * radius)
     {
-      const double dashes[] = { 5.0, 4.0 };
-      cairo_save(cr);
+      // from edge to edge: it covers neither of them
+      const float x = dx * radius / far, y = dy * radius / far;
       cairo_new_path(cr);
-      cairo_move_to(cr, here[0], here[1]);
-      cairo_line_to(cr, there[0], there[1]);
-      cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
-      cairo_set_line_width(cr, 3.0);
-      cairo_stroke_preserve(cr);
-      cairo_set_dash(cr, dashes, 2, 0.0);
-      cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-      cairo_set_line_width(cr, 1.3);
-      cairo_stroke(cr);
-      cairo_restore(cr);
+      cairo_move_to(cr, here[0] + x, here[1] + y);
+      cairo_line_to(cr, there[0] - x, there[1] - y);
+      _white_on_black(cr, 0.8);
     }
-    _zone(cr, here, c->count, radius, TRUE);
-    _zone(cr, there, c->count, radius, FALSE);
-    if(_r.gesture == _NONE) _dot(cr, there, 3.0);
+    _zone(cr, there, c->count, radius);
+    _zone(cr, here, c->count, radius);
   }
   g_free(here);
   g_free(there);
@@ -901,12 +1012,14 @@ static void _draw_chosen(cairo_t *cr)
 
 static void _draw_painted(cairo_t *cr)
 {
-  const int count = _r.stroke->len / 2;
+  // while the photo loads, only the places in the view are known
+  const GArray *painted = _r.gesture == _WAIT ? _r.early : _r.stroke;
+  const int count = painted->len / 2;
   if(!count) return;
-  const float *stroke = (const float *)_r.stroke->data;
   float *points = g_new(float, 2 * count);
-  memcpy(points, stroke, 2 * count * sizeof(float));
-  if(!dt_app_photo_to_screen(points, count))
+  memcpy(points, painted->data, 2 * count * sizeof(float));
+  const float radius = _r.gesture == _WAIT ? 6.0f : _length(points, _radius());
+  if(_r.gesture != _WAIT && !dt_app_photo_to_screen(points, count))
   {
     g_free(points);
     return;
@@ -914,15 +1027,35 @@ static void _draw_painted(cairo_t *cr)
   cairo_save(cr);
   cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
   cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+  cairo_push_group(cr);
   cairo_new_path(cr);
   cairo_move_to(cr, points[0], points[1]);
   cairo_line_to(cr, points[0], points[1]);
   for(int i = 1; i < count; i++) cairo_line_to(cr, points[2 * i], points[2 * i + 1]);
-  dt_app_set_source_color(cr, dt_ui_center(darktable.gui->ui), "app_attention", 0.45);
-  cairo_set_line_width(cr, 2.0 * _length(stroke, _radius()));
+  // its dark edge is for a white photo
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.5);
+  cairo_set_line_width(cr, 2.0 * radius + 1.5);
+  cairo_stroke_preserve(cr);
+  cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.45);
+  cairo_set_line_width(cr, 2.0 * radius);
   cairo_stroke(cr);
+  cairo_pop_group_to_source(cr);
+  cairo_paint(cr);
   cairo_restore(cr);
   g_free(points);
+}
+
+static void _draw_rectangle(cairo_t *cr)
+{
+  if(!_r.moving) return;
+  const double dashes[] = { 4.0, 3.0 };
+  cairo_save(cr);
+  cairo_new_path(cr);
+  cairo_rectangle(cr, _r.pressed_x, _r.pressed_y, _r.to[0] - _r.pressed_x, _r.to[1] - _r.pressed_y);
+  cairo_set_dash(cr, dashes, 2, 0.0);
+  _white_on_black(cr, 1.0);
+  cairo_restore(cr);
 }
 
 static void _draw_brush(cairo_t *cr,
@@ -930,17 +1063,17 @@ static void _draw_brush(cairo_t *cr,
 {
   const float at[2] = { p->u, p->v };
   const float full = _length(at, _radius());
-  if(full <= 5.0f) return;
   const float edge = full * (1.0f + _softness());
+  if(edge <= BRUSH_SEEN) return;
   cairo_new_path(cr);
   cairo_arc(cr, p->x, p->y, edge, 0.0, 2.0 * G_PI);
-  _white_on_black(cr, 1.3);
-  if(edge - full < 1.5f) return;
+  _white_on_black(cr, 1.2);
+  if(full < 5.0f || edge - full < 1.5f) return;
   const double dashes[] = { 3.0, 3.0 };
   cairo_save(cr);
   cairo_arc(cr, p->x, p->y, full, 0.0, 2.0 * G_PI);
   cairo_set_dash(cr, dashes, 2, 0.0);
-  _white_on_black(cr, 1.0);
+  _white_on_black(cr, 0.8);
   cairo_restore(cr);
 }
 
@@ -995,16 +1128,26 @@ static void _draw(cairo_t *cr,
                   const dt_app_pointer_t *p)
 {
   dt_app_looks_draw(cr, width, height);
-  if(_r.gesture == _PAINT)
+  if(_r.gesture == _PAINT || (_r.gesture == _WAIT && !_r.early_done))
     _draw_painted(cr);
-  else if(!_r.marks_hidden && !_r.without)
-  {
-    if(_r.gesture == _NONE) _draw_marks(cr, width, height);
+  else if((_r.gesture == _MOVE || _r.gesture == _SOURCE) && !_r.marks_hidden && !_r.without)
     _draw_chosen(cr);
+  else if(_r.gesture == _REMOVE)
+  {
+    _draw_marks(cr, width, height, TRUE);
+    _draw_rectangle(cr);
+  }
+  else if(_marks_shown(p))
+  {
+    const gboolean near = _from_chosen(p, NULL) < NEAR;
+    _draw_marks(cr, width, height, !near);
+    if(near) _draw_chosen(cr);
   }
   _draw_map(cr, width, height);
   dt_mask_id_t id;
-  if(p && (_r.gesture == _PAINT || (_r.gesture == _NONE && p->on_photo && !_part_at(p, &id))))
+  if(p && (_r.gesture == _PAINT
+           || ((_r.gesture == _NONE || _r.gesture == _SLIDER) && p->on_photo && !_r.away
+               && !_r.fresh && !_part_at(p, &id))))
     _draw_brush(cr, p);
 }
 
@@ -1162,7 +1305,7 @@ static void _history_changed(void)
 
 static gboolean _escape(void)
 {
-  if(_r.gesture == _PAINT || _r.gesture == _WAIT)
+  if(_r.gesture == _PAINT || _r.gesture == _WAIT || _r.gesture == _REMOVE)
   {
     // the button is still down: what follows until it is released is nothing
     _r.gesture = _NONE;
@@ -1170,16 +1313,22 @@ static gboolean _escape(void)
     dt_app_canvas_redraw();
     return TRUE;
   }
-  if(!dt_is_valid_maskid(_r.chosen)) return FALSE;
-  _finish();
-  _r.chosen = NO_MASKID;
-  _reload();
+  if(dt_is_valid_maskid(_r.chosen))
+  {
+    _finish();
+    _r.chosen = NO_MASKID;
+    _reload();
+    return TRUE;
+  }
+  // then the tool, where it can be seen to close
+  if(darktable.control->button_down || !gtk_widget_get_mapped(_r.tiles)) return FALSE;
+  dt_app_tool_close("retouche");
   return TRUE;
 }
 
 static gboolean _used(const dt_imgid_t imgid)
 {
-  return dt_app_corrections_count(NULL) > 0;
+  return dt_app_corrections_count(NULL) > 0 || dt_app_corrections_elsewhere() > 0;
 }
 
 /* ---- for the tests ---- */
@@ -1205,11 +1354,10 @@ static void _describe(GString *json)
                          _r.marks_hidden ? "true" : "false",
                          dt_app_looks_revealing() ? "true" : "false",
                          dt_app_looks_original_ready() ? "true" : "false", _r.step);
-  const float brush[2] = { _r.size ? dt_app_slider_get(_r.size) : 0.0,
-                           _r.soft ? dt_app_slider_get(_r.soft) : 0.0 };
-  dt_app_probe_number(json, brush[0]);
+  dt_app_probe_number(json, _r.brush[0]);
   g_string_append(json, ",\"soft\":");
-  dt_app_probe_number(json, brush[1]);
+  dt_app_probe_number(json, _r.brush[1]);
+  g_string_append_printf(json, ",\"elsewhere\":%d", dt_app_corrections_elsewhere());
   g_string_append(json, ",\"corrections\":[");
   GList *list = dt_app_corrections_list();
   // enough for the tests; there may be hundreds
@@ -1303,8 +1451,12 @@ void dt_app_retouche_register(void)
     { "retouche/taches", "a", "Visualiser les taches", "retouche", _reveal },
     // listed by the frame, that has it for the other tools
     { "retouche/reperes", "h", NULL, NULL, _hide_marks },
-    { "retouche/taille", "", "Taille du pinceau", "retouche", .shown = "Option + molette" },
-    { "retouche/douceur", "", "Douceur du bord", "retouche", .shown = "Maj + molette" },
+    { "retouche/taille", "", "Taille", "retouche", .shown = "[ ]" },
+    { "retouche/taille-2", "", "Taille", "retouche", .shown = "Option + molette" },
+    { "retouche/douceur", "", "Douceur du bord", "retouche", .shown = "Maj + [ ]" },
+    { "retouche/douceur-2", "", "Douceur du bord", "retouche", .shown = "Maj + molette" },
+    { "retouche/supprimer-3", "", "Supprimer une ou plusieurs corrections", "retouche",
+      .shown = "Option + clic ou glisser" },
     { NULL }
   };
   static const dt_app_canvas_t canvas =
@@ -1313,6 +1465,8 @@ void dt_app_retouche_register(void)
     .moved = _moved,
     .released = _released,
     .scrolled = _scrolled,
+    .key = _key,
+    .entered = _entered,
     .left = _left,
     .draw = _draw,
     .cursor = _cursor,

@@ -200,7 +200,7 @@ def test_a_source_by_hand_stays(app, check):
     app.key("ctrl+z", "ctrl+z")
     _settle(app)
     check.equal("undone: by hand again", _retouche(app)["corrections"][0], hand)
-    x, y, w, h = app.where("app-retouche-chosen-size")
+    x, y, w, h = app.where("app-retouche-size")
     app.click(x + w * 6 // 10, y + h - 10)
     _settle(app)
     larger = _retouche(app)["corrections"][0]
@@ -359,14 +359,14 @@ def test_a_shape_of_darktable_keeps_what_it_has(app, check):
         _settle(app)
         return shape
 
-    name, after, _ = change("app-retouche-chosen-opacity", 0.5)
+    name, after, _ = change("app-retouche-opacity", 0.5)
     c = _retouche(app)["corrections"][0]
     check("half the opacity", 0.4 < c["values"][2] < 0.6, c["values"])
     check.equal("the shape to the byte, and its name", (after, name), (brush, "mon pinceau"))
 
     _click(app, .3 * WIDTH, .2 * HEIGHT)
     _settle(app)
-    name, after, _ = change("app-retouche-chosen-size", 0.55)
+    name, after, _ = change("app-retouche-size", 0.55)
     old, new = [list(struct.iter_unpack("<10fi", b)) for b in (brush, after)]
     ratios = [n[i] / o[i] for o, n in zip(old, new) for i in (6, 7)]
     check("another size: each width in the same proportion",

@@ -83,7 +83,7 @@ def test_open(app, check):
     check("the panel", app.where("app-retouche-tiles") and app.where("app-retouche-size"))
     check("nothing of darktable's module", not app.where("app-module-retouch"))
     check.equal("no correction", _retouche(app)["count"], 0)
-    check("no card yet", not app.where("app-retouche-card"))
+    check("nothing to act on yet", not app.where("app-retouche-remove"))
 
 
 def test_click(app, check):
@@ -100,7 +100,7 @@ def test_click(app, check):
     check("where the click was, within a pixel of the screen",
           abs(x - DUSTS[0][0]) * scale < 1 and abs(y - DUSTS[0][1]) * scale < 1, (x, y))
     check("a source was found", c["auto"] and not c["doubt"], c)
-    check("the card", app.where("app-retouche-card"))
+    check("what can be done with it", app.where("app-retouche-remove"))
     app.capture("clic")
     app.key("h")
     after = _dark(app, *DUSTS[0])
@@ -235,9 +235,9 @@ def test_other_source(app, check):
     check.equal("three steps back", _retouche(app)["corrections"][0]["source"], first["source"])
 
 
-def test_card(app, check):
+def test_sliders_and_tiles(app, check):
     before = _retouche(app)["corrections"][0]
-    x, y, w, h = app.where("app-retouche-chosen-opacity")
+    x, y, w, h = app.where("app-retouche-opacity")
     app.drag(x + w - 8, y + h - 10, x + w // 2, y + h - 10)
     _settle(app)
     c = _retouche(app)["corrections"][0]
@@ -245,7 +245,7 @@ def test_card(app, check):
     app.key("ctrl+z")
     _settle(app)
     check.equal("one step", _retouche(app)["corrections"][0]["values"], before["values"])
-    x, y, w, h = app.where("app-retouche-chosen-size")
+    x, y, w, h = app.where("app-retouche-size")
     app.click(x + w * 6 // 10, y + h - 10)
     _settle(app)
     c = _retouche(app)["corrections"][0]
