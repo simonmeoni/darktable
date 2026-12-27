@@ -421,7 +421,9 @@ float *dt_app_cut_skin(const uint8_t *rgb,
   const int w = s.width, h = s.height;
   const size_t count = (size_t)w * h;
   float *edges = g_new(float, count), *mean = g_new(float, count), *share = g_new(float, count);
+  float *hues = g_new(float, count);
   uint8_t *in = g_new0(uint8_t, count), *all = g_new(uint8_t, count);
+  uint8_t *red = g_new0(uint8_t, count), *brow = g_new0(uint8_t, count);
   memset(all, 1, count);
   for(int i = 0; _find_edges(&s, edges) > 0.03f && i < 3; i++) _soften(&s);
 
@@ -453,6 +455,20 @@ float *dt_app_cut_skin(const uint8_t *rgb,
     // eyes, brows, nostrils: darker than the skin around, not than the lit side
     _mean_around(s.y, in, w, h, MAX(w, h) / 20, mean, share);
     for(size_t k = 0; k < count; k++) in[k] = in[k] && s.y[k] > 0.74f * mean[k];
+    // light brows are not that dark, but yellower; a spot is redder
+    for(size_t k = 0; k < count; k++)
+    {
+      float strength;
+      _tint(&s, k, hues + k, &strength);
+      edges[k] = s.y[k] / MAX(mean[k], 1e-3f);
+    }
+    _mean_around(hues, in, w, h, MAX(w, h) / 20, mean, share);
+    for(size_t k = 0; k < count; k++)
+    {
+      brow[k] = in[k] && edges[k] <= 0.92f && hues[k] >= mean[k] + 0.09f;
+      in[k] = in[k] && !brow[k];
+      red[k] = !in[k] && share[k] > 0.2f && s.y[k] > 0.05f && hues[k] < mean[k] - 0.12f;
+    }
     const size_t largest = _drop_small_parts(in, w, h);
     size_t inside = 0;
     for(size_t k = 0; k < count; k++) inside += in[k];
@@ -462,6 +478,15 @@ float *dt_app_cut_skin(const uint8_t *rgb,
       _mean_around(s.y, in, w, h, near, mean, share);
       float *small = g_new(float, count);
       for(size_t k = 0; k < count; k++) small[k] = CLAMP((share[k] - 0.45f) / 0.3f, 0.0f, 1.0f);
+      // a little away from the lips: the smoothing would spread their color. What
+      // is red and small is a spot
+      _mean_around(s.y, red, w, h, near / 2, mean, share);
+      for(size_t k = 0; k < count; k++) red[k] = share[k] > 0.5f;
+      _mean_around(s.y, red, w, h, near + near / 2, mean, share);
+      for(size_t k = 0; k < count; k++) small[k] *= CLAMP(1.2f - 6.0f * share[k], 0.0f, 1.0f);
+      // the ends of the brows are thin
+      _mean_around(s.y, brow, w, h, near / 2, mean, share);
+      for(size_t k = 0; k < count; k++) small[k] *= CLAMP(1.5f - 5.0f * share[k], 0.0f, 1.0f);
       mask = _enlarge(small, &s, width, height);
       g_free(small);
       if(mask) dt_app_cut_refine(mask, rgb, width, height, MAX(width, height) / 250);
@@ -469,7 +494,10 @@ float *dt_app_cut_skin(const uint8_t *rgb,
   }
   g_free(in);
   g_free(all);
+  g_free(red);
+  g_free(brow);
   g_free(edges);
+  g_free(hues);
   g_free(mean);
   g_free(share);
   _free_small(&s);

@@ -253,7 +253,7 @@ static const float _skins[][2][3] =
 };
 static int _skin;
 
-typedef enum _place_t { _BEHIND, _SKIN, _HAIR, _EYE, _MOUTH } _place_t;
+typedef enum _place_t { _BEHIND, _SKIN, _HAIR, _EYE, _MOUTH, _BROW, _SIDE, _PLACES } _place_t;
 
 static float _ellipse(const int x, const int y, const float cx, const float cy, const float a,
                       const float b)
@@ -264,10 +264,21 @@ static float _ellipse(const int x, const int y, const float cx, const float cy, 
 static _place_t _place(const int x, const int y)
 {
   if(_ellipse(x, y, 312, 200, 24, 11) < 1.0f || _ellipse(x, y, 408, 200, 24, 11) < 1.0f) return _EYE;
+  if(_ellipse(x, y, 312, 176, 27, 4.5f) < 1.0f || _ellipse(x, y, 408, 176, 27, 4.5f) < 1.0f) return _BROW;
   if(_ellipse(x, y, 360, 310, 38, 13) < 1.0f) return _MOUTH;
   if(_ellipse(x, y, 360, 230, 110, 145) < 1.0f && y > 130) return _SKIN;
   if(_ellipse(x, y, 360, 200, 150, 170) < 1.0f && y < 330) return _HAIR;
   return x > 320 && x < 400 && y > 330 && y < 440 ? _SKIN : _BEHIND;
+}
+
+// the zone stops a little before the sides of the skin
+static _place_t _inner_place(const int x, const int y)
+{
+  const _place_t p = _place(x, y);
+  if(p != _SKIN) return p;
+  for(int i = 0; i < 8; i++)
+    if(_place(x + 6.0f * cosf(i * 0.7854f), y + 6.0f * sinf(i * 0.7854f)) != p) return _SIDE;
+  return p;
 }
 
 static void _face(const int x, const int y, float c[3])
@@ -279,6 +290,9 @@ static void _face(const int x, const int y, float c[3])
   {
     case _SKIN:
       for(int i = 0; i < 3; i++) c[i] = skin[i] * light;
+      break;
+    case _BROW:
+      for(int i = 0; i < 3; i++) c[i] = hair[i] * light;
       break;
     case _HAIR:
       for(int i = 0; i < 3; i++) c[i] = hair[i] * (1.0f + 0.5f * sinf(x * 0.9f + y * 0.15f));
@@ -306,22 +320,23 @@ static void _test_skin(void **state)
     _draw(_face, 0.03f);
     float *mask = dt_app_cut_skin(_rgb, W, H);
     assert_non_null(mask);
-    double sums[5] = { 0.0 }, counts[5] = { 0.0 };
+    double sums[_PLACES] = { 0.0 }, counts[_PLACES] = { 0.0 };
     for(int y = 0; y < H; y++)
       for(int x = 0; x < W; x++)
       {
-        const _place_t p = _place(x, y);
+        const _place_t p = _inner_place(x, y);
         sums[p] += mask[y * W + x];
         counts[p] += 1.0;
       }
-    print_message("skin %d: skin %.0f%%, hair %.0f%%, eyes %.0f%%, mouth %.0f%%, behind %.1f%%\n",
+    print_message("skin %d: skin %.0f%%, hair %.0f%%, eyes %.0f%%, mouth %.0f%%, brows %.0f%%, behind %.1f%%\n",
                   _skin, 100.0 * sums[_SKIN] / counts[_SKIN], 100.0 * sums[_HAIR] / counts[_HAIR],
                   100.0 * sums[_EYE] / counts[_EYE], 100.0 * sums[_MOUTH] / counts[_MOUTH],
-                  100.0 * sums[_BEHIND] / counts[_BEHIND]);
-    assert_true(sums[_SKIN] > 0.88 * counts[_SKIN]);
+                  100.0 * sums[_BROW] / counts[_BROW], 100.0 * sums[_BEHIND] / counts[_BEHIND]);
+    assert_true(sums[_SKIN] > 0.95 * counts[_SKIN]);
     assert_true(sums[_HAIR] < 0.12 * counts[_HAIR]);
     assert_true(sums[_EYE] < 0.15 * counts[_EYE]);
     assert_true(sums[_MOUTH] < 0.15 * counts[_MOUTH]);
+    assert_true(sums[_BROW] < 0.10 * counts[_BROW]);
     assert_true(sums[_BEHIND] < 0.02 * counts[_BEHIND]);
     g_free(mask);
   }
