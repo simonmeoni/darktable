@@ -1423,7 +1423,7 @@ static void _describe(GString *json)
   GList *list = dt_app_corrections_list();
   // enough for the tests; there may be hundreds
   int shown = 0;
-  for(const GList *l = list; l && shown < 12; l = g_list_next(l), shown++)
+  for(const GList *l = list; l && shown < 40; l = g_list_next(l), shown++)
   {
     const dt_app_correction_t *c = l->data;
     if(shown) g_string_append_c(json, ',');
@@ -1551,6 +1551,7 @@ void dt_app_retouche_register(void)
     .keys = keys,
     .canvas = &canvas,
   };
+  dt_app_screen_init();
   _r.stroke = g_array_new(FALSE, FALSE, sizeof(float));
   _r.early = g_array_new(FALSE, FALSE, sizeof(float));
   _r.seen = g_array_new(FALSE, FALSE, sizeof(_seen_t));

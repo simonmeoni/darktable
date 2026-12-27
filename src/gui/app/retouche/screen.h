@@ -50,8 +50,13 @@ float dt_app_screen_scale(void);
 gboolean dt_app_photo_size(int *width,
                            int *height);
 
+/** to call once, when the modules of darktable are known and before any photo is
+ *  loaded: keeps what the retouch module receives */
+void dt_app_screen_init(void);
+
 /** reads the colors in what is on screen, else in the preview of the whole
- *  photo. Free with dt_app_screen_sampler_free(); NULL when nothing is
+ *  photo. Once there are corrections, in what the retouch module receives: what
+ *  is found does not depend on them, nor on the order they were made in. Free with dt_app_screen_sampler_free(); NULL when nothing is
  *  computed yet. */
 dt_app_sampler_t *dt_app_screen_sampler_new(void);
 void dt_app_screen_sampler_free(dt_app_sampler_t *sampler);
