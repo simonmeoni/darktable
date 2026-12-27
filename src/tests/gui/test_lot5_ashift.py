@@ -77,8 +77,6 @@ def test_one_slider_changes_one_thing(app, check):
     check("vertical moved", abs(now["lensshift_v"] + 0.12) < 1e-6, now["lensshift_v"])
     check("no black corner", _black(_export(app, "vertical")) > 40)
     check("still said", _state(app)["elsewhere"])
-    # out of the text, that keeps its own keys
-    app.key("Escape")
     app.key("ctrl+z")
     app.send("ready")
     check("one undo: as it was", _params(app) == before

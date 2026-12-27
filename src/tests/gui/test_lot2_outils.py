@@ -87,7 +87,6 @@ def test_slider_typing(app, check):
     app.send("sleep 0.2")
     said = app.send("text app-essai-slider")
     check("6200 K", "6\u202f200" in said or "6200" in said or "6\u00a0200" in said, said)
-    app.key("Escape")
 
 
 def test_slider_there_and_back(app, check):
