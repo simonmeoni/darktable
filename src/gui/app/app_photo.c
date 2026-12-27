@@ -366,7 +366,7 @@ static void _say(const char *done,
   g_free(text);
 }
 
-void dt_app_undo(void)
+static void _undo(void)
 {
   dt_app_shape_cancel();
   if(!dt_app_can_undo()) return;
@@ -384,7 +384,7 @@ void dt_app_undo(void)
   dt_app_photo_changed();
 }
 
-void dt_app_redo(void)
+static void _redo(void)
 {
   const dt_undo_type_t type =
     dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_REDO);
@@ -394,6 +394,30 @@ void dt_app_redo(void)
     dt_undo_do_redo(darktable.undo, DT_UNDO_HISTORY);
   _say("Rétabli", type);
   dt_app_photo_changed();
+}
+
+// an undo lets GTK handle what waits: a second click then comes inside the
+// first undo, and must be done after it
+static void _one_by_one(void (*step)(void))
+{
+  static GQueue steps = G_QUEUE_INIT;
+  static gboolean busy = FALSE;
+  g_queue_push_tail(&steps, step);
+  if(busy) return;
+  busy = TRUE;
+  void (*next)(void);
+  while((next = g_queue_pop_head(&steps))) next();
+  busy = FALSE;
+}
+
+void dt_app_undo(void)
+{
+  _one_by_one(_undo);
+}
+
+void dt_app_redo(void)
+{
+  _one_by_one(_redo);
 }
 
 gboolean dt_app_can_undo(void)
