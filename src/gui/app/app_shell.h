@@ -365,23 +365,33 @@ void dt_app_filter_set(const char *name,
 
 /* ---- messages at the bottom of the photo ---- */
 
+/* the functions that show one return its number, never 0, for
+   dt_app_message_end() */
+
 /** says what was just done; goes away by itself. From any thread. */
-void dt_app_toast(const char *text);
+guint dt_app_toast(const char *text);
 
 /** stays until its button or its cross is clicked, for "Original
  *  introuvable" + "Retrouver". attention: coral text. button may be NULL. */
-void dt_app_message(const char *text,
-                    const gboolean attention,
-                    const char *button,
-                    dt_app_action_t action,
-                    gpointer data);
+guint dt_app_message(const char *text,
+                     const gboolean attention,
+                     const char *button,
+                     dt_app_action_t action,
+                     gpointer data);
+
+/** takes a message back. Nothing if it was closed since, or id is 0. From any
+ *  thread. */
+void dt_app_message_end(const guint id);
+
+/** FALSE once it was closed, by whoever did it */
+gboolean dt_app_message_is_open(const guint id);
 
 /** a failed computation: coral text, "Réessayer" if retry is given, and
  *  "Copier le détail" if detail is given */
-void dt_app_error(const char *text,
-                  const char *detail,
-                  dt_app_action_t retry,
-                  gpointer data);
+guint dt_app_error(const char *text,
+                   const char *detail,
+                   dt_app_action_t retry,
+                   gpointer data);
 
 /** "Recherche des poussières…" with its progress and, if stop is given, an
  *  "Arrêter" button. stop runs on the GUI thread and only asks the work to

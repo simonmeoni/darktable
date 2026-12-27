@@ -35,11 +35,18 @@ static GtkWidget *_toast = NULL;
 static guint _toast_id = 0;
 static GList *_running = NULL; // _progress_t, GUI thread only
 static gint _last_id = 0;
+static guint _toast_number = 0;
+
+// those that were sent and not closed, from any thread: id -> pill, NULL while
+// it is on its way
+static GMutex _messages_mutex;
+static GHashTable *_messages = NULL;
 
 typedef enum _kind_t
 {
   _TOAST,
   _MESSAGE,
+  _TAKE_BACK,
   _START,
   _SET,
   _END
@@ -81,8 +88,19 @@ static GtkWidget *_pill_new(const char *text,
   return row;
 }
 
+// FALSE: it was closed already
+static gboolean _forget_message(const guint id)
+{
+  g_mutex_lock(&_messages_mutex);
+  const gboolean open = id && _messages && g_hash_table_remove(_messages, GUINT_TO_POINTER(id));
+  g_mutex_unlock(&_messages_mutex);
+  return open;
+}
+
 static void _forget_toast(void)
 {
+  _forget_message(_toast_number);
+  _toast_number = 0;
   if(_toast_id) g_source_remove(_toast_id);
   _toast_id = 0;
   if(_toast) gtk_widget_destroy(_toast);
@@ -105,6 +123,7 @@ static gboolean _destroy(gpointer pill)
 static void _close_pill(gpointer pill)
 {
   // called by a button of the pill itself
+  _forget_message(GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(pill), "app-message-id")));
   gtk_widget_hide(pill);
   g_idle_add(_destroy, pill);
 }
@@ -133,6 +152,10 @@ static void _show_message(_order_t *o)
 {
   _forget_toast();
   GtkWidget *pill = _pill_new(o->text, o->attention);
+  g_object_set_data(G_OBJECT(pill), "app-message-id", GUINT_TO_POINTER(o->id));
+  g_mutex_lock(&_messages_mutex);
+  g_hash_table_insert(_messages, GUINT_TO_POINTER(o->id), pill);
+  g_mutex_unlock(&_messages_mutex);
   if(o->button)
   {
     _pill_action_t *a = g_new0(_pill_action_t, 1);
@@ -187,17 +210,30 @@ static gboolean _run(gpointer data)
   _order_t *o = data;
   if(!_layer) return G_SOURCE_REMOVE;
   _progress_t *p = o->id ? _find(o->id) : NULL;
+  GtkWidget *pill = NULL;
 
   switch(o->kind)
   {
     case _TOAST:
       _forget_toast();
+      _toast_number = o->id;
       _toast = _pill_new(o->text, FALSE);
       gtk_widget_show_all(_toast);
       _toast_id = g_timeout_add(TOAST_MS, _toast_over, NULL);
       break;
     case _MESSAGE:
       _show_message(o);
+      break;
+    case _TAKE_BACK:
+      if(o->id == _toast_number)
+      {
+        _forget_toast();
+        break;
+      }
+      g_mutex_lock(&_messages_mutex);
+      if(_messages) pill = g_hash_table_lookup(_messages, GUINT_TO_POINTER(o->id));
+      g_mutex_unlock(&_messages_mutex);
+      if(pill) _close_pill(pill);
       break;
     case _START:
       _start(o);
@@ -225,19 +261,48 @@ static void _send(_order_t *o)
   g_idle_add_full(G_PRIORITY_DEFAULT, _run, o, _order_free);
 }
 
-void dt_app_toast(const char *text)
+// for a toast or a message: its number
+static guint _send_message(_order_t *o)
+{
+  const guint id = o->id = g_atomic_int_add(&_last_id, 1) + 1;
+  g_mutex_lock(&_messages_mutex);
+  if(!_messages) _messages = g_hash_table_new(g_direct_hash, g_direct_equal);
+  g_hash_table_insert(_messages, GUINT_TO_POINTER(id), NULL);
+  g_mutex_unlock(&_messages_mutex);
+  _send(o);
+  return id;
+}
+
+void dt_app_message_end(const guint id)
+{
+  if(!id) return;
+  _order_t *o = g_new0(_order_t, 1);
+  o->kind = _TAKE_BACK;
+  o->id = id;
+  _send(o);
+}
+
+gboolean dt_app_message_is_open(const guint id)
+{
+  g_mutex_lock(&_messages_mutex);
+  const gboolean open = id && _messages && g_hash_table_contains(_messages, GUINT_TO_POINTER(id));
+  g_mutex_unlock(&_messages_mutex);
+  return open;
+}
+
+guint dt_app_toast(const char *text)
 {
   _order_t *o = g_new0(_order_t, 1);
   o->kind = _TOAST;
   o->text = g_strdup(text);
-  _send(o);
+  return _send_message(o);
 }
 
-void dt_app_message(const char *text,
-                    const gboolean attention,
-                    const char *button,
-                    dt_app_action_t action,
-                    gpointer data)
+guint dt_app_message(const char *text,
+                     const gboolean attention,
+                     const char *button,
+                     dt_app_action_t action,
+                     gpointer data)
 {
   _order_t *o = g_new0(_order_t, 1);
   o->kind = _MESSAGE;
@@ -246,13 +311,13 @@ void dt_app_message(const char *text,
   o->button = g_strdup(button);
   o->action = action;
   o->data = data;
-  _send(o);
+  return _send_message(o);
 }
 
-void dt_app_error(const char *text,
-                  const char *detail,
-                  dt_app_action_t retry,
-                  gpointer data)
+guint dt_app_error(const char *text,
+                   const char *detail,
+                   dt_app_action_t retry,
+                   gpointer data)
 {
   _order_t *o = g_new0(_order_t, 1);
   o->kind = _MESSAGE;
@@ -262,7 +327,7 @@ void dt_app_error(const char *text,
   o->button = retry ? g_strdup("Réessayer") : NULL;
   o->action = retry;
   o->data = data;
-  _send(o);
+  return _send_message(o);
 }
 
 guint dt_app_progress_start(const char *text,

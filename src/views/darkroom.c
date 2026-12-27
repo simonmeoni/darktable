@@ -51,6 +51,7 @@
 #include "dtgtk/stylemenu.h"
 #include "dtgtk/thumbtable.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "gui/color_picker_proxy.h"
 #include "gui/drag_and_drop.h"
 #include "gui/gtk.h"
@@ -940,7 +941,8 @@ void expose(dt_view_t *self,
       switch(status)
       {
       case DT_IMAGEIO_FILE_NOT_FOUND:
-        load_txt = g_strdup_printf(
+        // the app shows its own message, with a button to find the file
+        load_txt = dt_app_shell_active() ? g_strdup("") : g_strdup_printf(
           _("file `%s' is not available, switching to lighttable now.\n\n"
             "if stored on an external drive, ensure that the drive is connected and files\n"
             "can be accessed in the same locations as when you imported this image."),

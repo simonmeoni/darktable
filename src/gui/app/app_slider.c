@@ -43,8 +43,10 @@ struct _DtAppSlider
 
   double gesture_start;
   double press_x;
+  gboolean moved;   // the drag has left its start
   gboolean reset;   // this press was the second one: back to the default value
   gboolean in_gesture;
+  guint select_id;
 };
 
 G_DEFINE_TYPE(DtAppSlider, dt_app_slider, GTK_TYPE_BOX)
@@ -52,12 +54,18 @@ G_DEFINE_TYPE(DtAppSlider, dt_app_slider, GTK_TYPE_BOX)
 enum { VALUE_CHANGED, VALUE_COMMITTED, N_SIGNALS };
 static guint _signals[N_SIGNALS];
 
+static void _text_of(const DtAppSlider *s,
+                     char text[DT_APP_FORMAT_MAX])
+{
+  dt_app_format_value(text, DT_APP_FORMAT_MAX, s->value, s->digits, s->signed_value, s->unit);
+}
+
 static void _show_value(DtAppSlider *s)
 {
   if(s->entry)
   {
     char text[DT_APP_FORMAT_MAX];
-    dt_app_format_value(text, sizeof(text), s->value, s->digits, s->signed_value, s->unit);
+    _text_of(s, text);
     gtk_entry_set_text(GTK_ENTRY(s->entry), text);
   }
   gtk_widget_queue_draw(s->rail);
@@ -180,6 +188,7 @@ static void _drag_begin(GtkGestureDrag *gesture,
   // the panel under the rail must not scroll with the same gesture
   dt_gui_claim(gesture);
   s->press_x = x;
+  s->moved = FALSE;
   _gesture_begin(s);
   // the two gestures of the rail come in no given order
   if(s->reset) return;
@@ -193,7 +202,9 @@ static void _drag_update(GtkGestureDrag *gesture,
                          const double dy,
                          DtAppSlider *s)
 {
-  if(dx != 0.0 && !s->reset) _change_to_x(s, s->press_x + dx);
+  if(s->reset || (dx == 0.0 && !s->moved)) return;
+  s->moved = TRUE;
+  _change_to_x(s, s->press_x + dx);
 }
 
 static void _drag_end(GtkGestureDrag *gesture,
@@ -248,9 +259,50 @@ static gboolean _rail_key(GtkEventControllerKey *controller,
 static void _read_entry(DtAppSlider *s)
 {
   double v;
-  if(dt_app_parse_value(gtk_entry_get_text(GTK_ENTRY(s->entry)), &v)) _change_at_once(s, v);
+  char text[DT_APP_FORMAT_MAX];
+  _text_of(s, text);
+  const char *typed = gtk_entry_get_text(GTK_ENTRY(s->entry));
+  // the text is rounded: read again as it was, it would change the value
+  if(g_strcmp0(typed, text) && dt_app_parse_value(typed, &v)) _change_at_once(s, v);
   // also puts back the sign and the unit, or the old value after a wrong text
   _show_value(s);
+}
+
+static void _find_values(GtkWidget *widget,
+                         gpointer data)
+{
+  GPtrArray *values = data;
+  if(!gtk_widget_get_mapped(widget)) return;
+  if(DT_IS_APP_SLIDER(widget))
+  {
+    GtkWidget *entry = DT_APP_SLIDER(widget)->entry;
+    if(entry && gtk_widget_is_sensitive(entry)) g_ptr_array_add(values, entry);
+  }
+  else if(GTK_IS_CONTAINER(widget))
+    gtk_container_foreach(GTK_CONTAINER(widget), _find_values, values);
+}
+
+// a rail between two values would leave the digits to the photo, as ratings
+static void _go_to_value(DtAppSlider *s,
+                         const int way)
+{
+  GPtrArray *values = g_ptr_array_new();
+  _find_values(gtk_widget_get_ancestor(s->entry, GTK_TYPE_WINDOW), values);
+  guint i;
+  if(g_ptr_array_find(values, s->entry, &i))
+  {
+    GtkWidget *next = g_ptr_array_index(values, (i + values->len + way) % values->len);
+    if(next == s->entry) _read_entry(s);
+    // selects the value whole
+    gtk_widget_grab_focus(next);
+  }
+  g_ptr_array_free(values, TRUE);
+}
+
+static void _forget_select(DtAppSlider *s)
+{
+  if(s->select_id) g_source_remove(s->select_id);
+  s->select_id = 0;
 }
 
 static gboolean _entry_key(GtkEventControllerKey *controller,
@@ -259,12 +311,20 @@ static gboolean _entry_key(GtkEventControllerKey *controller,
                            const GdkModifierType state,
                            DtAppSlider *s)
 {
+  // what is typed right after the focus must not be selected
+  _forget_select(s);
   switch(keyval)
   {
+    case GDK_KEY_Tab:
+    case GDK_KEY_KP_Tab:
+    case GDK_KEY_ISO_Left_Tab:
+      if(state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) return FALSE;
+      _go_to_value(s, keyval == GDK_KEY_ISO_Left_Tab || (state & GDK_SHIFT_MASK) ? -1 : 1);
+      return TRUE;
     case GDK_KEY_Return:
     case GDK_KEY_KP_Enter:
       _read_entry(s);
-      gtk_editable_select_region(GTK_EDITABLE(s->entry), 0, -1);
+      dt_app_release_focus();
       return TRUE;
     case GDK_KEY_Escape:
       _show_value(s);
@@ -275,9 +335,11 @@ static gboolean _entry_key(GtkEventControllerKey *controller,
   }
 }
 
-static gboolean _select_all(gpointer entry)
+static gboolean _select_all(gpointer data)
 {
-  if(gtk_widget_has_focus(entry)) gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
+  DtAppSlider *s = data;
+  s->select_id = 0;
+  if(gtk_widget_has_focus(s->entry)) gtk_editable_select_region(GTK_EDITABLE(s->entry), 0, -1);
   return G_SOURCE_REMOVE;
 }
 
@@ -286,18 +348,21 @@ static gboolean _select_all(gpointer entry)
 static void _entry_enter(GtkEventController *controller,
                          DtAppSlider *s)
 {
-  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _select_all, g_object_ref(s->entry), g_object_unref);
+  _forget_select(s);
+  s->select_id = g_idle_add(_select_all, s);
 }
 
 static void _entry_leave(GtkEventController *controller,
                          DtAppSlider *s)
 {
+  _forget_select(s);
   _read_entry(s);
   gtk_editable_select_region(GTK_EDITABLE(s->entry), 0, 0);
 }
 
 static void _finalize(GObject *object)
 {
+  _forget_select(DT_APP_SLIDER(object));
   g_free(DT_APP_SLIDER(object)->unit);
   G_OBJECT_CLASS(dt_app_slider_parent_class)->finalize(object);
 }

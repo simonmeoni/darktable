@@ -425,6 +425,12 @@ def test_advanced_mode(app, check):
     app.send("tool reglages")
     app.send("sleep 0.2")
     before = _zones(app)
+    # the button is under all the sections
+    x, y, width, height = before["right"]
+    app.move(x + width // 2, y + height // 2)
+    for _ in range(40):
+        app.xdotool("click", "5")
+    app.send("sleep 0.5")
     app.click_on("app-enter-advanced")
     app.send("ready")
     app.send("sleep 0.5")

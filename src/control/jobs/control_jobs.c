@@ -45,6 +45,8 @@
 #include "imageio/imageio_module.h"
 #include "imageio/imageio_rawspeed.h"
 
+#include "gui/app/app_shell.h"
+#include "gui/app/selection/selection_hdr.h"
 #include "gui/gtk.h"
 #include "gui/hist_dialog.h"
 
@@ -418,6 +420,11 @@ typedef struct dt_control_merge_hdr_t
 
   // 0 - ok; 1 - errors, abort
   gboolean abort;
+
+  guint app_id;        // of the message of the app, 0 outside it
+  const char *app_why; // the reason of abort, in its words
+  char app_file[DT_MAX_FILENAME_LEN + 64]; // where it is, if it names a file
+  int app_merged;      // frames that are in pixels
 } dt_control_merge_hdr_t;
 
 typedef struct dt_control_merge_hdr_format_t
@@ -544,7 +551,8 @@ static int _control_merge_hdr_process(dt_imageio_module_data_t *datai,
   }
   if(!d->pixels || !d->weight)
   {
-    dt_control_log(_("unable to allocate memory for HDR merge"));
+    d->app_why = "la mémoire manque.";
+    if(!d->app_id) dt_control_log(_("unable to allocate memory for HDR merge"));
     d->abort = TRUE;
     return 1;
   }
@@ -558,7 +566,8 @@ static int _control_merge_hdr_process(dt_imageio_module_data_t *datai,
      || image.buf_dsc.channels != 1
      || image.buf_dsc.datatype != TYPE_UINT16)
   {
-    dt_control_log(_("exposure bracketing only works on raw images."));
+    d->app_why = "il faut des photos RAW.";
+    if(!d->app_id) dt_control_log(_("exposure bracketing only works on raw images."));
     d->abort = TRUE;
     return 1;
   }
@@ -568,7 +577,8 @@ static int _control_merge_hdr_process(dt_imageio_module_data_t *datai,
      || datai->height != d->ht
      || d->orientation != image.orientation)
   {
-    dt_control_log(_("images have to be of same size and orientation!"));
+    d->app_why = "il faut des photos de même taille et dans le même sens.";
+    if(!d->app_id) dt_control_log(_("images have to be of same size and orientation!"));
     d->abort = TRUE;
     return 1;
   }
@@ -678,14 +688,71 @@ static int _control_merge_hdr_process(dt_imageio_module_data_t *datai,
       }
     }
 
+  d->app_merged++;
   return 0;
+}
+
+// in the app a merge has all its photos, or is not made: what is left of them
+// would pass for the whole. FALSE: d says why
+static gboolean _control_merge_hdr_app_refuses(dt_control_merge_hdr_t *d,
+                                               const dt_imgid_t imgid,
+                                               const char *why)
+{
+  const dt_image_t *img = dt_image_cache_get(imgid, 'r');
+  snprintf(d->app_file, sizeof(d->app_file), "le fichier %s %s.", img ? img->filename : "", why);
+  if(img) dt_image_cache_read_release(img);
+  d->app_why = d->app_file;
+  d->abort = TRUE;
+  return FALSE;
+}
+
+static gboolean _control_merge_hdr_app_all_there(dt_control_merge_hdr_t *d,
+                                                 const GList *images)
+{
+  for(const GList *l = images; l; l = g_list_next(l))
+  {
+    const dt_imgid_t imgid = GPOINTER_TO_INT(l->data);
+    char path[PATH_MAX] = { 0 };
+    gboolean from_cache = TRUE;
+    dt_image_full_path(imgid, path, sizeof(path), &from_cache);
+    if(!path[0] || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
+      return _control_merge_hdr_app_refuses(d, imgid, "est introuvable");
+  }
+  return TRUE;
+}
+
+// before the export, that would say it in the words of darktable
+static gboolean _control_merge_hdr_app_can_read(dt_control_merge_hdr_t *d,
+                                                const dt_imgid_t imgid)
+{
+  dt_mipmap_buffer_t buf;
+  dt_mipmap_cache_get(&buf, imgid, DT_MIPMAP_FULL, DT_MIPMAP_BLOCKING, 'r');
+  const gboolean read = buf.buf && buf.width && buf.height;
+  dt_mipmap_cache_release(&buf);
+  return read || _control_merge_hdr_app_refuses(d, imgid, "ne peut pas être lu");
+}
+
+// the writer answers nothing. FALSE: no file is left, d says why
+static gboolean _control_merge_hdr_app_written(dt_control_merge_hdr_t *d,
+                                               const char *path)
+{
+  GStatBuf st;
+  if(g_stat(path, &st))
+    d->app_why = "le dossier des photos refuse l’écriture.";
+  else if((size_t)st.st_size < (size_t)d->wd * d->ht * sizeof(float))
+  {
+    g_unlink(path);
+    d->app_why = "le fichier n’a pas pu être écrit en entier. Le disque est peut-être plein.";
+  }
+  return d->app_why == NULL;
 }
 
 // Validate that the selected images form a consistent raw exposure bracket.
 // Reject non-raw inputs, already-merged HDR DNGs, or images with mismatched
 // resolution/orientation before expensive decode/align work. Returns TRUE if
 // mergeable, otherwise logs the odd file and returns FALSE.
-static gboolean _control_merge_hdr_validate(GList *images)
+static gboolean _control_merge_hdr_validate(GList *images,
+                                            const guint app_id)
 {
   gboolean have_ref = FALSE;
   int32_t ref_width = 0, ref_height = 0;
@@ -711,8 +778,9 @@ static gboolean _control_merge_hdr_validate(GList *images)
     // an undecoded frame; _control_merge_hdr_process() is the real guard.
     if(!(flags & DT_IMAGE_RAW) || (flags & DT_IMAGE_HDR) || (flags & DT_IMAGE_MONOCHROME))
     {
-      dt_control_log(_("HDR merge aborted: `%s' is not a raw exposure"
-                       " (already merged HDR, monochrome or non-raw image)"), filename);
+      if(app_id) dt_app_hdr_end(app_id, NULL, "il faut des photos RAW.");
+      else dt_control_log(_("HDR merge aborted: `%s' is not a raw exposure"
+                            " (already merged HDR, monochrome or non-raw image)"), filename);
       return FALSE;
     }
 
@@ -727,8 +795,11 @@ static gboolean _control_merge_hdr_validate(GList *images)
             || height != ref_height
             || orientation != ref_orientation)
     {
-      dt_control_log(_("HDR merge aborted: `%s' has a different size"
-                       " or orientation"), filename);
+      if(app_id)
+        dt_app_hdr_end(app_id, NULL, "il faut des photos de même taille et dans le même sens.");
+      else
+        dt_control_log(_("HDR merge aborted: `%s' has a different size"
+                         " or orientation"), filename);
       return FALSE;
     }
   }
@@ -744,13 +815,17 @@ static int32_t _control_merge_hdr_job_run(dt_job_t *job)
 
   // reject mismatched selections (already-merged HDR DNGs, differing resolution
   // or orientation) before doing any expensive decode / alignment work
-  if(!_control_merge_hdr_validate(t))
+  // the app has its own messages
+  const guint app_id = dt_app_shell_active() ? dt_app_hdr_begin() : 0;
+  if(!_control_merge_hdr_validate(t, app_id))
     return 0;
 
   dt_control_job_set_progress_message(job, ngettext("merging %d image",
                                                     "merging %d images", total), total);
 
-  dt_control_merge_hdr_t d = (dt_control_merge_hdr_t){.epsw = 1e-8f, .abort = FALSE };
+  dt_control_merge_hdr_t d = (dt_control_merge_hdr_t){.epsw = 1e-8f, .abort = FALSE, .app_id = app_id };
+
+  if(app_id && !_control_merge_hdr_app_all_there(&d, t)) goto end;
 
   // Opt-in auto-alignment of the brackets (only when built with OpenCV).
 #ifdef HAVE_OPENCV
@@ -767,9 +842,9 @@ static int32_t _control_merge_hdr_job_run(dt_job_t *job)
     align_params.sift_keypoints = dt_conf_get_int("plugins/lighttable/hdr_merge_sift_keypoints");
     align_params.debug_images = dt_conf_get_bool("plugins/lighttable/hdr_merge_debug_images");
     d.align = dt_hdr_alignment_new(&align_params);
-    if(d.align)
+    if(d.align && !app_id)
       dt_control_log(_("merging HDR: auto-aligning exposure brackets"));
-    else
+    else if(!d.align)
       d.align_enabled = FALSE;
   }
 #endif
@@ -800,6 +875,7 @@ static int32_t _control_merge_hdr_job_run(dt_job_t *job)
         p = g_list_next(p))
     {
       const dt_imgid_t pimgid = GPOINTER_TO_INT(p->data);
+      if(app_id && !_control_merge_hdr_app_can_read(&d, pimgid)) break;
       dt_imageio_export_with_flags(pimgid, "unused", &buf, (dt_imageio_module_data_t *)&dat,
                                    TRUE, FALSE, TRUE, TRUE, FALSE, 1.0,
                                    FALSE, "pre:rawprepare", FALSE,
@@ -833,17 +909,22 @@ static int32_t _control_merge_hdr_job_run(dt_job_t *job)
     if(d.abort) goto end;
 
     const dt_imgid_t imgid = GPOINTER_TO_INT(t->data);
+    if(app_id && !_control_merge_hdr_app_can_read(&d, imgid)) goto end;
     dt_imageio_export_with_flags(imgid, "unused", &buf, (dt_imageio_module_data_t *)&dat,
                                  TRUE, FALSE, TRUE, TRUE, FALSE, 1.0,
                                  FALSE, "pre:rawprepare", FALSE,
                                  FALSE, DT_COLORSPACE_NONE, NULL, DT_INTENT_LAST, NULL,
                                  NULL, num, total, NULL, -1);
 
+    if(app_id && !d.abort && d.app_merged < num)
+      _control_merge_hdr_app_refuses(&d, imgid, "ne peut pas être lu");
+
     t = g_list_next(t);
 
     /* update the progress bar */
     fraction += 1.0 / (total + 1);
     dt_control_job_set_progress(job, fraction);
+    if(app_id) dt_app_hdr_progress(app_id, fraction);
     num++;
   }
 
@@ -889,11 +970,12 @@ static int32_t _control_merge_hdr_job_run(dt_job_t *job)
                              (const float (*))d.wb_coeffs,
                              d.adobe_XYZ_to_CAM);
   free(exif);
+  if(app_id && !_control_merge_hdr_app_written(&d, pathname)) goto end;
 
   dt_control_job_set_progress(job, 1.0);
 
   while(*c != '/' && c > pathname) c--;
-  dt_control_log(_("wrote merged HDR `%s'"), c + 1);
+  if(!app_id) dt_control_log(_("wrote merged HDR `%s'"), c + 1);
 
   // import new image
   gchar *directory = g_path_get_dirname((const gchar *)pathname);
@@ -901,6 +983,14 @@ static int32_t _control_merge_hdr_job_run(dt_job_t *job)
   const dt_filmid_t filmid = dt_film_new(&film, directory);
   const dt_imgid_t imageid = dt_image_import(filmid, pathname, TRUE, TRUE);
   g_free(directory);
+  if(app_id && !dt_is_valid_imgid(imageid))
+  {
+    g_unlink(pathname);
+    d.app_why = "la photo n’a pas pu être ajoutée à la bibliothèque.";
+    goto end;
+  }
+  if(app_id) dt_app_hdr_end(app_id, c + 1, NULL);
+  d.app_id = 0;
 
   // refresh the thumbtable view
   dt_collection_update_query(darktable.collection,
@@ -910,6 +1000,7 @@ static int32_t _control_merge_hdr_job_run(dt_job_t *job)
   dt_control_queue_redraw_center();
 
 end:
+  if(d.app_id) dt_app_hdr_end(d.app_id, NULL, d.app_why);
   free(d.pixels);
   free(d.weight);
   if(d.aligned_buf) dt_free_align(d.aligned_buf);

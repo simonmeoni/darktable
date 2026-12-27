@@ -132,7 +132,7 @@ class App:
         self.move(self.size()[0] // 2, 3)
 
     def _read(self, process, answers):
-        # its own queue: the end of an app is not the end of the next one
+        # not self.answers: the end of a run must not be read as that of the next
         for line in process.stdout:
             self.log.write(line)
             self.log.flush()
@@ -237,10 +237,23 @@ class App:
 
     def choose(self, path):
         """answers the open dialog of GTK"""
-        time.sleep(0.7)
-        dialog = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()
-        dialog = [w for w in dialog if w != self.window][-1]
-        self.xdotool("windowfocus", "--sync", dialog)
+        end = time.time() + 10
+        dialog = None
+        while not dialog:
+            time.sleep(0.2)
+            try:
+                windows = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()
+                other = [w for w in windows if w != self.window][-1]
+                self.xdotool("windowfocus", other)
+                time.sleep(0.2)
+                if self.xdotool("getwindowfocus").strip() == other:
+                    dialog = other
+            except (IndexError, subprocess.CalledProcessError):
+                # not there yet, or not ready for the focus
+                pass
+            if time.time() > end:
+                raise AssertionError("the dialog does not take the focus")
+        time.sleep(0.5)
         self.xdotool("key", "ctrl+l")
         self.xdotool("type", "--delay", "15", path)
         time.sleep(0.5)

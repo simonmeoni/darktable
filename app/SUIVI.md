@@ -9,12 +9,12 @@
 | 2. Cadre de l'app | validé | rien | `app/lot-2-cadre` | [passage 52010702779](https://github.com/simonmeoni/darktable/actions/runs/52010702779), détail ci-dessous |
 | 3. Retouche | en cours | 2 | `app/lot-3-retouche` | |
 | 4. Revue des défauts | à faire | 1, 3 | | |
-| 5. Réglages simples | en cours | 2 | `app/lot-5-reglages` | |
+| 5. Réglages simples | validé sous Linux, vitesse à mesurer sur Mac | rien | `app/lot-5-reglages` | détail ci-dessous |
 | 6. Masques et peau | à faire | 3, 5 | | |
-| 7. Presets Lightroom | à faire | 5 | | |
-| 8. Albums et export | à faire | 9 | | |
-| 9. Import et tri | en cours | 2 | `app/lot-9-import` | |
-| 10. Copier et versions | à faire | 5 | | |
+| 7. Presets Lightroom | en cours | rien | `app/lot-7-presets` | |
+| 8. Albums et export | en cours | rien | `app/lot-8-albums` | |
+| 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
+| 10. Copier et versions | en cours | rien | `app/lot-10-versions` | |
 | 11. Finition | à faire | 4, 6, 7, 8, 10 | | |
 
 ## Lot 0, exigences
@@ -50,11 +50,53 @@ Tests d'interface : `src/tests/gui/run.py`, 287 contrôles passés sous Linux, 0
 Reste connu :
 
 - Position d'un point : 0,8 px au plus à 100 %, jusqu'à 1,5 px en vue ajustée. À reprendre dans le lot 3.
-- Importer un dossier ignore ses sous-dossiers, et Cmd A ne fait rien dans la grille : lot 9.
+- Corrigé dans le lot 9 : importer un dossier ignorait ses sous-dossiers, et Cmd A ne faisait rien dans la grille.
 - Rétablir peut être perdu si Cmd Z est tapé avant la fin du chargement de la photo.
 - Corrigé depuis, sur `app/socle` : plantage au démarrage, dans darktable aussi. Un script Lua dessinait l'interface depuis un autre fil. Après correction, 0 plantage sur 51 premiers lancements et sur 50 démarrages en mode avancé (7 sur 50 juste avant). La touche X ignorée une fois sur deux et deux Cmd Z rapides qui annulaient trois étapes sont corrigés aussi.
 - Vu une seule fois sous Linux : plantage pendant le dessin des repères du module Retouche d'origine (`_brush_events_post_expose`, `src/develop/masks/brush.c`), photo ouverte. Le lot 3 dessine ses propres repères ; à garder en tête pour le lot 6 et le mode avancé.
 - macOS demande l'accès au réseau local à la première ouverture. Cause non cherchée.
+
+## Lot 9, exigences
+
+Sous Linux : 62 tests unitaires sans échec, 329 contrôles d'interface du lot sans échec (`src/tests/gui/run.py lot9`). Sur Mac, [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342) : 63 tests unitaires, 0 échec, 1 sauté (`test_colorin_rgb_opencl`), grille regardée. Un agent neuf a vérifié le lot cinq fois et accepté la fusion ; la dernière correction, `8a4ff68`, a été revérifiée par la session pilote.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Une carte importée puis triée au clavier | validé sous Linux, avec une carte simulée | `test_lot9_import.py`, `test_lot9_tri.py` : 12 photos importées, carte inchangée, puis notes, retenue et rejet au clavier seul |
+| Feuille d'import : vignettes à cocher, copier ou laisser sur place, dossier, album, préréglage, deuxième copie | validé | `test_lot9_import.py`, `test_lot9_surete.py` ; déjà importées grisées |
+| « Tu peux éjecter la carte » seulement après vérification de chaque copie | validé | `test_lot9_surete.py`. Contrôle à part : l'empreinte de chaque photo de la carte se retrouve dans la bibliothèque, aussi après « Réessayer » et une reprise avec une copie abîmée ou effacée entre-temps |
+| L'avertissement « N'efface pas la carte » reste tant qu'une photo manque | validé | `a_warning_stays`, `warnings_go_when_safe`, deux cartes de même nom comprises |
+| Disque plein, arrêt, carte retirée : rien n'est perdu, reprise | validé | `test_full_disk`, `test_stop_and_lost_card`, `test_importer_copy` |
+| Rien n'est écrit sur la carte, aucun fichier existant n'est remplacé | validé | empreintes de la carte avant et après, `test_importer_names` |
+| Filtres et tri comparés à la base | validé | `test_filters`, `test_filtres_rules` |
+| Fusion HDR, originaux gardés | validé | `test_hdr`, `test_lot9_hdr.py` |
+| Original introuvable, bouton Retrouver, réglages gardés | validé | `test_lost_original`, `test_lost_in_the_film_strip` |
+| Capture connectée | à juger par l'utilisateur | branchée sur le code de darktable, jamais essayée avec un vrai boîtier |
+| Vraie carte, vrai SSD externe, sur Mac | à juger par l'utilisateur | les disques des tests sont simulés |
+
+Reste connu :
+
+- Les avertissements d'une carte ne survivent pas à la fermeture de l'app. À l'ouverture suivante de la carte, les photos manquantes sont de nouveau cochées et l'app ne dit pas d'éjecter.
+- Une photo ouverte directement sur une carte depuis le Finder puis notée écrit son fichier `.xmp` sur la carte, comme darktable. À revoir au lot 11.
+- Rétablir deux corrections très vite rate parfois avec le module Retouche d'origine : le lot 3 le remplace.
+
+## Lot 5, exigences
+
+Après la fusion, sous Linux : 64 tests unitaires sans échec, 919 contrôles d'interface sans échec (`run.py lot2 lot5 lot9`), dont 300 pour ce lot, et 4 tests d'images sur 4 (`0001`, `0004`, `0021`, `0026`). Un agent neuf a vérifié le lot. Pas encore essayé sur Mac : le DMG attend le tag de version.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Chaque curseur du prototype agit sur l'image, dans le bon sens | validé | `test_lot5_curseurs.py`, sur des images exportées |
+| Limites, pas et départ du tableau de `DESIGN.md` | validé | `test_reglages_calc` (`_test_contract`, `_test_neutral`, `_test_module_limits`) |
+| Réglages à zéro : image inchangée | validé | `_test_neutral` ; 90 exports sur 90 identiques à ceux de darktable 5.8.0 |
+| Courbe à 16 points et par couleur, mélangeur, étalonnage, profils, « Auto », « N&B », œil de chaque section | validé | `test_lot5_sections.py` |
+| Pipette, valeur tapée, double-clic, un glissement = une annulation | validé | `test_lot5_reglages.py` |
+| Voile : la photo arrive toujours, et c'est la bonne | validé | `test_lot5_voile.py` ; blocage de darktable corrigé dans `hazeremoval.c` |
+| Recadrer : format, redresser, perspective, retourner, cadre sur la photo | validé | `test_lot5_recadrer.py`, `test_lot5_ashift.py`, `test_recadrer_calc` |
+| « Réglé dans darktable » à côté du curseur | validé | `test_lot5_ailleurs.py`, `test_lot5_contraste.py` |
+| Réponse d'un curseur en moins de 100 ms | à mesurer sur Mac | sur la machine de test, chargée et sans carte graphique : écriture en 1 à 15 ms, mais photo à jour en 210 à 660 ms au pire. La fenêtre n'est jamais bloquée plus de 60 ms |
+
+Reste connu : le défaut corrigé dans `hazeremoval.c` a la même forme dans `colorreconstruction.c`, `globaltonemap.c` et `levels.c`, que l'app n'utilise pas. Non touchés.
 
 ## Lot 1, mesures sur les photos de contrôle
 
@@ -84,17 +126,26 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `src/common/undo.[ch]` | notes annulables après un changement de photo, type et photo de l'étape |
 | `src/common/styles.c` | pas de message pour les styles au premier lancement |
 | `src/lua/call.c`, `src/lua/gui.c`, `src/control/signal.c` | plantages au démarrage |
-| `src/dtgtk/thumbnail.c`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
+| `src/dtgtk/thumbnail.[ch]`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
+| `src/control/jobs/control_jobs.c`, `src/views/darkroom.c` | fusion HDR : échecs et messages ; photo introuvable : message du cadre |
+| `src/iop/hazeremoval.c` | voile : la photo attendait une mesure qui ne venait jamais |
 | `data/darktableconfig.xml.in` | réglages du cadre, aucune étoile sur une photo neuve |
 | `src/CMakeLists.txt`, `data/CMakeLists.txt`, `src/tests/unittests/CMakeLists.txt` | nos fichiers et nos tests |
 | `src/tests/unittests/common/` : `CMakeLists.txt`, `test_spektra_pack.c` | test des dossiers séparés |
 
 ## À juger par l'utilisateur
 
+- Agrément des curseurs, et leur vitesse sur son Mac (lot 5).
+- Import d'une vraie carte et d'un vrai SSD, capture avec un vrai boîtier (lot 9).
 - Marquage des poussières sur les RAW, `essai-poussieres/marquage_raw.json`.
 
 ## Décisions et blocages
 
+- Grille : l'utilisateur demande un bouton « Préréglage… » qui applique un preset à toutes les photos choisies (27 décembre 2026). Absent des carnets et de la maquette, fait dans le lot 7.
+- DMG : à la demande de l'utilisateur (27 décembre 2026), « DMG Mac » ne tourne que sur un tag `app-v…`, et le lien est envoyé pour la version finale. Les lots 3, 5 et suivants sont donc validés sous Linux ; ce qui est propre au Mac reste à prouver sur le tag, avant d'envoyer le lien.
+- Outil Retouche : l'utilisateur demande de suivre strictement le dessin de Lightroom (27 décembre 2026). Cette demande passe avant `DESIGN.md` et la maquette pour cet outil : une seule série de curseurs, repères fins et vides au milieu, cachés quand le pointeur quitte la photo, aucune trace peinte sur le résultat, `Option` + clic pour supprimer.
+- L'essai de l'utilisateur sur un TIFF portait sur l'ancien module de darktable, réglé sur une seule couche d'ondelettes : il ne corrigeait presque rien. Le nouvel outil enlève les poussières sur des TIFF simulés de 8, 16 et 32 bits, gris ou avec couche alpha.
+- Curseur Contraste : l'utilisateur garde la version actuelle, faite avec `colorbalancergb`, plutôt que `sigmoid` cité dans `TECHNIQUE.md` (27 décembre 2026, sur images de comparaison).
 - Nom de l'app : à trouver. « Retouche » est provisoire, dans le nom du fichier seulement. Le dossier de réglages, `darktable-retouche`, ne changera pas avec le nom.
 - Machines Mac de GitHub saturées le 26 décembre 2026 : « The job was not acquired by Runner ». Les passages sont relancés sans toucher au code.
 - Non corrigé : trois textes d'aide des préférences avancées citent encore `~/.config/darktable` et `.cache/darktable`. Les changer casserait leur traduction.
