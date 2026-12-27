@@ -407,10 +407,23 @@ static void _show_panel(void)
   }
 }
 
+static const char *const _over = "Recherche arrêtée : son masque n’existe plus";
+
+// it was for a mask that is not there any more
+static gboolean _is_over(const dt_app_find_request_t *request)
+{
+  return dt_is_valid_maskid(request->to) && !_find(request->to);
+}
+
+static void _found(const dt_app_find_request_t *request,
+                   const dt_app_find_end_t end,
+                   dt_masks_form_t *form);
+
 static void _reload(void)
 {
   dt_app_masks_free(_m.masks);
   _m.masks = dt_app_masks_list();
+  if(_m.imgid == dt_app_photo() && dt_app_find_cancel(_found, _is_over)) dt_app_toast(_over);
   if(!_find(_m.chosen))
   {
     _m.chosen = NO_MASKID;
@@ -647,6 +660,12 @@ static void _found(const dt_app_find_request_t *request,
   static const char *const done[] = { "Sujet isolé", "Ciel isolé", "Fond isolé", "Objet isolé" };
   if(end == DT_APP_FIND_NOTHING) dt_app_toast(nothing[request->what]);
   if(!form) return;
+  if(_is_over(request))
+  {
+    dt_masks_free_form(form);
+    dt_app_toast(_over);
+    return;
+  }
   // a gesture may be under way: it was asked for before
   _finish();
   if(request->tag == _AGAIN)
@@ -1656,7 +1675,10 @@ static void _closed(void)
   _m.combine = -1;
   _m.model_for = _NO_TOOL;
   // it would make a mask that nobody sees come
-  if(dt_app_find_cancel(_found)) dt_app_toast("Recherche arrêtée : l’outil Masques est fermé");
+  if(dt_app_find_cancel(_found, NULL))
+    dt_app_toast(dt_app_tool_is_open("masques")
+                 ? "Recherche arrêtée : la photo n’est plus affichée"
+                 : "Recherche arrêtée : l’outil Masques est fermé");
   dt_app_zone_look_forget();
   dt_app_find_forget();
 }
@@ -1670,7 +1692,8 @@ static void _photo_changed(const dt_imgid_t imgid)
     _drop();
     _m.gesture = _NONE;
     g_array_set_size(_m.stroke, 0);
-    dt_app_find_cancel(_found);
+    if(dt_app_find_cancel(_found, NULL))
+      dt_app_toast("Recherche arrêtée : la photo n’est plus affichée");
     dt_app_zone_look_forget();
     _m.chosen = NO_MASKID;
     _m.tool = _NO_TOOL;

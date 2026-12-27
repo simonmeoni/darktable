@@ -168,7 +168,7 @@ static gboolean _stop_looking(void)
 {
   _s.pending = 0;
   _s.asked = _s.show_found = FALSE;
-  return dt_app_find_cancel(_found_skin);
+  return dt_app_find_cancel(_found_skin, NULL);
 }
 
 static void _forget_photo(void)
@@ -749,7 +749,10 @@ static void _unmapped(GtkWidget *widget,
 {
   _finish();
   // it would change a photo that nobody looks at that way any more
-  if(_stop_looking()) dt_app_toast("Recherche de la peau arrêtée : l’outil Retouche est fermé");
+  if(_stop_looking())
+    dt_app_toast(dt_app_tool_is_open("retouche")
+                 ? "Recherche de la peau arrêtée : la photo n’est plus affichée"
+                 : "Recherche de la peau arrêtée : l’outil Retouche est fermé");
   _s.mode = _NO_MODE;
   _s.shown = _s.pressed = FALSE;
   dt_app_canvas_pop(&_canvas);

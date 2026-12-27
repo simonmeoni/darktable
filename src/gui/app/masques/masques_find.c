@@ -19,6 +19,8 @@
 #include "gui/app/masques/masques_find.h"
 #include "gui/app/app_shell.h"
 #include "gui/app/masques/masques.h"
+#include "gui/app/masques/masques_cut.h"
+#include "gui/app/masques/masques_file.h"
 #include "gui/app/masques/masques_model.h"
 
 #include "common/dtdata.h"
@@ -248,12 +250,43 @@ static float *_search(const dt_app_find_request_t *r,
 
 /* ---- back in the GUI thread ---- */
 
+static gboolean _write_mask(const _job_t *j,
+                            dt_dtdata_ref_t *ref)
+{
+  if(!dt_dtdata_write_gray(j->imgid, DT_DTDATA_KIND_MASK, DT_DTDATA_ORIGIN_REGENERABLE,
+                           "retouche", j->mask, j->width, j->height, 8, ref))
+    return FALSE;
+  // the same pixels were in it already: they are not written again, even when
+  // they are damaged
+  int width = 0, height = 0;
+  float *mask = dt_dtdata_read_gray(j->imgid, ref, &width, &height);
+  dt_free_align(mask);
+  return mask != NULL;
+}
+
 static dt_masks_form_t *_store(const _job_t *j)
 {
   dt_masks_point_object_t *first = calloc(1, sizeof(dt_masks_point_object_t));
   if(!first) return NULL;
-  if(!dt_dtdata_write_gray(j->imgid, DT_DTDATA_KIND_MASK, DT_DTDATA_ORIGIN_REGENERABLE,
-                           "retouche", j->mask, j->width, j->height, 8, &first->ref))
+  gboolean written = _write_mask(j, &first->ref);
+  if(!written)
+  {
+    char path[PATH_MAX] = { 0 };
+    dt_dtdata_path(j->imgid, path, sizeof(path));
+    gchar *aside = dt_app_zone_file_mend(path);
+    if(aside)
+    {
+      written = _write_mask(j, &first->ref);
+      gchar *name = g_path_get_basename(aside);
+      gchar *text = g_strdup_printf("Le fichier des zones de cette photo était abîmé. Il est gardé "
+                                    "à côté d’elle : %s", name);
+      dt_app_error(text, NULL, NULL, NULL);
+      g_free(text);
+      g_free(name);
+      g_free(aside);
+    }
+  }
+  if(!written)
   {
     free(first);
     return NULL;
@@ -298,12 +331,18 @@ static void _undone(gpointer data,
 static void _write_steps(void)
 {
   dt_undo_clear(darktable.undo, DT_UNDO_MASK);
+  // a search changes nothing yet: what could be done again still can
+  dt_pthread_mutex_lock(&darktable.undo->mutex);
+  GList *again = darktable.undo->redo_list;
+  darktable.undo->redo_list = NULL;
   for(GList *l = _waiting; l; l = g_list_next(l))
   {
     const _job_t *j = l->data;
     if(j->found && !j->undone)
       dt_undo_record(darktable.undo, l->data, DT_UNDO_MASK, NULL, _undone, NULL);
   }
+  darktable.undo->redo_list = again;
+  dt_pthread_mutex_unlock(&darktable.undo->mutex);
   dt_app_refresh();
 }
 
@@ -497,14 +536,15 @@ gboolean dt_app_find(const dt_app_find_request_t *request,
   return TRUE;
 }
 
-gboolean dt_app_find_cancel(dt_app_found_t found)
+gboolean dt_app_find_cancel(dt_app_found_t found,
+                            gboolean (*is_over)(const dt_app_find_request_t *request))
 {
   GList *all = g_list_copy(_waiting);
   gboolean any = FALSE;
   for(GList *l = all; l; l = g_list_next(l))
   {
     _job_t *j = l->data;
-    if(j->found != found) continue;
+    if(j->found != found || (is_over && !is_over(&j->request))) continue;
     _give_up(j, FALSE);
     any = TRUE;
   }

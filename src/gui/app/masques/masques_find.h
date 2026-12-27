@@ -66,9 +66,10 @@ typedef void (*dt_app_found_t)(const dt_app_find_request_t *request,
 gboolean dt_app_find(const dt_app_find_request_t *request,
                      dt_app_found_t found);
 
-/** forgets all that is to answer to found, which is not called. FALSE: there
- *  was nothing */
-gboolean dt_app_find_cancel(dt_app_found_t found);
+/** forgets what is to answer to found, which is not called: all, or if is_over
+ *  is not NULL, only the requests that it says TRUE for. FALSE: there was nothing */
+gboolean dt_app_find_cancel(dt_app_found_t found,
+                            gboolean (*is_over)(const dt_app_find_request_t *request));
 
 gboolean dt_app_finding(void);
 
