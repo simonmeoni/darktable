@@ -399,6 +399,7 @@ void dt_app_scan_free(dt_app_scan_t *scan)
   if(!scan) return;
   g_ptr_array_free(scan->photos, TRUE);
   g_ptr_array_free(scan->unread, TRUE);
+  g_ptr_array_free(scan->folders, TRUE);
   g_ptr_array_free(scan->cards, TRUE);
   g_ptr_array_free(scan->disks, TRUE);
   g_free(scan);
@@ -412,6 +413,17 @@ char *dt_app_import_mark(const char *name,
   char date[DT_DATETIME_EXIF_LENGTH];
   dt_datetime_unix_to_exif(date, sizeof(date), &time);
   return g_strconcat(name, "-", date, NULL);
+}
+
+char *dt_app_import_key(const char *path,
+                        const uint64_t size,
+                        const int64_t mtime)
+{
+  char *name = g_path_get_basename(path);
+  char *key = g_strdup_printf("%s|%" G_GUINT64_FORMAT "|%" G_GINT64_FORMAT, name,
+                              (guint64)size, (gint64)mtime);
+  g_free(name);
+  return key;
 }
 
 static GMutex _doubts_mutex;
@@ -546,7 +558,10 @@ static void _scan(_walk_t *walk,
     if(!name)
     {
       // the end, or a card that fails
+      GStatBuf st;
       if(errno) _not_read(walk, folder);
+      else if(!g_stat(folder, &st))
+        g_ptr_array_add(scan->folders, dt_app_import_key(folder, st.st_size, st.st_mtime));
       break;
     }
     // what a Mac leaves on a card: ._IMG_0001.CR2, .Trashes
@@ -597,6 +612,7 @@ dt_app_scan_t *dt_app_import_scan_but(const char *folder,
   dt_app_scan_t *scan = g_new0(dt_app_scan_t, 1);
   scan->photos = g_ptr_array_new_with_free_func(_found_free);
   scan->unread = g_ptr_array_new_with_free_func(g_free);
+  scan->folders = g_ptr_array_new_with_free_func(g_free);
   scan->cards = g_ptr_array_new_with_free_func(g_free);
   scan->disks = g_ptr_array_new_with_free_func(g_free);
   _walk_t walk = { scan, strlen(folder), stop, data, but };

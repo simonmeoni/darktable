@@ -33,6 +33,11 @@ def make(app, card, names, seed=1):
 def open_source(app, folder, cells):
     if app.state()["sheet"] != "importer":
         app.click_on("app-tool-importer")
+        app.send("sleep 0.5")
+        if importer(app)["phase"] == "finished":
+            # it was opened on what the last import left
+            close(app)
+            app.click_on("app-tool-importer")
     app.send("importer source " + folder)
     return until(app, lambda s: not s["scanning"] and len(s["cells"]) == cells)
 
@@ -567,13 +572,167 @@ def test_a_warning_stays(app, check):
     shown = app.send("text app-import-state") + app.send("text app-import-detail")
     check("Ouvrir: the list", "T1.PNG" in shown, shown)
     close(app)
-    make(app, "AVERT", ["DCIM/1/T1.PNG"], 300)
+    check("closing the sheet is not closing the warning", warning in said(), said())
+    # the same file again, as the card had it
+    make(app, "AVERT", ["DCIM/1/T1.PNG"], 301)
+    os.utime(os.path.join(first, "DCIM", "1", "T1.PNG"), (1700000060, 1700000060))
     open_source(app, first, 3)
     import_closed(app, first, "avert")
     check("the same card again: gone", warning not in said(), said())
     check("and it may go", "éjecter" in said(), said())
     shutil.rmtree(first)
     shutil.rmtree(second)
+
+
+def heavy(card, name):
+    """long enough to close the sheet, or to stop"""
+    with open(os.path.join(card, "DCIM", "1", name), "wb") as f:
+        f.write(os.urandom(100 << 20))
+
+
+def sheet(app):
+    app.click_on("app-tool-importer")
+    app.send("sleep 0.8")
+    return importer(app)["shown"]
+
+
+def test_warnings_go_when_safe(app, check):
+    """never because another card, or another photo, went well"""
+    media(app, NIKON="1", CANON="1")
+    warning = "N’efface pas la carte"
+
+    def said():
+        return app.send("text app-messages")
+
+    names = ["DCIM/1/K%d.PNG" % i for i in range(3)]
+    first = make(app, "NIKON", names, 400)
+    heavy(first, "K0.PNG")
+    lost, kept = os.path.join(first, "DCIM/1/K1.PNG"), os.path.join(app.home, "K1.PNG")
+    open_source(app, first, 3)
+    os.rename(lost, kept)
+    import_closed(app, first, "nikon")
+    check("a warning", said().count(warning) == 1, said())
+
+    # another card of the same camera, that has another photo of that name
+    away = os.path.join(app.home, "premiere")
+    os.rename(first, away)
+    app.send("sleep 5")
+    make(app, "NIKON", names, 420)
+    for name in names:
+        os.utime(os.path.join(first, name), (1700090000, 1700090000))
+    heavy(first, "K0.PNG")
+    open_source(app, first, 3)
+    import_closed(app, first, "nikon2")
+    check("a card of the same name went well", "éjecter" in said(), said())
+    check("the warning about the first one stays", said().count(warning) == 1, said())
+    check("they are told apart", "NIKON : " in said() and "NIKON (import de " in said(), said())
+    app.capture("meme-nom")
+    shutil.rmtree(first)
+    os.rename(away, first)
+    app.send("sleep 5")
+
+    # the same card again, stopped and given up
+    heavy(first, "K5.PNG")
+    heavy(first, "K6.PNG")
+    open_source(app, first, 4)
+    to(app, "nikon")
+    app.click_on("app-import-go")
+    app.send("sleep 0.1")
+    app.click_on("app-import-cancel")
+    state = until(app, lambda s: s["phase"] != "running")
+    check.equal("stopped", state["phase"], "stopped")
+    app.click_on("app-import-cancel")
+    app.send("sleep 0.8")
+    check("given up: the list is there", "K1.PNG" in text(app, "app-import-detail"))
+    close(app)
+    check("and the warning", said().count(warning) == 1, said())
+
+    # a second card, with its own
+    second = make(app, "CANON", ["DCIM/1/L%d.PNG" % i for i in range(3)], 440)
+    heavy(second, "L0.PNG")
+    open_source(app, second, 3)
+    os.unlink(os.path.join(second, "DCIM/1/L1.PNG"))
+    import_closed(app, second, "canon")
+    check("two warnings", said().count(warning) == 2, said())
+    for turn in (1, 2):
+        shown = sheet(app)
+        check("both, with their cards, %d" % turn,
+              "NIKON / K1.PNG" in shown and "CANON / L1.PNG" in shown, shown)
+        app.capture("deux-listes-%d" % turn)
+        close(app)
+    check("still two", said().count(warning) == 2, said())
+
+    # still not there: one message about it, not two
+    heavy(first, "K7.PNG")
+    os.rename(kept, lost)
+    open_source(app, first, 6)
+    os.rename(lost, kept)
+    import_closed(app, first, "nikon")
+    check("again: not doubled", said().count("NIKON") == 1 and said().count(warning) == 2, said())
+    os.rename(kept, lost)
+    open_source(app, first, 6)
+    state = go(app)
+    check("safe now", "éjecter" in state["text"], state["text"])
+    close(app)
+    check("its warning goes, the other stays",
+          "NIKON" not in said() and said().count(warning) == 1, said())
+    shutil.rmtree(first)
+    shutil.rmtree(second)
+
+
+def test_unreadable_folder_warning(app, check):
+    """what an unreadable folder has is not known: all of the card must be safe"""
+    media(app, DOSSIER="1")
+    card = make(app, "DOSSIER", ["DCIM/1/N1.PNG", "DCIM/1/N2.PNG"], 460)
+    heavy(card, "N1.PNG")
+    hidden = os.path.join(card, "DCIM", "2")
+    os.symlink(os.path.join(app.home, "nulle-part"), hidden)
+    open_source(app, card, 2)
+    import_closed(app, card, "dossier")
+    check("a warning", "Garde la carte" in app.send("text app-messages"), app.send("text app-messages"))
+    shown = sheet(app)
+    check("which folder", "DCIM/2" in shown, shown)
+    close(app)
+    check("it stays", "Garde la carte" in app.send("text app-messages"))
+    app.click(*[int(v) for v in cross(app)])
+    app.send("sleep 0.4")
+    check("closed by the user", "Garde la carte" not in app.send("text app-messages"))
+    shown = sheet(app)
+    check("and gone from the sheet", "DCIM/2" not in shown, shown)
+    close(app)
+    shutil.rmtree(card)
+
+
+def cross(app):
+    x, y, width, height = app.where("app-message")
+    return x + width - 20, y + height // 2
+
+
+def test_a_picture_that_cannot_be_shown(app, check):
+    folder = os.path.join(app.home, "abime")
+    os.makedirs(folder)
+    for i in range(2):
+        with open(os.path.join(folder, "Q%d.PNG" % i), "wb") as f:
+            f.write(os.urandom(5000))
+    open_source(app, folder, 2)
+    to(app, "abime")
+    album(app, "abime")
+    go(app)
+    app.click_on("app-import-go")
+    app.send("sleep 1")
+    said = app.send("text app-log")
+    check("in our words", "Photo illisible : Q" in said and "support" not in said, said)
+    app.capture("photo-illisible")
+    app.send("sleep 8")
+    for name in glob.glob(os.path.join(app.home, "Pictures", "abime", "*.PNG")):
+        os.unlink(name)
+    # in the grid, beside the panel of the albums
+    app.click(340, 100)
+    app.send("show photo")
+    app.send("sleep 1")
+    said = app.send("text app-log")
+    check("a file that is gone", "Photo introuvable : Q" in said and "available" not in said, said)
+    app.capture("photo-introuvable")
 
 
 def test_import_the_others(app, check):

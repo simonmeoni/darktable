@@ -42,7 +42,8 @@ typedef struct dt_app_import_order_t
   char *source;        // the folder they are in
   gboolean card;       // "Tu peux éjecter la carte" makes sense
   char *whole;         // the card that source is only a folder of, or NULL
-  GHashTable *seen;    // char *: photos of source that the user saw, NULL: none
+  // photos of source that the user saw: path -> dt_app_import_key(), NULL: none
+  GHashTable *seen;
   int others;          // files that are not photos, seen there
   GList *known;        // dt_app_import_known_t *, compared before saying it
   char **unread;       // names of what could not be read in source, or NULL
@@ -103,6 +104,14 @@ const dt_app_import_order_t *dt_app_import_order(void);
 
 /** one line for each failed photo, or for what stopped it. To free. */
 char *dt_app_import_detail(void);
+
+/** is this one, a dt_app_import_key(), known to be safe in the library since
+ *  dt_app_import_start()? Its copy was compared with it. */
+gboolean dt_app_import_is_safe(const char *key);
+
+/** once it is finished: the keys of what is not safe, one for each line of
+ *  dt_app_import_detail(). To free with g_strfreev(). */
+char **dt_app_import_missing(void);
 
 /** the photos of the last import in the grid: its album, or its folder */
 void dt_app_import_show(void);

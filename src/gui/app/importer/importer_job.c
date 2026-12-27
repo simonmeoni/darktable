@@ -52,6 +52,9 @@ static struct
   dt_app_import_order_t *order;
   GList *items;
   GString *unsure;     // a line for each photo of state.unsure and .elsewhere
+  GPtrArray *missing;  // char *, the keys of all that is not safe
+  GHashTable *safe;    // char *, the keys of those that are
+  GPtrArray *folders;  // char *, the keys of those read at the last look
   dt_app_preset_run_t *presets;
   void (*changed)(void);
   dt_atomic_int stop;
@@ -163,6 +166,45 @@ static gboolean _refresh(gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+/* ---- what is safe, and what is not ---- */
+
+static char *_key(const char *path)
+{
+  const dt_app_import_order_t *order = _i.order;
+  // it was not compared with a copy: this very file is in the library
+  if(!order->copy) return g_strconcat("|", path, NULL);
+  GStatBuf st;
+  if(!g_stat(path, &st)) return dt_app_import_key(path, st.st_size, st.st_mtime);
+  const char *seen = order->seen ? g_hash_table_lookup(order->seen, path) : NULL;
+  // without a date it is never taken for another one
+  return seen ? g_strdup(seen) : g_strconcat("?", path, NULL);
+}
+
+static void _set_missing(const char *path)
+{
+  char *key = _key(path);
+  g_mutex_lock(&_i.mutex);
+  if(!_i.missing) _i.missing = g_ptr_array_new_with_free_func(g_free);
+  g_ptr_array_add(_i.missing, key);
+  g_mutex_unlock(&_i.mutex);
+}
+
+static void _set_missing_in(const char *folder,
+                            const char *name)
+{
+  char *path = g_build_filename(folder, name, NULL);
+  _set_missing(path);
+  g_free(path);
+}
+
+static void _set_safe(char *key)
+{
+  g_mutex_lock(&_i.mutex);
+  if(!_i.safe) _i.safe = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  g_hash_table_add(_i.safe, key);
+  g_mutex_unlock(&_i.mutex);
+}
+
 /* ---- the job ---- */
 
 static void _set_failure(_item_t *item,
@@ -174,6 +216,7 @@ static void _set_failure(_item_t *item,
   _i.state.failed++;
   g_mutex_unlock(&_i.mutex);
   g_free(name);
+  _set_missing(item->path);
 }
 
 static void _finish(const dt_app_import_phase_t phase,
@@ -230,6 +273,7 @@ static gboolean _import_item(_item_t *item,
     return TRUE;
   }
   item->done = TRUE;
+  _set_safe(_key(item->path));
   dt_app_import_set_doubt(item->path, FALSE);
   g_mutex_lock(&_i.mutex);
   _i.state.done++;
@@ -276,6 +320,7 @@ static void _set_unsure(const char *path,
   char *name = g_path_get_basename(path);
   _add_detail(name, why, &_i.state.unsure);
   g_free(name);
+  _set_missing(path);
 }
 
 static uint64_t _size(const char *path)
@@ -310,6 +355,8 @@ static gboolean _compare(const char *path,
   else if(status != DT_APP_COPY_DONE)
     _set_unsure(path, there ? "le fichier de la bibliothèque n’est pas identique"
                             : "pas de copie dans la bibliothèque");
+  else
+    _set_safe(_key(path));
   _i.bytes_done += _i.bytes_now;
   _i.bytes_now = 0;
   _progress(0.0, NULL);
@@ -338,8 +385,13 @@ static gboolean _look_again(const gboolean rest)
   for(guint i = 0; i < scan->unread->len; i++)
   {
     const char *name = g_ptr_array_index(scan->unread, i);
-    if(rest || !_was_unread(name)) _add_detail(name, "illisible", &_i.state.unread);
+    if(!rest && _was_unread(name)) continue;
+    _add_detail(name, "illisible", &_i.state.unread);
+    _set_missing_in(folder, name);
   }
+  if(!_i.folders) _i.folders = g_ptr_array_new_with_free_func(g_free);
+  for(guint i = 0; i < scan->folders->len; i++)
+    g_ptr_array_add(_i.folders, g_strdup(g_ptr_array_index(scan->folders, i)));
   g_mutex_lock(&_i.mutex);
   _i.state.others += rest ? scan->others : MAX(0, scan->others - order->others);
   g_mutex_unlock(&_i.mutex);
@@ -357,7 +409,11 @@ static gboolean _look_again(const gboolean rest)
       {
         const char *name = found->path + root;
         while(name[0] == '/') name++;
-        if(!pass) _add_detail(name, "pas dans la bibliothèque", &_i.state.elsewhere);
+        if(!pass)
+        {
+          _add_detail(name, "pas dans la bibliothèque", &_i.state.elsewhere);
+          _set_missing(found->path);
+        }
         missing = TRUE;
       }
       else if(!pass)
@@ -402,6 +458,22 @@ static gboolean _compare_known(void)
     go_on = FALSE;
   }
   return go_on;
+}
+
+// all is copied and compared, as far as it can be
+static void _look_back(void)
+{
+  const dt_app_import_order_t *order = _i.order;
+  for(int i = 0; order->unread && order->unread[i]; i++)
+    _set_missing_in(order->source, order->unread[i]);
+  // a folder that could not be read before: only when nothing at all is left
+  // on the card is it known that it has no more
+  const dt_app_import_state_t state = dt_app_import_state();
+  if(!order->card || state.failed || state.unsure || state.unread || state.elsewhere
+     || state.others || order->left_behind)
+    return;
+  for(guint i = 0; _i.folders && i < _i.folders->len; i++)
+    _set_safe(g_strdup(g_ptr_array_index(_i.folders, i)));
 }
 
 static int32_t _run(dt_job_t *job)
@@ -460,7 +532,11 @@ static int32_t _run(dt_job_t *job)
   dt_app_preset_record(_i.presets);
   // a photo that could not be copied keeps the card anyway
   if(go_on && !dt_app_import_state().failed) go_on = _compare_known();
-  if(go_on) _finish(DT_APP_IMPORT_FINISHED, NULL);
+  if(go_on)
+  {
+    _look_back();
+    _finish(DT_APP_IMPORT_FINISHED, NULL);
+  }
   if(dt_control_running()) g_idle_add(_refresh, NULL);
   _tell(TRUE);
   return 0;
@@ -473,6 +549,8 @@ void dt_app_import_resume(void)
   for(GList *l = _i.items; l; l = g_list_next(l))
     g_clear_pointer(&((_item_t *)l->data)->failure, g_free);
   if(_i.unsure) g_string_truncate(_i.unsure, 0);
+  if(_i.missing) g_ptr_array_set_size(_i.missing, 0);
+  if(_i.folders) g_ptr_array_set_size(_i.folders, 0);
   _i.state.failed = 0;
   _i.state.unsure = 0;
   _i.state.elsewhere = _i.state.others = 0;
@@ -529,6 +607,9 @@ void dt_app_import_forget(void)
   g_list_free_full(_i.items, _item_free);
   _i.items = NULL;
   if(_i.unsure) g_string_truncate(_i.unsure, 0);
+  if(_i.missing) g_ptr_array_set_size(_i.missing, 0);
+  if(_i.folders) g_ptr_array_set_size(_i.folders, 0);
+  if(_i.safe) g_hash_table_remove_all(_i.safe);
   memset(&_i.state, 0, sizeof(_i.state));
   g_mutex_unlock(&_i.mutex);
   dt_app_preset_forget(_i.presets);
@@ -592,6 +673,24 @@ char *dt_app_import_detail(void)
   g_mutex_unlock(&_i.mutex);
   if(text->len) g_string_truncate(text, text->len - 1);
   return g_string_free(text, FALSE);
+}
+
+gboolean dt_app_import_is_safe(const char *key)
+{
+  g_mutex_lock(&_i.mutex);
+  const gboolean safe = _i.safe && g_hash_table_contains(_i.safe, key);
+  g_mutex_unlock(&_i.mutex);
+  return safe;
+}
+
+char **dt_app_import_missing(void)
+{
+  g_mutex_lock(&_i.mutex);
+  const guint count = _i.missing ? _i.missing->len : 0;
+  char **keys = g_new0(char *, count + 1);
+  for(guint i = 0; i < count; i++) keys[i] = g_strdup(g_ptr_array_index(_i.missing, i));
+  g_mutex_unlock(&_i.mutex);
+  return keys;
 }
 
 void dt_app_import_show(void)

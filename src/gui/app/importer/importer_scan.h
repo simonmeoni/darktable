@@ -93,6 +93,7 @@ typedef struct dt_app_scan_t
   GPtrArray *photos; // dt_app_found_t, in the order of the names
   int others;        // files that are not photos: films, sounds...
   GPtrArray *unread; // char *, from the folder: what could not be read there
+  GPtrArray *folders; // char *, dt_app_import_key() of those read to the end
   GPtrArray *cards;  // char *, a folder of each card they are on
   GPtrArray *disks;  // the same for all that can be taken out, cards included
   gboolean unknown;  // there is a DT_APP_DISK_UNKNOWN
@@ -119,6 +120,12 @@ void dt_app_import_set_doubt(const char *path,
 /** what darktable remembers of an imported file, to know it again */
 char *dt_app_import_mark(const char *name,
                          const int64_t mtime);
+
+/** the same file, or folder, whatever the card is called and wherever it is:
+ *  cameras give all their cards the same name. To free. */
+char *dt_app_import_key(const char *path,
+                        const uint64_t size,
+                        const int64_t mtime);
 
 /** the small picture in the file, upright, size pixels at most. NULL if there
  *  is none that can be read quickly. */

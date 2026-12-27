@@ -65,7 +65,7 @@ static struct
   guint said;          // the last message there, that is about the last import
   gboolean may_go;     // it says that the card may go
   GList *warnings;     // _warning_t, those that the user did not close
-  char *card, *name;   // the card of the last import, or its folder; its name
+  char *name, *begun;  // of the card of the last import, or its folder; "14:32"
   char *disks;         // what was plugged in when the import ended, NULL: not known yet
   gboolean old;        // that changed since
 } _s;
@@ -553,54 +553,150 @@ static const char *_problem(const char *folder,
 
 /* ---- the messages below, about the last imports ---- */
 
-// photos that are only on a card, or may be. It is said until the user closes
-// the message, or starts the same card again; until then the sheet tells which
+// photos that are only on a card, or may be. It is said until each of them is
+// safe, or the user closes the message; until then the sheet tells which
 typedef struct _warning_t
 {
+  guint number;
   guint message;
   gboolean reading; // its button was clicked: until the sheet is closed
-  char *card;
+  gboolean again;   // the last import, finished, says the same
+  gboolean card;
+  char *name;       // of the card, or the folder
+  char **missing;   // dt_app_import_key() of what is not safe yet
   char *text, *detail;
 } _warning_t;
+
+static char *_message_text(const gboolean card,
+                           const char *name,
+                           const char *text)
+{
+  return card ? g_strconcat(name, " : ", text, NULL) : g_strdup(text);
+}
 
 static void _warning_free(gpointer data)
 {
   _warning_t *warning = data;
-  g_free(warning->card);
+  g_free(warning->name);
+  g_strfreev(warning->missing);
   g_free(warning->text);
   g_free(warning->detail);
   g_free(warning);
 }
 
-// without those that were closed, nor those of that card
-static void _sort_warnings(const char *card)
+static void _drop_warning(GList *link)
+{
+  _warning_t *warning = link->data;
+  dt_app_message_end(warning->message);
+  _s.warnings = g_list_delete_link(_s.warnings, link);
+  _warning_free(warning);
+}
+
+// without those that the user closed
+static void _sort_warnings(void)
 {
   GList *next;
   for(GList *l = _s.warnings; l; l = next)
   {
     next = g_list_next(l);
-    _warning_t *warning = l->data;
-    const gboolean again = card && !strcmp(card, warning->card);
-    if(!again && (warning->reading || dt_app_message_is_open(warning->message))) continue;
-    dt_app_message_end(warning->message);
-    _s.warnings = g_list_delete_link(_s.warnings, l);
-    _warning_free(warning);
+    const _warning_t *warning = l->data;
+    if(!warning->reading && !dt_app_message_is_open(warning->message)) _drop_warning(l);
   }
 }
 
-// what they say, or which photos they are about. NULL: there is none. To free.
-static char *_warnings_text(const gboolean detail)
+// an import ended, or was stopped: what is safe now is not missing any more
+static void _settle_warnings(void)
 {
-  _sort_warnings(NULL);
-  if(!_s.warnings) return NULL;
-  GString *text = g_string_new(NULL);
+  const dt_app_import_phase_t phase = dt_app_import_state().phase;
+  if(phase == DT_APP_IMPORT_NONE || phase == DT_APP_IMPORT_RUNNING) return;
+  char **missing = phase == DT_APP_IMPORT_FINISHED ? dt_app_import_missing() : g_new0(char *, 1);
+  _sort_warnings();
+  GList *next;
+  for(GList *l = _s.warnings; l; l = next)
+  {
+    next = g_list_next(l);
+    _warning_t *warning = l->data;
+    int left = 0;
+    warning->again = TRUE;
+    for(int i = 0; warning->missing[i]; i++)
+    {
+      char *key = warning->missing[i];
+      if(dt_app_import_is_safe(key))
+      {
+        g_free(key);
+        continue;
+      }
+      warning->missing[left++] = key;
+      // one without a date may be of another card
+      warning->again &= key[0] != '?' && g_strv_contains((const char *const *)missing, key);
+    }
+    warning->missing[left] = NULL;
+    if(!left) _drop_warning(l);
+  }
+  g_strfreev(missing);
+}
+
+// all are named in the list of the sheet
+static void _add_part(GString *text,
+                      const char *part,
+                      const char *card)
+{
+  char **lines = g_strsplit(part, "\n", -1);
+  for(int i = 0; lines[i]; i++)
+  {
+    if(!lines[i][0]) continue;
+    if(text->len) g_string_append_c(text, '\n');
+    if(card) g_string_append_printf(text, "%s / ", card);
+    g_string_append(text, lines[i]);
+  }
+  g_strfreev(lines);
+}
+
+// the warnings that the state, if there is one, does not say already
+static void _add_warnings(const gboolean finished,
+                          char **text,
+                          char **detail)
+{
+  _sort_warnings();
+  int others = 0;
+  for(const GList *l = _s.warnings; l; l = g_list_next(l))
+    others += !finished || !((_warning_t *)l->data)->again;
+  if(!others) return;
+  GString *all = g_string_new(NULL), *list = g_string_new(NULL);
+  if(finished)
+  {
+    char *said = _message_text(TRUE, _s.name, *text);
+    _add_part(all, said, NULL);
+    _add_part(list, *detail, _s.name);
+    g_free(said);
+  }
   for(const GList *l = _s.warnings; l; l = g_list_next(l))
   {
     const _warning_t *warning = l->data;
-    const char *part = detail ? warning->detail : warning->text;
-    g_string_append_printf(text, "%s%s", text->len && part[0] ? "\n" : "", part);
+    if(finished && warning->again) continue;
+    char *said = _message_text(warning->card || finished || others > 1, warning->name, warning->text);
+    _add_part(all, said, NULL);
+    _add_part(list, warning->detail, finished || others > 1 ? warning->name : NULL);
+    g_free(said);
   }
-  return g_string_free(text, FALSE);
+  g_free(*text);
+  g_free(*detail);
+  *text = g_string_free(all, FALSE);
+  *detail = g_string_free(list, FALSE);
+}
+
+// cameras give all their cards the same name: tell this one from those that
+// are spoken of already
+static void _name_apart(void)
+{
+  for(const GList *l = _s.warnings; l; l = g_list_next(l))
+    if(!strcmp(((_warning_t *)l->data)->name, _s.name))
+    {
+      char *name = g_strdup_printf("%s (import de %s)", _s.name, _s.begun);
+      g_free(_s.name);
+      _s.name = name;
+      return;
+    }
 }
 
 // an import begins: what was said of the last one is over
@@ -651,11 +747,14 @@ static void _start(void)
   _begin();
   const dt_app_scan_t *scan = dt_app_import_grid_scan();
   dt_app_import_order_t *order = _order_new();
-  g_free(_s.card);
+  char *place = scan->cards->len ? dt_app_import_top(_s.source) : g_strdup(_s.source);
+  GDateTime *now = g_date_time_new_now_local();
   g_free(_s.name);
-  _s.card = scan->cards->len ? dt_app_import_top(_s.source) : g_strdup(_s.source);
-  _s.name = g_path_get_basename(_s.card);
-  _sort_warnings(_s.card);
+  g_free(_s.begun);
+  _s.name = g_path_get_basename(place);
+  _s.begun = g_date_time_format(now, "%H:%M");
+  g_date_time_unref(now);
+  g_free(place);
   order->paths = dt_app_import_grid_paths();
   order->source = g_strdup(_s.source);
   // copies that are on the disk itself do not let it go
@@ -670,11 +769,12 @@ static void _start(void)
   }
   g_free(top);
   order->left_behind = order->others = scan->others;
-  order->seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  order->seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   for(int i = scan->photos->len - 1; i >= 0; i--)
   {
     const dt_app_found_t *found = g_ptr_array_index(scan->photos, i);
-    g_hash_table_add(order->seen, g_strdup(found->path));
+    g_hash_table_insert(order->seen, g_strdup(found->path),
+                        dt_app_import_key(found->path, found->size, found->mtime));
     if(dt_app_import_grid_is_chosen(i)) continue;
     if(!found->known && !found->doubt) order->left_behind++;
     else if(order->card)
@@ -756,7 +856,6 @@ static void _go(gpointer data)
       break;
     default:
       _begin();
-      _sort_warnings(_s.card);
       dt_app_import_resume();
       break;
   }
@@ -770,7 +869,6 @@ static void _cancel(gpointer data)
   else if(state.phase == DT_APP_IMPORT_FINISHED && state.failed)
   {
     _begin();
-    _sort_warnings(_s.card);
     dt_app_import_resume();
   }
   else if(state.phase == DT_APP_IMPORT_FINISHED && (state.unsure || state.elsewhere))
@@ -883,15 +981,38 @@ static void _open_sheet(gpointer data)
   dt_app_sheet_open("importer", NULL);
 }
 
-// data: the card of the warning, that is there as long as the message is
+// data: the number of the warning
 static void _read_warning(gpointer data)
 {
   for(const GList *l = _s.warnings; l; l = g_list_next(l))
   {
     _warning_t *warning = l->data;
-    if(warning->card == data) warning->reading = TRUE;
+    if(warning->number == GPOINTER_TO_UINT(data)) warning->reading = TRUE;
   }
   _open_sheet(NULL);
+}
+
+static void _show_warning(_warning_t *warning)
+{
+  char *text = _message_text(warning->card, warning->name, warning->text);
+  warning->message = dt_app_message(text, TRUE, "Ouvrir", _read_warning,
+                                    GUINT_TO_POINTER(warning->number));
+  g_free(text);
+}
+
+static void _add_warning(const char *text)
+{
+  static guint number = 0;
+  _warning_t *warning = g_new0(_warning_t, 1);
+  warning->number = ++number;
+  warning->again = TRUE;
+  warning->card = dt_app_import_order()->card;
+  warning->name = g_strdup(_s.name);
+  warning->missing = dt_app_import_missing();
+  warning->text = g_strdup(text);
+  warning->detail = dt_app_import_detail();
+  _s.warnings = g_list_append(_s.warnings, warning);
+  _show_warning(warning);
 }
 
 static void _stop(gpointer data)
@@ -916,33 +1037,38 @@ static void _tell_below(void)
   _s.pill = 0;
   const dt_app_import_order_t *order = dt_app_import_order();
   const gboolean trouble = _is_trouble(&state), finished = state.phase == DT_APP_IMPORT_FINISHED;
-  char *what = _state_text(&state);
-  // two messages may be about two cards
-  char *text = order->card ? g_strconcat(_s.name, " : ", what, NULL) : g_strdup(what);
-  g_free(what);
   dt_app_message_end(_s.said);
   _s.said = 0;
   _s.may_go = finished && !trouble && order->card;
+  GList *next;
+  for(GList *l = finished && trouble ? _s.warnings : NULL; l; l = next)
+  {
+    // the new one is about the same photos
+    next = g_list_next(l);
+    if(((_warning_t *)l->data)->again) _drop_warning(l);
+  }
+  _name_apart();
+  char *what = _state_text(&state);
   if(finished && trouble)
   {
-    _warning_t *warning = g_new0(_warning_t, 1);
-    warning->card = g_strdup(_s.card);
-    warning->detail = dt_app_import_detail();
-    warning->message = dt_app_message(text, TRUE, "Ouvrir", _read_warning, warning->card);
-    warning->text = text;
-    _s.warnings = g_list_append(_s.warnings, warning);
+    _add_warning(what);
+    g_free(what);
     return;
   }
+  // two messages may be about two cards
+  char *text = _message_text(order->card, _s.name, what);
   _s.said = dt_app_message(text, trouble,
                            !finished ? "Ouvrir" : order->paths ? "Voir les photos" : NULL,
                            finished ? _show_photos : _open_sheet, NULL);
   g_free(text);
+  g_free(what);
   // what is said of a card is no longer true once another one is there
   if(_s.may_go) _keep_looking();
 }
 
 static void _changed(void)
 {
+  _settle_warnings();
   if(g_strcmp0(dt_app_sheet_current(), "importer"))
     _tell_below();
   else
@@ -1037,7 +1163,8 @@ static void _update(void)
   g_free(second);
 
   // before an import, what the last ones left on a card
-  char *text = idle ? _warnings_text(FALSE) : _state_text(&state);
+  char *text = _state_text(&state), *detail = idle ? NULL : dt_app_import_detail();
+  if(idle || state.phase == DT_APP_IMPORT_FINISHED) _add_warnings(!idle, &text, &detail);
   gtk_widget_set_visible(_s.status, !idle || text);
   gtk_widget_set_visible(_s.bar, !idle);
   gtk_label_set_text(GTK_LABEL(_s.state), text ? text : "");
@@ -1047,7 +1174,6 @@ static void _update(void)
   else gtk_style_context_remove_class(style, "app-attention");
   gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(_s.bar),
                                 state.phase == DT_APP_IMPORT_FINISHED ? 1.0 : state.fraction);
-  char *detail = idle ? _warnings_text(TRUE) : dt_app_import_detail();
   _set_text(_s.detail, detail);
   g_free(detail);
 
@@ -1253,10 +1379,11 @@ static void _opened(gpointer data)
   _s.pill = 0;
   // unless there is a warning about it, that the user did not close
   const dt_app_import_state_t last = dt_app_import_state();
-  _sort_warnings(NULL);
+  _settle_warnings();
+  _sort_warnings();
   gboolean warned = FALSE;
   for(const GList *l = _s.warnings; l; l = g_list_next(l))
-    warned |= !g_strcmp0(((_warning_t *)l->data)->card, _s.card);
+    warned |= ((_warning_t *)l->data)->again;
   if(last.phase == DT_APP_IMPORT_FINISHED && !(warned && _is_trouble(&last)))
     dt_app_import_forget();
   dt_app_message_end(_s.said);
@@ -1278,8 +1405,13 @@ static void _closed(void)
   const dt_app_import_phase_t phase = dt_app_import_state().phase;
   if(phase == DT_APP_IMPORT_RUNNING) _tell_below();
   if(phase == DT_APP_IMPORT_FINISHED) dt_app_import_forget();
-  for(const GList *l = _s.warnings; l; l = g_list_next(l)) ((_warning_t *)l->data)->reading = FALSE;
-  _sort_warnings(NULL);
+  // to read one is not to close it
+  for(const GList *l = _s.warnings; l; l = g_list_next(l))
+  {
+    _warning_t *warning = l->data;
+    if(warning->reading && !dt_app_message_is_open(warning->message)) _show_warning(warning);
+    warning->reading = FALSE;
+  }
 }
 
 /* ---- for the tests ---- */
@@ -1303,6 +1435,12 @@ static void _describe(GString *json)
   text = dt_app_import_detail();
   g_string_append(json, ",\"detail\":");
   dt_app_probe_string(json, text);
+  g_free(text);
+  // the last one, with the warnings about other cards
+  text = _s.go ? g_strconcat(gtk_label_get_text(GTK_LABEL(_s.state)), " // ",
+                             gtk_label_get_text(GTK_LABEL(_s.detail)), NULL) : NULL;
+  g_string_append(json, ",\"shown\":");
+  dt_app_probe_string(json, text ? text : "");
   g_free(text);
   g_string_append(json, ",\"camera\":");
   dt_app_probe_string(json, _s.camera ? _s.camera : "");
