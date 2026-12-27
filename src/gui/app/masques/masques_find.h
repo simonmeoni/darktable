@@ -25,7 +25,11 @@ G_BEGIN_DECLS
 /* looks for things in the photo shown, away from the GUI thread, and gives them
    back as a shape of darktable stored as pixels (DT_MASKS_OBJECT): the 5.8.0
    reads it. The pixels are in the .dtdata file next to the photo. GUI thread,
-   photo view. */
+   photo view.
+
+   It looks at the whole photo, without its crop nor what straightens it: the
+   zone stays right when the frame changes. What is asked for while something is
+   looked for comes after it. An undo gives up the last one. */
 
 typedef enum dt_app_find_t
 {
@@ -40,20 +44,41 @@ typedef struct dt_app_find_request_t
 {
   dt_app_find_t what;
   float u, v; // DT_APP_FIND_OBJECT only
+  int tag, how, to; // for the one who asks, given back as they are
 } dt_app_find_request_t;
 
-/** form: to be taken, or NULL if there is no such thing in the photo. Not called
- *  when the photo has changed, nor after a failure, which is told here. */
-typedef void (*dt_app_found_t)(const dt_app_find_request_t *request,
-                               dt_masks_form_t *form,
-                               gpointer data);
+typedef enum dt_app_find_end_t
+{
+  DT_APP_FIND_FOUND = 0,
+  DT_APP_FIND_NOTHING, // there is no such thing in the photo
+  DT_APP_FIND_FAILED,  // it was told here
+  DT_APP_FIND_DROPPED, // undone, or the photo is not shown any more
+} dt_app_find_end_t;
 
-/** FALSE: it could not begin, one is already on for instance */
+/** form: to be taken, NULL if end is not DT_APP_FIND_FOUND. Always called once
+ *  for each request that began, but after dt_app_find_cancel(). */
+typedef void (*dt_app_found_t)(const dt_app_find_request_t *request,
+                               const dt_app_find_end_t end,
+                               dt_masks_form_t *form);
+
+/** FALSE: it could not begin, it was told. The same one is not made twice at a
+ *  time. */
 gboolean dt_app_find(const dt_app_find_request_t *request,
-                     dt_app_found_t found,
-                     gpointer data);
+                     dt_app_found_t found);
+
+/** forgets all that is to answer to found, which is not called. FALSE: there
+ *  was nothing */
+gboolean dt_app_find_cancel(dt_app_found_t found);
 
 gboolean dt_app_finding(void);
+
+/** its pixels are not beside the photo any more: it has no effect */
+gboolean dt_app_find_is_lost(const dt_masks_form_t *form);
+
+/** where that object was clicked, FALSE if it is not one */
+gboolean dt_app_find_place(const dt_masks_form_t *form,
+                           float *u,
+                           float *v);
 
 /** what that shape was found as, FALSE for one that was not found here */
 gboolean dt_app_find_kind(const dt_masks_form_t *form,

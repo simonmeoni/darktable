@@ -57,7 +57,7 @@ static dt_app_spots_search_t _search;
 static struct
 {
   GtkWidget *section, *look, *pick, *found, *correct, *kept;
-  GtkWidget *sliders[DT_APP_SKIN_SETTINGS], *elsewhere, *none, *show;
+  GtkWidget *sliders[DT_APP_SKIN_SETTINGS], *elsewhere, *none, *lost, *show;
   GtkWidget *paint, *erase, *redo, *size;
 
   dt_imgid_t imgid;
@@ -66,6 +66,9 @@ static struct
   GArray *kept_marks;  // dt_app_kept_t
   dt_app_skin_t *skin; // as in the history
   gboolean no_skin;    // it was looked for, and there is none
+  gboolean is_lost;    // the file of the zone
+  gboolean asked;      // it is being looked for
+  gboolean show_found; // and shown then
   gboolean shown;      // the zone
   _mode_t mode;
   float brush[2];      // sizes for a spot and for the zone
@@ -117,11 +120,14 @@ static void _show_panel(void)
   static const double start[DT_APP_SKIN_SETTINGS] = DT_APP_SKIN_START;
   for(int i = 0; i < DT_APP_SKIN_SETTINGS; i++)
   {
-    if(!_s.live) dt_app_slider_set(_s.sliders[i], _s.skin ? _s.skin->v[i] : start[i]);
+    // what waits for the skin is still what is wanted
+    if(!_s.live)
+      dt_app_slider_set(_s.sliders[i], _s.pending & (1u << i) ? _s.v[i] : _s.skin ? _s.skin->v[i] : start[i]);
     gtk_widget_set_sensitive(_s.sliders[i], _s.skin || !_s.no_skin);
   }
   gtk_widget_set_visible(_s.elsewhere, _s.skin && (_s.skin->elsewhere || !_s.skin->zone));
   gtk_widget_set_visible(_s.none, _s.no_skin && !_s.skin);
+  gtk_widget_set_visible(_s.lost, _s.is_lost);
   dt_app_check_set(_s.show, _s.shown);
   gtk_widget_set_sensitive(_s.show, _s.skin || !_s.no_skin);
   dt_app_button_set_active(_s.paint, _s.mode == _PAINT);
@@ -154,13 +160,24 @@ static void _show_zone(const gboolean show)
     dt_dev_reprocess_center(darktable.develop, module->iop_order);
 }
 
+static void _found_skin(const dt_app_find_request_t *request,
+                        const dt_app_find_end_t end,
+                        dt_masks_form_t *form);
+
+static gboolean _stop_looking(void)
+{
+  _s.pending = 0;
+  _s.asked = _s.show_found = FALSE;
+  return dt_app_find_cancel(_found_skin);
+}
+
 static void _forget_photo(void)
 {
+  _stop_looking();
   if(_s.timer) g_source_remove(_s.timer);
   if(_s.live) dt_app_masks_end();
   _s.timer = 0;
   _s.live = _s.menu = _s.pressed = _s.no_skin = _s.shown = _s.searching = FALSE;
-  _s.pending = 0;
   _s.mode = _NO_MODE;
   g_array_set_size(_s.marks, 0);
   g_array_set_size(_s.stroke, 0);
@@ -176,6 +193,10 @@ static void _reload(void)
   dt_app_skin_free(_s.skin);
   _s.skin = dt_app_skin_get();
   if(!_s.skin) _s.shown = FALSE;
+  _s.is_lost = FALSE;
+  for(guint i = 0; _s.skin && _s.skin->zone && i < _s.skin->zone->areas->len; i++)
+    if(dt_app_find_is_lost(((dt_app_area_t *)g_ptr_array_index(_s.skin->zone->areas, i))->form))
+      _s.is_lost = TRUE;
   g_array_free(_s.kept_marks, TRUE);
   _s.kept_marks = dt_app_kept_list();
   _show_panel();
@@ -207,7 +228,7 @@ static void _finish(void)
   _apply();
   dt_app_masks_end();
   _s.live = FALSE;
-  if(!dt_app_finding()) _s.pending = 0;
+  if(!_s.asked) _s.pending = 0;
   _reload();
 }
 
@@ -275,16 +296,17 @@ static void _put_skin(dt_masks_form_t *form)
 }
 
 static void _found_skin(const dt_app_find_request_t *request,
-                        dt_masks_form_t *form,
-                        gpointer data)
+                        const dt_app_find_end_t end,
+                        dt_masks_form_t *form)
 {
-  const gboolean show = GPOINTER_TO_INT(data);
+  const gboolean show = _s.show_found;
   const unsigned waiting = _s.pending;
-  _s.no_skin = !form;
+  _s.asked = _s.show_found = FALSE;
+  if(form || end == DT_APP_FIND_NOTHING) _s.no_skin = !form;
   if(!form)
   {
     _s.pending = 0;
-    if(_s.skin) dt_app_toast("Pas de peau repérée sur cette photo");
+    if(_s.skin && _s.no_skin) dt_app_toast("Pas de peau repérée sur cette photo");
     _finish();
     _reload();
     return;
@@ -304,7 +326,9 @@ static void _found_skin(const dt_app_find_request_t *request,
 static void _find_skin(const gboolean show)
 {
   const dt_app_find_request_t request = { .what = DT_APP_FIND_SKIN };
-  if(!dt_app_finding()) dt_app_find(&request, _found_skin, GINT_TO_POINTER(show));
+  _s.show_found |= show;
+  if(!_s.asked) _s.asked = dt_app_find(&request, _found_skin);
+  if(!_s.asked) _s.show_found = FALSE;
 }
 
 static void _look_for_skin(void)
@@ -324,6 +348,12 @@ static void _show_toggled(const int on,
   }
   _show_zone(on);
   _follow_canvas();
+}
+
+static void _again_clicked(gpointer data)
+{
+  _finish();
+  _find_skin(_s.shown);
 }
 
 static void _redo_clicked(gpointer data)
@@ -718,6 +748,8 @@ static void _unmapped(GtkWidget *widget,
                       gpointer data)
 {
   _finish();
+  // it would change a photo that nobody looks at that way any more
+  if(_stop_looking()) dt_app_toast("Recherche de la peau arrêtée : l’outil Retouche est fermé");
   _s.mode = _NO_MODE;
   _s.shown = _s.pressed = FALSE;
   dt_app_canvas_pop(&_canvas);
@@ -769,7 +801,11 @@ static GtkWidget *_build(void)
     g_signal_connect(G_OBJECT(_s.sliders[i]), "value-committed", G_CALLBACK(_slid_end), NULL);
   }
   _s.elsewhere = _text("Réglé dans darktable", "ailleurs");
-  _s.none = _text("Pas de peau repérée sur cette photo.", "aucune");
+  _s.none = _text("Pas de peau repérée sur cette photo. Tu peux la peindre avec « Ajouter ».", "aucune");
+  _s.lost = dt_gui_vbox(_text("Le fichier de cette zone n’est plus à côté de la photo : le lissage n’a pas "
+                              "d’effet.", "perdue"),
+                        _named(dt_app_button_new("Refaire", _again_clicked, NULL), "refaire"));
+  gtk_box_set_spacing(GTK_BOX(_s.lost), 7);
   _s.show = _named(dt_app_check_new("Afficher la zone de peau", FALSE, _show_toggled, NULL), "zone");
   _s.paint = _named(dt_app_button_new("Ajouter", _mode_clicked, GINT_TO_POINTER(_PAINT)), "ajouter");
   _s.erase = _named(dt_app_button_new("Enlever", _mode_clicked, GINT_TO_POINTER(_ERASE)), "enlever");
@@ -784,11 +820,11 @@ static GtkWidget *_build(void)
   GtkWidget *body = dt_app_section_body(_s.section);
   dt_gui_add_class(body, "app-peau");
   dt_gui_box_add(body, _s.look, _s.pick, note, _s.found, _s.kept, _s.sliders[0], _s.sliders[1],
-                 _s.sliders[2], _s.elsewhere, _s.none, _s.show,
+                 _s.sliders[2], _s.elsewhere, _s.none, _s.lost, _s.show,
                  dt_app_row_new(_s.paint, _s.erase, _s.redo, NULL), _s.size);
   gtk_widget_show_all(_s.section);
   // shown by _show_panel() only
-  GtkWidget *alone[] = { _s.look, _s.found, _s.kept, _s.elsewhere, _s.none, _s.redo, _s.size };
+  GtkWidget *alone[] = { _s.look, _s.found, _s.kept, _s.elsewhere, _s.none, _s.lost, _s.redo, _s.size };
   for(int i = 0; i < G_N_ELEMENTS(alone); i++) gtk_widget_set_no_show_all(alone[i], TRUE);
   g_signal_connect(G_OBJECT(_s.section), "map", G_CALLBACK(_mapped), NULL);
   g_signal_connect(G_OBJECT(_s.section), "unmap", G_CALLBACK(_unmapped), NULL);

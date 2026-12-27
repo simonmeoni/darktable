@@ -56,6 +56,7 @@ typedef enum _tool_t
   _LIGHT,
   _COLOR,
   _TOOLS,
+  _AGAIN, // not a tool: what a mask has lost
   _NO_TOOL = -1
 } _tool_t;
 
@@ -101,7 +102,7 @@ static struct
 {
   // the panel
   GtkWidget *rows, *empty, *title, *tiles, *brush, *size, *soft, *erase;
-  GtkWidget *card, *name, *how[3], *invert, *show_check, *dots[4], *changed_elsewhere;
+  GtkWidget *lost, *card, *name, *how[3], *invert, *show_check, *dots[4], *changed_elsewhere;
   GtkWidget *light, *from, *to, *color, *reach;
   GtkWidget *settings, *sliders[DT_APP_LOCALS];
   GtkWidget *model, *model_text, *model_size, *model_get;
@@ -132,12 +133,8 @@ static struct
   gint64 touched;
   guint timer;
 
-  // what is being looked for, and where it goes
-  _tool_t find;
-  int find_combine;
-  dt_mask_id_t find_mask;
-
   _tool_t model_for;   // the tool that asked for the model, or _NO_TOOL
+  dt_mask_id_t model_mask; // for _AGAIN
   gboolean measuring, downloading, stop_download;
   gint64 model_bytes;  // 0: not known
 
@@ -174,6 +171,13 @@ static dt_app_area_t *_area_of(const dt_app_mask_t *m,
     if(a->kind == kind) return a;
   }
   return NULL;
+}
+
+static gboolean _has_lost(const dt_app_mask_t *m)
+{
+  for(guint i = 0; m->zone && i < m->zone->areas->len; i++)
+    if(dt_app_find_is_lost(((dt_app_area_t *)g_ptr_array_index(m->zone->areas, i))->form)) return TRUE;
+  return FALSE;
 }
 
 static gboolean _ends_with_brush(const dt_app_mask_t *m)
@@ -259,6 +263,12 @@ static GtkWidget *_row_new(const dt_app_mask_t *m,
   gtk_label_set_xalign(GTK_LABEL(name), 0.0);
   GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
   dt_gui_box_add(content, dt_app_icon_new(_icon_of(m), 17), dt_gui_expand(name));
+  if(_has_lost(m))
+  {
+    GtkWidget *lost = gtk_label_new("zone perdue");
+    dt_gui_add_class(lost, "app-muted");
+    dt_gui_box_add(content, lost);
+  }
   gtk_container_add(GTK_CONTAINER(choose), content);
   dt_gui_add_class(choose, "app-masques-choix");
   atk_object_set_name(gtk_widget_get_accessible(choose), m->name);
@@ -290,8 +300,8 @@ static void _show_rows(void)
   for(const GList *l = _m.masks; l; l = g_list_next(l))
   {
     const dt_app_mask_t *m = l->data;
-    g_string_append_printf(key, "%d %d %d %s %s\n", m->id, m->off, m->id == _m.chosen,
-                           _icon_of(m), m->name);
+    g_string_append_printf(key, "%d %d %d %d %s %s\n", m->id, m->off, m->id == _m.chosen,
+                           _has_lost(m), _icon_of(m), m->name);
   }
   if(!g_strcmp0(key->str, _m.rows_key))
   {
@@ -363,6 +373,7 @@ static void _show_panel(void)
   if(!m) return;
   if(!gtk_widget_has_focus(_m.name)) gtk_entry_set_text(GTK_ENTRY(_m.name), m->name);
   gtk_widget_set_visible(_m.changed_elsewhere, !m->zone);
+  gtk_widget_set_visible(_m.lost, _has_lost(m));
   for(int i = 0; i < 3; i++)
   {
     gtk_widget_set_sensitive(_m.how[i], m->zone != NULL);
@@ -598,9 +609,34 @@ static void _add_area(const _tool_t tool,
 
 /* ---- what the app finds ---- */
 
+// what a mask had lost, in its place. One of them may be there several times
+static void _put_again(const dt_app_find_request_t *request,
+                       dt_masks_form_t *form)
+{
+  const dt_app_mask_t *m = _find(request->to);
+  dt_app_zone_t *zone = m && m->zone ? dt_app_zone_copy(m->zone) : NULL;
+  int count = 0;
+  for(guint i = 0; zone && i < zone->areas->len; i++)
+  {
+    dt_app_area_t *a = g_ptr_array_index(zone->areas, i);
+    dt_app_find_t what;
+    float u = 0.0f, v = 0.0f;
+    if(!dt_app_find_kind(a->form, &what) || what != request->what || !dt_app_find_is_lost(a->form))
+      continue;
+    dt_app_find_place(a->form, &u, &v);
+    if(u != request->u || v != request->v) continue;
+    dt_app_area_set_form(a, dt_masks_dup_masks_form(form));
+    count++;
+  }
+  dt_masks_free_form(form);
+  if(count && dt_app_mask_set_zone(request->to, zone)) dt_app_toast("Zone refaite");
+  if(zone) dt_app_zone_free(zone);
+  _reload();
+}
+
 static void _found(const dt_app_find_request_t *request,
-                   dt_masks_form_t *form,
-                   gpointer data)
+                   const dt_app_find_end_t end,
+                   dt_masks_form_t *form)
 {
   static const char *const nothing[] =
   {
@@ -609,15 +645,17 @@ static void _found(const dt_app_find_request_t *request,
     [DT_APP_FIND_OBJECT] = "Aucun objet net à cet endroit",
   };
   static const char *const done[] = { "Sujet isolé", "Ciel isolé", "Fond isolé", "Objet isolé" };
-  if(!form)
-  {
-    dt_app_toast(nothing[request->what]);
-    return;
-  }
+  if(end == DT_APP_FIND_NOTHING) dt_app_toast(nothing[request->what]);
+  if(!form) return;
   // a gesture may be under way: it was asked for before
   _finish();
-  _place(_m.find, _m.find_combine, _m.find_mask, NULL, form);
-  dt_app_toast(done[_m.find]);
+  if(request->tag == _AGAIN)
+  {
+    _put_again(request, form);
+    return;
+  }
+  _place(request->tag, request->how, request->to, NULL, form);
+  dt_app_toast(done[request->tag]);
 }
 
 static void _look_for(const _tool_t tool,
@@ -630,12 +668,15 @@ static void _look_for(const _tool_t tool,
                                                              : DT_APP_FIND_SUBJECT,
     .u = u,
     .v = v,
+    .tag = tool,
+    .how = _m.combine,
+    // nothing is chosen any more once the first of two new masks is there
+    .to = _m.combine < 0 ? NO_MASKID : _m.chosen,
   };
-  if(!dt_app_find(&request, _found, NULL)) return;
-  _m.find = tool;
-  _m.find_combine = _m.combine;
-  _m.find_mask = _m.chosen;
+  dt_app_find(&request, _found);
 }
+
+static void _look_again(const dt_mask_id_t id);
 
 static void _use_model_tool(const _tool_t tool);
 
@@ -670,7 +711,7 @@ static void _get_model(gpointer data);
 static gboolean _downloaded(gpointer data)
 {
   _download_t *d = data;
-  const _tool_t tool = _m.model_for;
+  _tool_t tool = _m.model_for;
   dt_app_progress_end(d->progress);
   _m.downloading = FALSE;
   if(d->error)
@@ -683,7 +724,9 @@ static gboolean _downloaded(gpointer data)
     _m.model_for = _NO_TOOL;
     dt_app_toast("Modèle prêt");
     // what was asked for at first
-    if(tool != _NO_TOOL && dt_app_view() == DT_APP_PHOTO) _use_model_tool(tool);
+    if(dt_app_view() != DT_APP_PHOTO) tool = _NO_TOOL;
+    if(tool == _AGAIN) _look_again(_m.model_mask);
+    else if(tool != _NO_TOOL) _use_model_tool(tool);
   }
   _show_panel();
   g_free(d->error);
@@ -734,6 +777,33 @@ static gboolean _has_model(const _tool_t tool)
     }
   }
   return FALSE;
+}
+
+static void _look_again(const dt_mask_id_t id)
+{
+  const dt_app_mask_t *m = _find(id);
+  _m.model_for = _NO_TOOL;
+  gboolean known = FALSE;
+  for(guint i = 0; m && m->zone && i < m->zone->areas->len; i++)
+  {
+    const dt_app_area_t *a = g_ptr_array_index(m->zone->areas, i);
+    dt_app_find_request_t request = { .tag = _AGAIN, .to = id };
+    if(!dt_app_find_is_lost(a->form) || !dt_app_find_kind(a->form, &request.what)) continue;
+    dt_app_find_place(a->form, &request.u, &request.v);
+    known = TRUE;
+    if(request.what != DT_APP_FIND_SKY && !_has_model(_AGAIN))
+      _m.model_mask = id;
+    else
+      dt_app_find(&request, _found);
+  }
+  if(!known) dt_app_toast("Cette zone a été faite dans darktable : refais-la là-bas");
+  _show_panel();
+}
+
+static void _again_clicked(gpointer data)
+{
+  _finish();
+  _look_again(_m.chosen);
 }
 
 /* ---- the panel ---- */
@@ -1005,6 +1075,11 @@ static GtkWidget *_card_new(void)
   _m.changed_elsewhere = _named(dt_app_text_new("Zone modifiée dans darktable", DT_APP_TEXT_MUTED),
                                 "ailleurs");
 
+  _m.lost = dt_gui_vbox(_named(dt_app_text_new("Le fichier de cette zone n’est plus à côté de la photo : "
+                                               "ce masque n’a pas d’effet.", DT_APP_TEXT_NORMAL), "perdue"),
+                        _named(dt_app_button_new("Refaire", _again_clicked, NULL), "refaire"));
+  gtk_box_set_spacing(GTK_BOX(_m.lost), 7);
+
   GCallback range = G_CALLBACK(_range_slid);
   _m.from = _slider("de", "De", 0, 100, 60, "%", range);
   _m.to = _slider("a", "À", 0, 100, 100, "%", range);
@@ -1014,7 +1089,7 @@ static GtkWidget *_card_new(void)
 
   GtkWidget *card = _named(dt_app_card_new(), "carte");
   gtk_box_set_spacing(GTK_BOX(card), 7);
-  dt_gui_box_add(card, _m.name, _m.changed_elsewhere, first, second, _m.show_check, dots, _m.light,
+  dt_gui_box_add(card, _m.name, _m.changed_elsewhere, _m.lost, first, second, _m.show_check, dots, _m.light,
                  _m.color);
   return card;
 }
@@ -1099,7 +1174,7 @@ static GtkWidget *_build(void)
   gtk_widget_show_all(panel);
   // shown by _show_panel() only
   GtkWidget *alone[] = { _m.empty, _m.rows, _m.brush, _m.size, _m.erase, _m.card, _m.settings,
-                         _m.light, _m.color, _m.changed_elsewhere, _m.model, _m.model_size,
+                         _m.light, _m.color, _m.changed_elsewhere, _m.lost, _m.model, _m.model_size,
                          _m.model_get };
   for(int i = 0; i < G_N_ELEMENTS(alone); i++) gtk_widget_set_no_show_all(alone[i], TRUE);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_UI_PIPE_FINISHED, _photo_shown, NULL);
@@ -1580,6 +1655,8 @@ static void _closed(void)
   _m.tool = _NO_TOOL;
   _m.combine = -1;
   _m.model_for = _NO_TOOL;
+  // it would make a mask that nobody sees come
+  if(dt_app_find_cancel(_found)) dt_app_toast("Recherche arrêtée : l’outil Masques est fermé");
   dt_app_zone_look_forget();
   dt_app_find_forget();
 }
@@ -1593,6 +1670,7 @@ static void _photo_changed(const dt_imgid_t imgid)
     _drop();
     _m.gesture = _NONE;
     g_array_set_size(_m.stroke, 0);
+    dt_app_find_cancel(_found);
     dt_app_zone_look_forget();
     _m.chosen = NO_MASKID;
     _m.tool = _NO_TOOL;

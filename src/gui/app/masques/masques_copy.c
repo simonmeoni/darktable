@@ -168,16 +168,11 @@ static gboolean _make(const _mask_t *m)
 static gboolean _next(void);
 
 static void _found(const dt_app_find_request_t *request,
-                   dt_masks_form_t *form,
-                   gpointer data)
+                   const dt_app_find_end_t end,
+                   dt_masks_form_t *form)
 {
-  if(!_r.copy)
-  {
-    if(form) dt_masks_free_form(form);
-    return;
-  }
   _r.forms[request->what] = form;
-  if(!_next()) _forget();
+  if(end == DT_APP_FIND_FAILED || end == DT_APP_FIND_DROPPED || !_next()) _forget();
 }
 
 // looks for what is still to be found, then makes them all
@@ -192,7 +187,7 @@ static gboolean _next(void)
       if(_r.looked[request.what]) continue;
       _r.looked[request.what] = TRUE;
       if(request.what == DT_APP_FIND_SUBJECT && dt_app_model_state() != DT_APP_MODEL_READY) continue;
-      return dt_app_find(&request, _found, NULL);
+      return dt_app_find(&request, _found);
     }
   }
   int made = 0;
@@ -211,9 +206,7 @@ gboolean dt_app_masks_remake(const dt_app_masks_copy_t *copy,
                              dt_app_masks_remade_t done,
                              gpointer data)
 {
-  if(!dt_app_masks_copy_count(copy) || dt_app_finding() || dt_app_view() != DT_APP_PHOTO) return FALSE;
-  // what is left of a search that was not answered
-  _forget();
+  if(!dt_app_masks_copy_count(copy) || _r.copy || dt_app_view() != DT_APP_PHOTO) return FALSE;
   _r.copy = _copy_new();
   for(guint i = 0; i < copy->masks->len; i++)
   {

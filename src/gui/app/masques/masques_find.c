@@ -22,12 +22,14 @@
 #include "gui/app/masques/masques_model.h"
 
 #include "common/dtdata.h"
-#include "imageio/imageio_common.h"
 #include "common/mipmap_cache.h"
+#include "common/undo.h"
 #include "control/control.h"
 #include "control/jobs.h"
+#include "control/signal.h"
 #include "develop/develop.h"
 #include "develop/pixelpipe_hb.h"
+#include "imageio/imageio_common.h"
 
 #include <math.h>
 #include <string.h>
@@ -51,8 +53,8 @@ typedef struct _job_t
   dt_imgid_t imgid;
   guint64 key;
   GPtrArray *ours; // "exposure 2": the instances of the masks
-  dt_app_found_t found;
-  gpointer data;
+  dt_app_found_t found; // NULL: nobody waits for it any more
+  gboolean undone;
   guint progress;
   gboolean failed;
   float *mask;     // as it is stored
@@ -65,13 +67,14 @@ static struct
   guint64 key;
   uint8_t *rgb;
   int width, height;
-  // where each pixel of a stored mask, which covers the original, is in rgb;
-  // NAN outside of it
+  // where each pixel of a stored mask, which covers the original, is in rgb
   float *map;
   int map_width, map_height;
 } _photo;
 
-static gboolean _finding, _forgets;
+static GList *_waiting;   // _job_t, the first one is under way
+static gboolean _running; // that one, or one that was given up
+static gboolean _forgets;
 
 static void _free_photo(void)
 {
@@ -99,6 +102,17 @@ static gboolean _is_listed(const GPtrArray *names,
     found = !strcmp(name, g_ptr_array_index(names, i));
   g_free(name);
   return found;
+}
+
+// what makes the frame, or bends it: with one of them the zone would end where
+// the photo ends today. Not those that turn it upright or that the sensor needs
+static gboolean _is_frame(const dt_iop_module_t *module)
+{
+  static const char *const ops[] =
+    { "crop", "ashift", "clipping", "lens", "borders", "enlargecanvas" };
+  for(int i = 0; i < G_N_ELEMENTS(ops); i++)
+    if(dt_iop_module_is(module, ops[i])) return TRUE;
+  return FALSE;
 }
 
 static void _read_photo(dt_dev_pixelpipe_t *pipe,
@@ -143,11 +157,9 @@ static void _read_photo(dt_dev_pixelpipe_t *pipe,
   DT_OMP_FOR()
   for(size_t k = 0; k < (size_t)w * h; k++)
   {
-    const float x = map[2 * k], y = map[2 * k + 1];
-    const gboolean on = x >= 0.0f && y >= 0.0f && x <= pipe->processed_width
-                        && y <= pipe->processed_height;
-    map[2 * k] = on ? MIN(x * scale, width - 1.0f) : NAN;
-    map[2 * k + 1] = on ? MIN(y * scale, height - 1.0f) : NAN;
+    // the sides of the sensor have no picture: as what is beside them
+    map[2 * k] = CLAMP(map[2 * k] * scale, 0.0f, width - 1.0f);
+    map[2 * k + 1] = CLAMP(map[2 * k + 1] * scale, 0.0f, height - 1.0f);
   }
   _photo.map = map;
   _photo.map_width = w;
@@ -176,7 +188,7 @@ static gboolean _look(const _job_t *j)
     for(const GList *l = pipe.nodes; l; l = g_list_next(l))
     {
       dt_dev_pixelpipe_iop_t *piece = l->data;
-      if(_is_listed(j->ours, piece->module)) piece->enabled = FALSE;
+      if(_is_listed(j->ours, piece->module) || _is_frame(piece->module)) piece->enabled = FALSE;
     }
     dt_dev_pixelpipe_get_dimensions(&pipe, &dev, pipe.iwidth, pipe.iheight, &pipe.processed_width,
                                     &pipe.processed_height);
@@ -205,11 +217,6 @@ static void _lay(_job_t *j,
   for(size_t k = 0; k < (size_t)w * h; k++)
   {
     const float x = map[2 * k], y = map[2 * k + 1];
-    if(dt_isnan(x) || dt_isnan(y))
-    {
-      out[k] = 0.0f;
-      continue;
-    }
     const int x0 = x, y0 = y;
     const int x1 = MIN(x0 + 1, width - 1), y1 = MIN(y0 + 1, height - 1);
     const float u = x - x0, v = y - y0;
@@ -234,9 +241,8 @@ static float *_search(const dt_app_find_request_t *r,
   const int x = CLAMP(r->u * _photo.map_width, 0, _photo.map_width - 1);
   const int y = CLAMP(r->v * _photo.map_height, 0, _photo.map_height - 1);
   const float *at = _photo.map + 2 * ((size_t)y * _photo.map_width + x);
-  return dt_isnan(at[0]) ? NULL
-    : dt_app_cut_object(_photo.rgb, _photo.width, _photo.height, at[0], at[1], dt_app_model_ask,
-                        NULL);
+  return dt_app_cut_object(_photo.rgb, _photo.width, _photo.height, at[0], at[1], dt_app_model_ask,
+                           NULL);
 }
 
 /* ---- back in the GUI thread ---- */
@@ -270,33 +276,119 @@ static dt_masks_form_t *_store(const _job_t *j)
   return form;
 }
 
+/* An undo gives up what is looked for, as if it was already done: each one that
+   waits is a step of the list of darktable, of a type that nothing else uses. */
+
+static gboolean _drop_undone(gpointer data);
+
+static void _undone(gpointer data,
+                    const dt_undo_type_t type,
+                    const dt_undo_data_t item,
+                    const dt_undo_action_t action,
+                    GList **imgs)
+{
+  if(action != DT_ACTION_UNDO) return;
+  // the list is being read: it is changed later
+  for(GList *l = _waiting; l; l = g_list_next(l))
+    if(l->data == data) ((_job_t *)data)->undone = TRUE;
+  g_idle_add_full(G_PRIORITY_HIGH, _drop_undone, NULL, NULL);
+}
+
+static void _write_steps(void)
+{
+  dt_undo_clear(darktable.undo, DT_UNDO_MASK);
+  for(GList *l = _waiting; l; l = g_list_next(l))
+  {
+    const _job_t *j = l->data;
+    if(j->found && !j->undone)
+      dt_undo_record(darktable.undo, l->data, DT_UNDO_MASK, NULL, _undone, NULL);
+  }
+  dt_app_refresh();
+}
+
+static void _start(void);
+
+// nobody waits for it any more. The one under way is only freed at its end
+static void _give_up(_job_t *j,
+                     const gboolean tell)
+{
+  const dt_app_found_t found = j->found;
+  const dt_app_find_request_t request = j->request;
+  j->found = NULL;
+  if(j->progress) dt_app_progress_end(j->progress);
+  j->progress = 0;
+  if(!_running || j != _waiting->data)
+  {
+    _waiting = g_list_remove(_waiting, j);
+    _free_job(j);
+  }
+  if(tell && found) found(&request, DT_APP_FIND_DROPPED, NULL);
+}
+
+static gboolean _is_here(const _job_t *j)
+{
+  return j->imgid == dt_app_photo() && dt_app_view() == DT_APP_PHOTO;
+}
+
+static void _drop_others(void)
+{
+  GList *all = g_list_copy(_waiting);
+  gboolean any = FALSE;
+  for(GList *l = all; l; l = g_list_next(l))
+  {
+    _job_t *j = l->data;
+    // the answer to another one may have taken it away
+    if(!g_list_find(_waiting, j) || !j->found || (_is_here(j) && !j->undone)) continue;
+    _give_up(j, TRUE);
+    any = TRUE;
+  }
+  g_list_free(all);
+  if(any) _write_steps();
+}
+
+static gboolean _drop_undone(gpointer data)
+{
+  _drop_others();
+  // also what the undo has left to be done again
+  _write_steps();
+  return G_SOURCE_REMOVE;
+}
+
+static void _photo_changed(gpointer instance,
+                           gpointer data)
+{
+  _drop_others();
+}
+
 static gboolean _done(gpointer data)
 {
   _job_t *j = data;
-  dt_app_progress_end(j->progress);
-  _finding = FALSE;
-  if(_forgets) dt_app_find_forget();
-  if(j->imgid == dt_app_photo() && dt_app_view() == DT_APP_PHOTO)
+  _drop_others();
+  _running = FALSE;
+  _waiting = g_list_remove(_waiting, j);
+  if(j->progress) dt_app_progress_end(j->progress);
+  // what it makes comes before those that wait, in the steps too
+  if(j->found) dt_undo_clear(darktable.undo, DT_UNDO_MASK);
+  if(j->found)
   {
     dt_masks_form_t *form = j->mask ? _store(j) : NULL;
     if(j->failed)
       dt_app_error("La recherche n’a pas pu se faire", NULL, NULL, NULL);
     else if(j->mask && !form)
       dt_app_error("La zone n’a pas pu être enregistrée à côté de la photo", NULL, NULL, NULL);
-    else
-      j->found(&j->request, form, j->data);
+    j->found(&j->request, form ? DT_APP_FIND_FOUND
+                          : j->failed || j->mask ? DT_APP_FIND_FAILED : DT_APP_FIND_NOTHING, form);
+    _write_steps();
   }
   _free_job(j);
+  _start();
   return G_SOURCE_REMOVE;
 }
 
 static int32_t _run(dt_job_t *job)
 {
-  // the job may be freed before _done() runs
-  _job_t *j = g_new(_job_t, 1);
-  _job_t *given = dt_control_job_get_params(job);
-  *j = *given;
-  given->ours = NULL;
+  // it stays in _waiting until _done()
+  _job_t *j = dt_control_job_get_params(job);
   if(_look(j))
   {
     float *mask = _search(&j->request, &j->failed);
@@ -313,35 +405,11 @@ static int32_t _run(dt_job_t *job)
   return 0;
 }
 
-gboolean dt_app_finding(void)
-{
-  return _finding;
-}
-
-gboolean dt_app_find(const dt_app_find_request_t *request,
-                     dt_app_found_t found,
-                     gpointer data)
+// the photo as it is now: what was found before may be in its history
+static void _describe_photo(_job_t *j)
 {
   dt_develop_t *dev = darktable.develop;
-  if(_finding || dt_app_view() != DT_APP_PHOTO || !dt_is_valid_imgid(dt_app_photo())) return FALSE;
-  if(!dt_dtdata_enabled())
-  {
-    dt_app_error("Cette zone s’enregistre à côté de la photo, et les fichiers à côté des photos sont "
-                 "coupés dans les préférences de darktable", NULL, NULL, NULL);
-    return FALSE;
-  }
-  _job_t *j = g_new0(_job_t, 1);
-  j->request = *request;
-  j->imgid = dt_app_photo();
-  j->found = found;
-  j->data = data;
   j->ours = g_ptr_array_new_with_free_func(g_free);
-  dt_job_t *job = dt_control_job_create(_run, "app: look for a zone");
-  if(!job)
-  {
-    _free_job(j);
-    return FALSE;
-  }
   // the job reads the history of the photo in the database
   dt_dev_write_history(dev);
   dt_hash_t key = dt_hash(DT_INITHASH, &j->imgid, sizeof(j->imgid));
@@ -349,7 +417,7 @@ gboolean dt_app_find(const dt_app_find_request_t *request,
   for(const GList *l = dev->iop; l; l = g_list_next(l))
   {
     const dt_iop_module_t *module = l->data;
-    if(!module->enabled) continue;
+    if(!module->enabled || _is_frame(module)) continue;
     if(dt_app_masques_is_ours(module))
     {
       g_ptr_array_add(j->ours, g_strdup_printf("%s %d", module->op, module->multi_priority));
@@ -361,10 +429,106 @@ gboolean dt_app_find(const dt_app_find_request_t *request,
   dt_pthread_mutex_unlock(&dev->history_mutex);
   // 0 is for nothing
   j->key = key ? key : 1;
-  j->progress = dt_app_progress_start(_finds[request->what].doing, NULL, NULL);
-  _finding = TRUE;
-  dt_control_job_set_params(job, j, _free_job);
+}
+
+// the next one that waits
+static void _start(void)
+{
+  if(_running) return;
+  if(!_waiting)
+  {
+    if(_forgets) dt_app_find_forget();
+    return;
+  }
+  _job_t *j = _waiting->data;
+  _describe_photo(j);
+  dt_job_t *job = dt_control_job_create(_run, "app: look for a zone");
+  _running = TRUE;
+  if(!job)
+  {
+    j->failed = TRUE;
+    g_idle_add(_done, j);
+    return;
+  }
+  dt_control_job_set_params(job, j, NULL);
   dt_control_add_job(DT_JOB_QUEUE_USER_FG, job);
+}
+
+gboolean dt_app_finding(void)
+{
+  for(const GList *l = _waiting; l; l = g_list_next(l))
+    if(((_job_t *)l->data)->found) return TRUE;
+  return FALSE;
+}
+
+gboolean dt_app_find(const dt_app_find_request_t *request,
+                     dt_app_found_t found)
+{
+  static gboolean connected = FALSE;
+  if(!connected) DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_IMAGE_CHANGED, _photo_changed, NULL);
+  connected = TRUE;
+  _drop_others();
+  if(dt_app_view() != DT_APP_PHOTO || !dt_is_valid_imgid(dt_app_photo())) return FALSE;
+  if(!dt_dtdata_enabled())
+  {
+    dt_app_error("Cette zone s’enregistre à côté de la photo, et les fichiers à côté des photos sont "
+                 "coupés dans les préférences de darktable", NULL, NULL, NULL);
+    return FALSE;
+  }
+  for(const GList *l = _waiting; l; l = g_list_next(l))
+  {
+    const _job_t *j = l->data;
+    const dt_app_find_request_t *r = &j->request;
+    if(j->found == found && r->what == request->what && r->u == request->u && r->v == request->v
+       && r->tag == request->tag && r->how == request->how && r->to == request->to)
+      return TRUE;
+  }
+  _job_t *j = g_new0(_job_t, 1);
+  j->request = *request;
+  j->imgid = dt_app_photo();
+  j->found = found;
+  j->progress = dt_app_progress_start(_finds[request->what].doing, NULL, NULL);
+  _waiting = g_list_append(_waiting, j);
+  _forgets = FALSE;
+  _write_steps();
+  _start();
+  return TRUE;
+}
+
+gboolean dt_app_find_cancel(dt_app_found_t found)
+{
+  GList *all = g_list_copy(_waiting);
+  gboolean any = FALSE;
+  for(GList *l = all; l; l = g_list_next(l))
+  {
+    _job_t *j = l->data;
+    if(j->found != found) continue;
+    _give_up(j, FALSE);
+    any = TRUE;
+  }
+  g_list_free(all);
+  if(any) _write_steps();
+  return any;
+}
+
+gboolean dt_app_find_is_lost(const dt_masks_form_t *form)
+{
+  if(!form || !(form->type & DT_MASKS_OBJECT)) return FALSE;
+  const dt_dtdata_ref_t *ref = dt_masks_pixel_ref(form);
+  gboolean transient = FALSE;
+  return !ref || (!dt_masks_pixel_readable(dt_app_photo(), ref, &transient) && !transient);
+}
+
+gboolean dt_app_find_place(const dt_masks_form_t *form,
+                           float *u,
+                           float *v)
+{
+  dt_app_find_t what;
+  if(!dt_app_find_kind(form, &what) || what != DT_APP_FIND_OBJECT || !g_list_next(form->points))
+    return FALSE;
+  const dt_masks_point_object_t *prompt = g_list_next(form->points)->data;
+  *u = prompt->prompt.pos[0];
+  *v = prompt->prompt.pos[1];
   return TRUE;
 }
 
@@ -383,8 +547,8 @@ gboolean dt_app_find_kind(const dt_masks_form_t *form,
 
 void dt_app_find_forget(void)
 {
-  _forgets = _finding;
-  if(_finding) return;
+  _forgets = _running;
+  if(_running) return;
   _free_photo();
   dt_app_model_forget();
 }

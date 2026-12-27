@@ -413,6 +413,13 @@ dt_app_area_t *dt_app_zone_add_form(dt_app_zone_t *zone,
   return a;
 }
 
+void dt_app_area_set_form(dt_app_area_t *area,
+                          dt_masks_form_t *form)
+{
+  if(area->form) dt_masks_free_form(area->form);
+  area->form = form;
+}
+
 void dt_app_area_add_stroke(dt_app_area_t *brush,
                             const float *points,
                             const int count,

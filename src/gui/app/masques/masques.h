@@ -50,9 +50,9 @@ typedef void (*dt_app_masks_remade_t)(const int made,
 
 /** looks for them on the photo shown, away from the GUI thread, and adds them
  *  with their settings, in one undo step. The copy is not needed any more once
- *  this returns. FALSE: it could not begin, another search is on for instance.
- *  done is not called if the photo changes or if the search fails, which is
- *  told on the screen: nothing is added then. */
+ *  this returns. FALSE: it could not begin, one is already on for instance.
+ *  done is not called if the photo changes, if it is undone or if the search
+ *  fails, which is told on the screen: nothing is added then. */
 gboolean dt_app_masks_remake(const dt_app_masks_copy_t *copy,
                              dt_app_masks_remade_t done,
                              gpointer data);

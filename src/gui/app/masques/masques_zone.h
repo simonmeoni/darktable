@@ -108,6 +108,10 @@ dt_app_area_t *dt_app_zone_add_form(dt_app_zone_t *zone,
                                     const dt_app_combine_t combine,
                                     dt_masks_form_t *form);
 
+/** another form in its place; it is taken */
+void dt_app_area_set_form(dt_app_area_t *area,
+                          dt_masks_form_t *form);
+
 /** points: count pairs of u, v. radius: of the full effect; soft: what is
  *  added around it, as a part of the radius */
 void dt_app_area_add_stroke(dt_app_area_t *brush,
