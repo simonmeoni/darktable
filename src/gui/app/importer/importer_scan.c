@@ -298,6 +298,47 @@ dt_app_disk_t dt_app_import_disk(const char *path)
   return kind;
 }
 
+char *dt_app_import_card_names(void)
+{
+  GList *folders = _disk_folders(), *names = NULL;
+  for(const GList *l = folders; l; l = g_list_next(l))
+  {
+    GDir *dir = g_dir_open(l->data, 0, NULL);
+    for(const char *name = dir ? g_dir_read_name(dir) : NULL; name; name = g_dir_read_name(dir))
+    {
+      char *path = g_build_filename(l->data, name, NULL);
+      if(dt_app_import_disk(path) == DT_APP_DISK_CARD)
+        names = g_list_insert_sorted(names, path, (GCompareFunc)strcmp);
+      else
+        g_free(path);
+    }
+    if(dir) g_dir_close(dir);
+  }
+  g_list_free_full(folders, g_free);
+  GString *text = g_string_new(NULL);
+  for(const GList *l = names; l; l = g_list_next(l))
+    g_string_append_printf(text, "%s\n", (const char *)l->data);
+  g_list_free_full(names, g_free);
+  return g_string_free(text, FALSE);
+}
+
+char *dt_app_import_top(const char *path)
+{
+  char *real = _real(path), *top = _top_of(real);
+  g_free(real);
+  return top;
+}
+
+gboolean dt_app_import_is_in(const char *path,
+                             const char *folder)
+{
+  char *a = _real(path), *b = _real(folder);
+  const gboolean in = _is_under(a, b);
+  g_free(b);
+  g_free(a);
+  return in;
+}
+
 gboolean dt_app_import_takes_backup(const char *path)
 {
   if(dt_app_import_disk(path) != DT_APP_DISK_CARD) return TRUE;
@@ -448,6 +489,7 @@ typedef struct _walk_t
   size_t root; // letters of the folder that was chosen
   gboolean (*stop)(gpointer data);
   gpointer data;
+  const char *but; // a folder that is left out, NULL: none
 } _walk_t;
 
 static void _not_read(_walk_t *walk,
@@ -517,7 +559,7 @@ static void _scan(_walk_t *walk,
     {
       // a link to a folder could lead back here
       if(g_file_test(path, G_FILE_TEST_IS_SYMLINK)) _not_read(walk, path);
-      else _scan(walk, path, depth + 1);
+      else if(!walk->but || !dt_app_import_is_in(path, walk->but)) _scan(walk, path, depth + 1);
     }
     else if(!S_ISREG(st.st_mode))
       ; // nothing that a camera writes
@@ -544,12 +586,20 @@ dt_app_scan_t *dt_app_import_scan(const char *folder,
                                   gboolean (*stop)(gpointer data),
                                   gpointer data)
 {
+  return dt_app_import_scan_but(folder, NULL, stop, data);
+}
+
+dt_app_scan_t *dt_app_import_scan_but(const char *folder,
+                                      const char *but,
+                                      gboolean (*stop)(gpointer data),
+                                      gpointer data)
+{
   dt_app_scan_t *scan = g_new0(dt_app_scan_t, 1);
   scan->photos = g_ptr_array_new_with_free_func(_found_free);
   scan->unread = g_ptr_array_new_with_free_func(g_free);
   scan->cards = g_ptr_array_new_with_free_func(g_free);
   scan->disks = g_ptr_array_new_with_free_func(g_free);
-  _walk_t walk = { scan, strlen(folder), stop, data };
+  _walk_t walk = { scan, strlen(folder), stop, data, but };
   _scan(&walk, folder, 0);
   g_ptr_array_sort(scan->photos, _by_path);
   return scan;

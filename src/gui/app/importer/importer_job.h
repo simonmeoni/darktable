@@ -41,6 +41,7 @@ typedef struct dt_app_import_order_t
   GList *paths;        // char *, NULL: nothing to copy, known is compared
   char *source;        // the folder they are in
   gboolean card;       // "Tu peux éjecter la carte" makes sense
+  char *whole;         // the card that source is only a folder of, or NULL
   GList *known;        // dt_app_import_known_t *, compared before saying it
   char **unread;       // names of what could not be read in source, or NULL
   int left_behind;     // files of the card that are not in the order
@@ -70,6 +71,8 @@ typedef struct dt_app_import_state_t
   int failed;
   int unsure;          // photos known to the library that has no such file
   int unread;          // files and folders that could not be read
+  int elsewhere;       // photos of order->whole, not in source, that the library has not
+  int others;          // other files there
   gboolean comparing;  // running, all is copied: those of the library are read
   double fraction;
   uint64_t missing;    // bytes

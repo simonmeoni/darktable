@@ -38,6 +38,10 @@ typedef struct dt_app_card_t
  *  A list of dt_app_card_t. */
 GList *dt_app_import_cards(void);
 
+/** the names of all the cards now in the computer, those without a DCIM folder
+ *  included, in one text that changes when one comes or goes. To free. */
+char *dt_app_import_card_names(void);
+
 void dt_app_card_free(gpointer card);
 
 /** the disks that are there, for the functions below: to call now and then, on
@@ -59,6 +63,13 @@ dt_app_disk_t dt_app_import_disk(const char *path);
 /** may a second copy go there? A USB stick is a usual place for it; the card
  *  of a camera is not, nor what can only be read. */
 gboolean dt_app_import_takes_backup(const char *path);
+
+/** the top folder of the disk path is on. To free. */
+char *dt_app_import_top(const char *path);
+
+/** is path in folder, or folder itself, once links are followed? */
+gboolean dt_app_import_is_in(const char *path,
+                             const char *folder);
 
 /** can it be taken out of the computer, whatever it is? */
 gboolean dt_app_import_is_removable(const char *path);
@@ -92,6 +103,12 @@ typedef struct dt_app_scan_t
 dt_app_scan_t *dt_app_import_scan(const char *folder,
                                   gboolean (*stop)(gpointer data),
                                   gpointer data);
+
+/** the same, without what is in the folder but */
+dt_app_scan_t *dt_app_import_scan_but(const char *folder,
+                                      const char *but,
+                                      gboolean (*stop)(gpointer data),
+                                      gpointer data);
 
 void dt_app_scan_free(dt_app_scan_t *scan);
 
