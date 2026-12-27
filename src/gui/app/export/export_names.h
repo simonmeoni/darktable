@@ -68,6 +68,11 @@ typedef struct dt_app_export_size_t
   int dpi;
 } dt_app_export_size_t;
 
+/** what is written in the field: "60 x 40 cm, 240 dpi", "60 × 40" (300 dpi),
+ *  "3000 px". FALSE, and size as it was, if it cannot be. */
+gboolean dt_app_export_size_parse(const char *text,
+                                  dt_app_export_size_t *size);
+
 /** the box the picture is to fit in, border not included. 0, 0: no limit. */
 void dt_app_export_box(const dt_app_export_size_t *size,
                        const gboolean portrait,

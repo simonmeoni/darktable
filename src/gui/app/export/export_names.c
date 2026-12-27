@@ -22,6 +22,7 @@
 #include <math.h>
 #include <string.h>
 
+#define SIDE_MAX 30000.0 // pixels: more is a slip of the finger
 #define NAME "{nom}"
 
 // the longest beginning of text that holds in max bytes without cutting a letter
@@ -122,6 +123,57 @@ int dt_app_export_border(const dt_app_export_size_t *size)
   // half of the paper at least is for the photo
   const double most = fmin(size->width, size->height) / 4.0;
   return _pixels(CLAMP(size->border, 0.0, most), size->dpi);
+}
+
+// the numbers of a text, with a comma or a point. How many, max + 1 at most
+static int _numbers(const char *text,
+                    double *numbers,
+                    const int max)
+{
+  int n = 0;
+  while(*text && n <= max)
+  {
+    if(!g_ascii_isdigit(*text))
+    {
+      text++;
+      continue;
+    }
+    double value = 0.0, unit = 1.0;
+    for(; g_ascii_isdigit(*text); text++) value = 10.0 * value + (*text - '0');
+    if((*text == ',' || *text == '.') && g_ascii_isdigit(text[1]))
+      for(text++; g_ascii_isdigit(*text); text++) value += (*text - '0') * (unit /= 10.0);
+    if(n < max) numbers[n] = value;
+    n++;
+  }
+  return n;
+}
+
+gboolean dt_app_export_size_parse(const char *text,
+                                  dt_app_export_size_t *size)
+{
+  double v[3] = { 0.0, 0.0, 300.0 };
+  const int n = _numbers(text, v, 3);
+  dt_app_export_size_t found = *size;
+  if(n == 1)
+  {
+    if(strstr(text, "cm") || v[0] < 16.0 || v[0] > SIDE_MAX) return FALSE;
+    found.unit = DT_APP_EXPORT_PIXELS;
+    found.pixels = v[0];
+  }
+  else if(n == 2 || n == 3)
+  {
+    if(strstr(text, "px") || v[0] < 1.0 || v[1] < 1.0 || v[2] < 30.0 || v[2] > 2400.0
+       || fmax(v[0], v[1]) * v[2] / 2.54 > SIDE_MAX)
+      return FALSE;
+    found.unit = DT_APP_EXPORT_CM;
+    found.width = v[0];
+    found.height = v[1];
+    found.dpi = v[2];
+  }
+  else
+    return FALSE;
+  *size = found;
+  return TRUE;
 }
 
 void dt_app_export_box(const dt_app_export_size_t *size,

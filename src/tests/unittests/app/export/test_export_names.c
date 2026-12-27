@@ -21,6 +21,7 @@
  * weights of what is exported
  */
 
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -158,10 +159,27 @@ static void _test_folder_text(void **state)
   g_free(text);
 }
 
+static void _test_size_parse(void **state)
+{
+  dt_app_export_size_t size = { .border = 1.0 };
+  assert_true(dt_app_export_size_parse("60 × 40 cm à 240 dpi", &size));
+  assert_true(size.unit == DT_APP_EXPORT_CM && size.width == 60.0 && size.height == 40.0
+              && size.dpi == 240 && size.border == 1.0);
+  assert_true(dt_app_export_size_parse("29,7x21", &size));
+  assert_true(fabs(size.width - 29.7) < 1e-9 && size.height == 21.0 && size.dpi == 300);
+  assert_true(dt_app_export_size_parse("3000 px", &size));
+  assert_true(size.unit == DT_APP_EXPORT_PIXELS && size.pixels == 3000);
+  static const char *const bad[] = { "", "grand", "0", "3", "30 cm", "0 x 20", "4000 x 3000 px",
+                                     "30 x 20 x 300 x 2", "30 x 20, 9000 dpi", "900 x 600",
+                                     "99999999999999999999999" };
+  for(int i = 0; i < G_N_ELEMENTS(bad); i++) assert_false(dt_app_export_size_parse(bad[i], &size));
+  assert_int_equal(size.pixels, 3000);
+}
+
 int main(int argc, char *argv[])
 {
   const struct CMUnitTest tests[] = {
-    cmocka_unit_test(_test_folders), cmocka_unit_test(_test_long_names),
+    cmocka_unit_test(_test_size_parse), cmocka_unit_test(_test_folders), cmocka_unit_test(_test_long_names),
     cmocka_unit_test(_test_files), cmocka_unit_test(_test_sizes),
     cmocka_unit_test(_test_weights), cmocka_unit_test(_test_folder_text),
   };
