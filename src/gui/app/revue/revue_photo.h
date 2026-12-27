@@ -19,6 +19,7 @@
 #pragma once
 
 #include "common/image.h"
+#include "gui/app/retouche/corrections.h"
 #include "gui/app/revue/revue_search.h"
 
 G_BEGIN_DECLS
@@ -54,6 +55,15 @@ typedef struct dt_app_search_order_t
   gpointer data;
 } dt_app_search_order_t;
 
+/** the photo as it was searched: 3 bytes per pixel for a scan, less for the
+ *  others. To keep for dt_app_search_sources(). */
+typedef struct dt_app_picture_t dt_app_picture_t;
+void dt_app_picture_free(dt_app_picture_t *picture);
+
+/** what is light in it is dark on screen: the negative is turned by a module
+ *  that comes after the retouch */
+gboolean dt_app_picture_is_negative(const dt_app_picture_t *picture);
+
 /** a raw is searched for the dust of its sensor, any other for that of a scan */
 dt_app_search_kind_t dt_app_search_kind_for(const dt_imgid_t imgid);
 
@@ -67,10 +77,28 @@ dt_app_search_kind_t dt_app_search_kind_for(const dt_imgid_t imgid);
  *  cropped or turned later. box is empty.
  *
  *  watch may be asked by another thread, never by two at once. found is to free
- *  with dt_app_defects_free(), NULL unless DONE. */
+ *  with dt_app_defects_free(), NULL unless DONE. kept may be NULL.
+ *
+ *  Its progress is 0 as long as nothing is known of it. */
 dt_app_search_end_t dt_app_search_photo(const dt_app_search_order_t *order,
                                         const dt_app_search_watch_t *watch,
-                                        dt_app_defects_t **found);
+                                        dt_app_defects_t **found,
+                                        dt_app_picture_t **kept);
+
+/** From any thread too: fits the areas of the corrections, from asked_radius
+ *  and asked_soft, and finds where to copy each of them from: neither from
+ *  another of them, nor from one of others (dt_app_correction_t, NULL for
+ *  none), nor out of the original. They are then as dt_app_corrections_add()
+ *  takes them. found stays FALSE for one that has no place to be copied from.
+ *
+ *  The photo is read again, and known replaced, if a module before the retouch
+ *  has changed since. The history is that of the database, as above. */
+dt_app_search_end_t dt_app_search_sources(const dt_imgid_t imgid,
+                                          dt_app_picture_t **known,
+                                          dt_app_correction_t *corrections,
+                                          const int count,
+                                          const GList *others,
+                                          const dt_app_search_watch_t *watch);
 
 /** the smallest score that is proposed */
 float dt_app_search_threshold(const dt_app_search_kind_t kind,

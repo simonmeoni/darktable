@@ -88,7 +88,7 @@ static dt_app_defects_t *_search(const dt_app_search_kind_t kind)
 {
   const dt_app_search_order_t order = { .imgid = _imgid, .kind = kind };
   dt_app_defects_t *found = NULL;
-  assert_int_equal(dt_app_search_photo(&order, NULL, &found), DT_APP_SEARCH_DONE);
+  assert_int_equal(dt_app_search_photo(&order, NULL, &found, NULL), DT_APP_SEARCH_DONE);
   assert_non_null(found);
   return found;
 }
@@ -207,7 +207,7 @@ static void _test_raw(void **state)
   assert_int_equal(dt_app_search_kind_for(_raw), DT_APP_SEARCH_SENSOR);
   const dt_app_search_order_t order = { .imgid = _raw, .kind = DT_APP_SEARCH_SENSOR };
   dt_app_defects_t *a, *b;
-  assert_int_equal(dt_app_search_photo(&order, NULL, &a), DT_APP_SEARCH_DONE);
+  assert_int_equal(dt_app_search_photo(&order, NULL, &a, NULL), DT_APP_SEARCH_DONE);
 
   dt_develop_t dev;
   dt_dev_init(&dev, FALSE);
@@ -219,7 +219,7 @@ static void _test_raw(void **state)
   dt_dev_write_history_ext(&dev, _raw);
   const float width = dev.image_storage.width, height = dev.image_storage.height;
   dt_dev_cleanup(&dev);
-  assert_int_equal(dt_app_search_photo(&order, NULL, &b), DT_APP_SEARCH_DONE);
+  assert_int_equal(dt_app_search_photo(&order, NULL, &b, NULL), DT_APP_SEARCH_DONE);
 
   assert_true(a->count >= 5);
   for(int i = 0; i < 5; i++)
@@ -235,6 +235,56 @@ static void _test_raw(void **state)
   dt_app_defects_free(b);
 }
 
+// after the photo was turned and cropped above: found in what the module now
+// receives, whatever it was when it was searched
+static void _test_sources(void **state)
+{
+  const dt_app_search_order_t order = { .imgid = _imgid, .kind = DT_APP_SEARCH_SCAN };
+  dt_app_defects_t *d;
+  dt_app_picture_t *picture;
+  assert_int_equal(dt_app_search_photo(&order, NULL, &d, &picture), DT_APP_SEARCH_DONE);
+  assert_non_null(picture);
+  assert_false(dt_app_picture_is_negative(picture));
+  dt_app_correction_t c[G_N_ELEMENTS(_places)];
+  float at[G_N_ELEMENTS(_places)][2];
+  for(int turn = 0; turn < 2; turn++)
+  {
+    if(turn)
+    {
+      dt_develop_t dev;
+      dt_dev_init(&dev, FALSE);
+      dt_dev_load_image(&dev, _imgid);
+      dt_iop_module_t *ashift = _module(&dev, "ashift");
+      _set(ashift, "rotation", -9.0f);
+      dt_dev_add_history_item_ext(&dev, ashift, TRUE, TRUE);
+      dt_dev_write_history_ext(&dev, _imgid);
+      dt_dev_cleanup(&dev);
+    }
+    const dt_app_picture_t *before = picture;
+    for(int i = 0; i < G_N_ELEMENTS(_places); i++)
+    {
+      at[i][0] = _places[i][0] / W;
+      at[i][1] = _places[i][1] / H;
+      c[i] = (dt_app_correction_t){ .tool = DT_APP_HEAL, .count = 1, .points = at[i],
+                                    .asked_radius = 5.5f / H, .asked_soft = 0.3f, .opacity = 1.0f };
+    }
+    assert_int_equal(dt_app_search_sources(_imgid, &picture, c, G_N_ELEMENTS(c), NULL, NULL),
+                     DT_APP_SEARCH_DONE);
+    assert_true((picture != before) == turn);
+    for(int i = 0; i < G_N_ELEMENTS(_places); i++)
+    {
+      assert_true(c[i].found && c[i].auto_source);
+      const float edge = dt_app_correction_edge(c + i) * H;
+      assert_true(edge > 4.0f && edge < 25.0f);
+      const float x = c[i].source[0] * W, y = c[i].source[1] * H;
+      const float far = hypotf(x - _places[i][0], y - _places[i][1]);
+      assert_true(far > 1.8f * edge && far < 12.0f * edge);
+    }
+  }
+  dt_app_picture_free(picture);
+  dt_app_defects_free(d);
+}
+
 static gboolean _left(gpointer data, const float u, const float v)
 {
   return u < 0.45f;
@@ -244,7 +294,7 @@ static void _test_zone(void **state)
 {
   const dt_app_search_order_t order = { .imgid = _imgid, .kind = DT_APP_SEARCH_SKIN, .inside = _left };
   dt_app_defects_t *all = _search(DT_APP_SEARCH_SKIN), *found = NULL;
-  assert_int_equal(dt_app_search_photo(&order, NULL, &found), DT_APP_SEARCH_DONE);
+  assert_int_equal(dt_app_search_photo(&order, NULL, &found, NULL), DT_APP_SEARCH_DONE);
   int left = 0;
   for(int i = 0; i < all->count; i++) left += all->list[i].x < 0.45f;
   assert_int_equal(found->count, left);
@@ -268,15 +318,15 @@ static void _test_ends(void **state)
   {
     gint left = n;
     const dt_app_search_watch_t watch = { _step, &left };
-    assert_int_equal(dt_app_search_photo(&order, &watch, &found), DT_APP_SEARCH_STOPPED);
+    assert_int_equal(dt_app_search_photo(&order, &watch, &found, NULL), DT_APP_SEARCH_STOPPED);
     assert_null(found);
   }
   // a photo that was removed, then one that lost its file
   order.imgid = 4242;
-  assert_int_equal(dt_app_search_photo(&order, NULL, &found), DT_APP_SEARCH_UNREADABLE);
+  assert_int_equal(dt_app_search_photo(&order, NULL, &found, NULL), DT_APP_SEARCH_UNREADABLE);
   assert_null(found);
   order.imgid = _lost;
-  assert_int_equal(dt_app_search_photo(&order, NULL, &found), DT_APP_SEARCH_UNREADABLE);
+  assert_int_equal(dt_app_search_photo(&order, NULL, &found, NULL), DT_APP_SEARCH_UNREADABLE);
   assert_null(found);
 }
 
@@ -378,6 +428,7 @@ int main(int argc, char *argv[])
   const struct CMUnitTest tests[] = {
     cmocka_unit_test(_test_same_as_the_file),
     cmocka_unit_test(_test_places_of_a_developed_photo),
+    cmocka_unit_test(_test_sources),
     cmocka_unit_test(_test_raw),
     cmocka_unit_test(_test_zone),
     cmocka_unit_test(_test_ends),

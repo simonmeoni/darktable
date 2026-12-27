@@ -1016,6 +1016,7 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
   for(int i = 0; i < count; i++)
   {
     corrections[i].id = NO_MASKID;
+    if(corrections[i].auto_source && corrections[i].found) continue;
     corrections[i].asked_radius = corrections[i].radius;
     corrections[i].asked_soft = corrections[i].soft;
     if(corrections[i].auto_source)

@@ -80,6 +80,9 @@ typedef struct dt_app_correction_t
   /** and nothing good was found: "À vérifier". Known until another photo is
    *  opened. */
   gboolean doubt;
+  /** when adding, with auto_source: radius, soft, asked_radius, asked_soft,
+   *  source and doubt were already found, by another thread */
+  gboolean found;
 } dt_app_correction_t;
 
 /** to the outer edge: nothing is changed beyond */
