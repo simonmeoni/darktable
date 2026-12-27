@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <cmocka.h>
 
@@ -293,6 +294,85 @@ static void _test_a_blurred_defect_is_no_doubt(void **state)
   assert_false(s.doubt);
 }
 
+static void _test_a_cheek_is_no_doubt(void **state)
+{
+  // the soft edge of a round shape, each channel with its own shading: no other
+  // place has it, yet it heals
+  _plain(0.0f, 0.01f);
+  for(int y = 0; y < H; y++)
+    for(int x = 0; x < W; x++)
+    {
+      const float shade = 1.0f / (1.0f + expf((hypotf(x - 100, y - 80) - 40.0f) / 4.0f));
+      for(int c = 0; c < 3; c++)
+        _rgb[3 * (y * W + x) + c] += 0.75f - 0.1f * c - (0.25f + 0.05f * c) * shade;
+    }
+  for(int i = 0; i < 8; i++)
+  {
+    dt_app_source_t s;
+    assert_int_equal(_find(100 + 40 * cosf(0.785f * i), 80 + 40 * sinf(0.785f * i), 8, &s, 1), 1);
+    assert_false(s.doubt);
+  }
+}
+
+// waves: long across, short down
+static void _waves(const float light, const float height)
+{
+  static float from[W * H], to[W * H];
+  for(int k = 0; k < W * H; k++) from[k] = _noise();
+  for(int pass = 0; pass < 44; pass++)
+  {
+    for(int y = 0; y < H; y++)
+      for(int x = 0; x < W; x++)
+        to[y * W + x] = pass < 4
+          ? 0.5f * from[y * W + x] + 0.25f * (from[(y ? y - 1 : y) * W + x] + from[(y < H - 1 ? y + 1 : y) * W + x])
+          : (from[y * W + (x ? x - 1 : x)] + from[y * W + x] + from[y * W + (x < W - 1 ? x + 1 : x)]) / 3.0f;
+    memcpy(from, to, sizeof(from));
+  }
+  float square = 0.0f;
+  for(int k = 0; k < W * H; k++) square += from[k] * from[k] / (W * H);
+  _plain(0.0f, 0.0f);
+  for(int y = 0; y < H; y++)
+    for(int x = 0; x < W; x++)
+      _set(x, y, fminf(1.0f, fmaxf(0.05f, light + height * from[y * W + x] / sqrtf(square))));
+}
+
+static float _light_of(const float seen)
+{
+  return powf(seen, 2.2f);
+}
+
+static void _test_not_below_black(void **state)
+{
+  // a hair on lit water. In linear light, where darktable heals, a dark wave
+  // plus the difference at the edge may be less than nothing: a black spot
+  int below = 0;
+  for(int i = 0; i < 12; i++)
+  {
+    _waves(0.5f, 0.23f);
+    float points[2 * 9];
+    for(int k = 0; k < 9; k++)
+    {
+      points[2 * k] = 40 + 15 * k;
+      points[2 * k + 1] = 60 + 5 * k;
+    }
+    dt_app_source_t s;
+    assert_int_equal(dt_app_source_find(&_map, points, 9, 3, FALSE, &s, 1), 1);
+    const int dx = s.dx, dy = s.dy;
+    for(int x = 44; x < 156; x += 2)
+    {
+      // the difference at both sides of that place of the hair
+      const int y = 60 + (x - 40) / 3;
+      float edge = 0.0f;
+      for(int side = -4; side <= 4; side += 8)
+        edge += 0.5f * (_light_of(_rgb[3 * ((y + side) * W + x)])
+                        - _light_of(_rgb[3 * ((y + side + dy) * W + x + dx)]));
+      if(_light_of(_rgb[3 * ((y + dy) * W + x + dx)]) + edge < -0.01f) below++;
+    }
+  }
+  // 84 of the 672 when only what is seen was compared
+  assert_true(below <= 60);
+}
+
 static void _test_nothing(void **state)
 {
   _plain(0.5f, 0.02f);
@@ -323,6 +403,8 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_slow_light_is_no_doubt),
     cmocka_unit_test(_test_grain_is_no_doubt),
     cmocka_unit_test(_test_a_blurred_defect_is_no_doubt),
+    cmocka_unit_test(_test_a_cheek_is_no_doubt),
+    cmocka_unit_test(_test_not_below_black),
     cmocka_unit_test(_test_nothing),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

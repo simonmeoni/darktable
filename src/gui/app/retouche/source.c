@@ -28,6 +28,7 @@
 #define MAX_LOOKED 900
 #define DIRECTIONS 40
 #define SECTORS 64
+#define HOURS 12
 #define BLOCK 8
 
 typedef struct _spots_t
@@ -45,11 +46,39 @@ typedef struct _near_t
   float light_dev;   // of the light around the defect
   float grain;       // and of its grain, or of the edges that cross it
   float film;        // the grain the photo has everywhere
+  struct _heal_t *heal; // NULL for a clone: its light is copied as it is
 } _near_t;
+
+#define NOWHERE G_MININT
+
+// what darktable will compute once a source is chosen, on the pixels of the map
+typedef struct _heal_t
+{
+  int count;
+  int *at;            // x, y, the part they are in
+  int (*next)[4];     // their neighbors: one of them, -1 - a pixel of the map, NOWHERE
+  float *linear;      // the map in linear light, where the difference is added
+  float (*low)[3], (*high)[3]; // what is seen around, per part
+  int parts;
+  int smooth;          // how many times the result is, as much as low and high are
+  float *add, *result; // 3 per pixel
+  float uneven;        // how much the change of the source varies inside, in the part
+                       // where it does most, by as much as it is seen there
+} _heal_t;
 
 static float _light(const float *rgb)
 {
   return 0.25f * rgb[0] + 0.6f * rgb[1] + 0.15f * rgb[2];
+}
+
+static float _linear(const float seen)
+{
+  return powf(MAX(0.0f, seen), 2.2f);
+}
+
+static float _seen(const float linear)
+{
+  return powf(CLAMPS(linear, 0.0f, 1.0f), 1.0f / 2.2f);
 }
 
 // one pixel of what the defect takes and of what is around it
@@ -59,6 +88,14 @@ typedef struct _place_t
   float along;    // where on the line, in pixels from its beginning
   gboolean left;  // the side of it
 } _place_t;
+
+// which of the parts of the line it is beside
+static int _part(const _place_t *place,
+                 const float length,
+                 const int parts)
+{
+  return MIN(parts - 1, (int)(place->along / MAX(length, 1e-3f) * parts));
+}
 
 // the places up to out from the line. Only looks near each of its lengths: a
 // scratch may cross a map of a million pixels
@@ -149,6 +186,145 @@ static float _usual(float *values,
   return values[count / 2] * 1.4826f;
 }
 
+static void _heal_free(_heal_t *h)
+{
+  if(!h) return;
+  free(h->at);
+  free(h->next);
+  free(h->linear);
+  free(h->low);
+  free(h->high);
+  free(h->add);
+  free(h->result);
+  free(h);
+}
+
+// darktable copies the source plus the difference at the edge, smoothed inside.
+// It does so in linear light: a dark source plus a negative difference falls
+// below black, which nothing in the colors the eye sees tells
+static void _heal(const _near_t *n,
+                  const int dx,
+                  const int dy)
+{
+  const dt_app_source_map_t *map = n->map;
+  _heal_t *h = n->heal;
+  const int w = map->width, tall = map->height;
+  float sum[3] = { 0.0f };
+  int known = 0;
+  for(int i = 0; i < h->count; i++)
+    for(int j = 0; j < 4; j++)
+    {
+      const int k = -1 - h->next[i][j];
+      if(h->next[i][j] >= 0 || h->next[i][j] == NOWHERE) continue;
+      const int x = k % w + dx, y = k / w + dy;
+      if(x < 0 || y < 0 || x >= w || y >= tall) continue;
+      for(int c = 0; c < 3; c++) sum[c] += h->linear[3 * k + c] - h->linear[3 * (y * w + x) + c];
+      known++;
+    }
+  for(int i = 0; i < h->count; i++)
+    for(int c = 0; c < 3; c++) h->add[3 * i + c] = known ? sum[c] / known : 0.0f;
+
+  for(int step = 0; step < 24; step++)
+    for(int i = 0; i < h->count; i++)
+    {
+      float mean[3] = { 0.0f };
+      int count = 0;
+      for(int j = 0; j < 4; j++)
+      {
+        const int next = h->next[i][j];
+        if(next >= 0)
+          for(int c = 0; c < 3; c++) mean[c] += h->add[3 * next + c];
+        else
+        {
+          if(next == NOWHERE) continue;
+          const int k = -1 - next, x = k % w + dx, y = k / w + dy;
+          if(x < 0 || y < 0 || x >= w || y >= tall) continue;
+          for(int c = 0; c < 3; c++) mean[c] += h->linear[3 * k + c] - h->linear[3 * (y * w + x) + c];
+        }
+        count++;
+      }
+      if(!count) continue;
+      for(int c = 0; c < 3; c++)
+        h->add[3 * i + c] += 1.7f * (mean[c] / count - h->add[3 * i + c]);
+    }
+
+  float mean[SECTORS][3] = { { 0.0f } }, square[SECTORS] = { 0.0f }, light[SECTORS] = { 0.0f };
+  int count[SECTORS] = { 0 };
+  for(int i = 0; i < h->count; i++)
+  {
+    const int part = h->at[3 * i + 2];
+    const int x = CLAMP(h->at[3 * i] + dx, 0, w - 1), y = CLAMP(h->at[3 * i + 1] + dy, 0, tall - 1);
+    for(int c = 0; c < 3; c++)
+    {
+      const size_t s = 3 * (y * w + x) + c;
+      const float v = _seen(h->linear[s] + h->add[3 * i + c]), d = v - map->rgb[s];
+      h->result[3 * i + c] = v;
+      mean[part][c] += d;
+      square[part] += d * d;
+    }
+    light[part] += _light(h->result + 3 * i);
+    count[part]++;
+  }
+  h->uneven = 0.0f;
+  for(int i = 0; i < h->parts; i++)
+  {
+    if(!count[i]) continue;
+    float v = square[i] / count[i];
+    for(int c = 0; c < 3; c++) v -= (mean[i][c] / count[i]) * (mean[i][c] / count[i]);
+    v = sqrtf(MAX(0.0f, v / 3.0f));
+    // a grain added to a grain is nothing more, and the same change is seen
+    // more in the dark
+    if(v > 0.9f * n->film)
+      h->uneven = MAX(h->uneven, v / (1.0f + 2.0f * light[i] / count[i]));
+  }
+  // a spot is seen, not the grain
+  for(int step = 0; step < h->smooth; step++)
+  {
+    for(int i = 0; i < h->count; i++)
+      for(int c = 0; c < 3; c++)
+      {
+        float total = h->result[3 * i + c];
+        int near = 1;
+        for(int j = 0; j < 4; j++)
+        {
+          const int next = h->next[i][j];
+          if(next == NOWHERE) continue;
+          total += next >= 0 ? h->result[3 * next + c] : map->rgb[3 * (-1 - next) + c];
+          near++;
+        }
+        h->add[3 * i + c] = total / near;
+      }
+    float *swap = h->add;
+    h->add = h->result;
+    h->result = swap;
+  }
+}
+
+// how far the result of the source goes out of what is seen around, in the part
+// where it does most: a black spot on lit water
+static float _beyond(const _near_t *n)
+{
+  const _heal_t *h = n->heal;
+  float out[SECTORS] = { 0.0f };
+  int count[SECTORS] = { 0 };
+  for(int i = 0; i < h->count; i++)
+  {
+    const int part = h->at[3 * i + 2];
+    float most = 0.0f;
+    for(int c = 0; c < 3; c++)
+    {
+      const float v = h->result[3 * i + c];
+      most = MAX(most, MAX(h->low[part][c] - v, v - h->high[part][c]));
+    }
+    out[part] += most * most;
+    count[part]++;
+  }
+  float worst = 0.0f;
+  for(int i = 0; i < h->parts; i++)
+    if(count[i]) worst = MAX(worst, out[i] / count[i]);
+  return sqrtf(worst);
+}
+
 // FALSE: not to be copied. The cost says how much it would be seen: the seam,
 // the change of light, another grain, an edge or a spot in what is copied.
 // worst: how much the part of the seam that fits least differs, which the mean
@@ -231,6 +407,73 @@ static gboolean _look(const _near_t *n,
   return TRUE;
 }
 
+// how much what is around the disc differs from its source, once the difference
+// that grows evenly from one side to the other is taken away: healing hides that
+// one. By as much as the surroundings differ from one side to the other: a line
+// that does not meet its other half, on a photo that has nothing else there
+static float _broken(const _near_t *n,
+                     const int dx,
+                     const int dy)
+{
+  const dt_app_source_map_t *map = n->map;
+  const int w = map->width, h = map->height;
+  float seen[HOURS][3] = { { 0.0f } }, apart[HOURS][3] = { { 0.0f } };
+  int count[HOURS] = { 0 };
+  for(int i = 0; i < n->around.count; i++)
+  {
+    const int x = n->around.at[3 * i], y = n->around.at[3 * i + 1], part = n->around.at[3 * i + 2];
+    const int sx = x + dx, sy = y + dy;
+    if(sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+    const size_t k = (size_t)y * w + x, s = (size_t)sy * w + sx;
+    if(map->state[s] || n->defect[s]) continue;
+    for(int c = 0; c < 3; c++)
+    {
+      seen[part][c] += map->rgb[3 * k + c];
+      apart[part][c] += map->rgb[3 * k + c] - map->rgb[3 * s + c];
+    }
+    count[part]++;
+  }
+  float most = 0.0f, own = 0.0f;
+  float rest[HOURS] = { 0.0f }, differs[HOURS] = { 0.0f };
+  for(int c = 0; c < 3; c++)
+  {
+    float mean = 0.0f, mean_seen = 0.0f, across = 0.0f, down = 0.0f;
+    int known = 0;
+    for(int i = 0; i < HOURS; i++)
+    {
+      if(count[i] < 4) continue;
+      mean += apart[i][c] / count[i];
+      mean_seen += seen[i][c] / count[i];
+      known++;
+    }
+    if(!known) return 0.0f;
+    mean /= known;
+    mean_seen /= known;
+    for(int i = 0; i < HOURS; i++)
+    {
+      if(count[i] < 4) continue;
+      const float angle = 2.0f * (float)M_PI * (i + 0.5f) / HOURS;
+      across += 2.0f * (apart[i][c] / count[i] - mean) * cosf(angle) / known;
+      down += 2.0f * (apart[i][c] / count[i] - mean) * sinf(angle) / known;
+    }
+    for(int i = 0; i < HOURS; i++)
+    {
+      if(count[i] < 4) continue;
+      const float angle = 2.0f * (float)M_PI * (i + 0.5f) / HOURS;
+      const float r = apart[i][c] / count[i] - mean - across * cosf(angle) - down * sinf(angle);
+      const float o = seen[i][c] / count[i] - mean_seen;
+      rest[i] += r * r / 3.0f;
+      differs[i] += o * o / 3.0f;
+    }
+  }
+  for(int i = 0; i < HOURS; i++)
+  {
+    most = MAX(most, rest[i]);
+    own = MAX(own, differs[i]);
+  }
+  return sqrtf(most) / (sqrtf(own) + 0.03f);
+}
+
 static int _by_cost(const void *a,
                     const void *b)
 {
@@ -275,10 +518,131 @@ static float _film(const _near_t *n)
   return film;
 }
 
+// what _heal() needs. places: those of the box of width x height at left, top
+static void _heal_prepare(_near_t *n,
+                          const _place_t *places,
+                          const int left,
+                          const int top,
+                          const int width,
+                          const int height,
+                          const float radius,
+                          const float ring,
+                          const float length,
+                          const int parts)
+{
+  const dt_app_source_map_t *map = n->map;
+  const int w = map->width;
+  const size_t area = (size_t)width * height, size = (size_t)w * map->height;
+  _heal_t *h = n->heal = calloc(1, sizeof(_heal_t));
+  if(!h) return;
+  h->parts = parts;
+  h->at = malloc(sizeof(int) * 3 * area);
+  h->next = malloc(sizeof(*h->next) * area);
+  h->linear = malloc(sizeof(float) * 3 * size);
+  h->low = malloc(sizeof(*h->low) * parts);
+  h->high = malloc(sizeof(*h->high) * parts);
+  int *number = malloc(sizeof(int) * area);
+  float *values = malloc(sizeof(float) * area), *blurred = malloc(sizeof(float) * area);
+  if(!h->at || !h->next || !h->linear || !h->low || !h->high || !number || !values || !blurred) goto failed;
+
+  DT_OMP_FOR()
+  for(size_t k = 0; k < 3 * size; k++) h->linear[k] = _linear(map->rgb[k]);
+
+  for(size_t p = 0; p < area; p++)
+  {
+    number[p] = -1;
+    if(places[p].distance > radius) continue;
+    number[p] = h->count;
+    int *at = h->at + 3 * h->count++;
+    at[0] = left + p % width;
+    at[1] = top + p / width;
+    at[2] = _part(places + p, length, parts);
+  }
+  for(int i = 0; i < h->count; i++)
+  {
+    static const int side[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    for(int j = 0; j < 4; j++)
+    {
+      const int x = h->at[3 * i] + side[j][0], y = h->at[3 * i + 1] + side[j][1];
+      int next = NOWHERE;
+      if(x >= left && y >= top && x < left + width && y < top + height)
+      {
+        const int k = number[(size_t)(y - top) * width + x - left];
+        if(k >= 0)
+          next = k;
+        else if(!map->state[(size_t)y * w + x])
+          next = -1 - (y * w + x);
+      }
+      h->next[i][j] = next;
+    }
+  }
+
+  h->smooth = CLAMP((int)(0.1f * radius * radius), 1, 8);
+  for(int c = 0; c < 3; c++)
+  {
+    for(size_t p = 0; p < area; p++)
+      values[p] = map->rgb[3 * ((top + p / width) * w + left + p % width) + c];
+    for(int step = 0; step < h->smooth; step++)
+    {
+      for(int y = 0; y < height; y++)
+        for(int x = 0; x < width; x++)
+        {
+          const size_t p = (size_t)y * width + x;
+          blurred[p] = 0.2f * (values[p] + values[x ? p - 1 : p] + values[x < width - 1 ? p + 1 : p]
+                               + values[y ? p - width : p] + values[y < height - 1 ? p + width : p]);
+        }
+      float *swap = values;
+      values = blurred;
+      blurred = swap;
+    }
+    for(int part = 0; part < parts; part++)
+    {
+      h->low[part][c] = 1.0f;
+      h->high[part][c] = 0.0f;
+    }
+    for(size_t p = 0; p < area; p++)
+    {
+      const size_t k = (top + p / width) * w + left + p % width;
+      if(places[p].distance <= radius + 1.0f || places[p].distance > radius + ring || map->state[k]) continue;
+      const int part = _part(places + p, length, parts);
+      for(int i = MAX(0, part - 1); i <= MIN(parts - 1, part + 1); i++)
+      {
+        h->low[i][c] = MIN(h->low[i][c], values[p]);
+        h->high[i][c] = MAX(h->high[i][c], values[p]);
+      }
+    }
+  }
+  // nothing is known around: nothing is beyond it
+  for(int part = 0; part < parts; part++)
+    for(int c = 0; c < 3; c++)
+      if(h->low[part][c] > h->high[part][c])
+      {
+        h->low[part][c] = 0.0f;
+        h->high[part][c] = 1.0f;
+      }
+
+  h->add = malloc(sizeof(float) * 3 * MAX(1, h->count));
+  h->result = malloc(sizeof(float) * 3 * MAX(1, h->count));
+  free(number);
+  free(values);
+  free(blurred);
+  if(h->count && h->add && h->result) return;
+  number = NULL;
+  values = blurred = NULL;
+
+failed:
+  free(number);
+  free(values);
+  free(blurred);
+  _heal_free(h);
+  n->heal = NULL;
+}
+
 static gboolean _prepare(_near_t *n,
                          const float *points,
                          const int count,
-                         const float radius)
+                         const float radius,
+                         const gboolean exact)
 {
   const dt_app_source_map_t *map = n->map;
   const int w = map->width, h = map->height;
@@ -295,7 +659,7 @@ static gboolean _prepare(_near_t *n,
     y0 = MIN(y0, points[2 * i + 1]);
     y1 = MAX(y1, points[2 * i + 1]);
   }
-  const float out = radius + gap + ring + 1.0f;
+  const float out = MAX(radius, 0.75f) + gap + MAX(ring, radius) + 1.0f;
   const int left = CLAMP((int)(x0 - out), 0, w), right = CLAMP((int)ceilf(x1 + out) + 1, 0, w);
   const int top = CLAMP((int)(y0 - out), 0, h), bottom = CLAMP((int)ceilf(y1 + out) + 1, 0, h);
   if(right <= left || bottom <= top) return FALSE;
@@ -313,7 +677,7 @@ static gboolean _prepare(_near_t *n,
   // the parts of what is around: like the hours of a clock around a disc, the
   // lengths of each side along a line
   const float length = _places(points, count, out, left, top, right - left, bottom - top, places);
-  const int parts = count > 1 ? CLAMP((int)(length / (3.0f * radius)), 1, SECTORS / 2) : 12;
+  const int parts = count > 1 ? CLAMP((int)(length / (3.0f * radius)), 1, SECTORS / 2) : HOURS;
 
   // what is around is judged without the other defects, unless there is hardly
   // anything else
@@ -342,12 +706,18 @@ static gboolean _prepare(_near_t *n,
         int *at = s->at + 3 * s->count;
         at[0] = x;
         at[1] = y;
-        at[2] = count > 1 ? 2 * MIN(parts - 1, (int)(place->along / MAX(length, 1e-3f) * parts)) + place->left
+        at[2] = count > 1 ? 2 * _part(place, length, parts) + place->left
           : (int)((atan2f(y - points[1], x - points[0]) / (2.0f * (float)M_PI) + 0.5f) * parts) % parts;
         s->count++;
       }
     if(3 * n->around.count > ring_size) break;
   }
+  if(!exact)
+    _heal_prepare(n, places, left, top, right - left, bottom - top,
+                  // on such large pixels the defect goes out of its circle: the edge
+                  // of the healing is a little farther
+                  MAX(radius, 0.75f) + (radius < 2.3f ? gap : 0.0f), MAX(ring, radius), length,
+                  count > 1 ? parts : 1);
   free(places);
   if(!n->inside.count || !n->around.count) return FALSE;
   _thin(&n->inside);
@@ -399,7 +769,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
   {
     _fine(map, n.fine);
     n.film = _film(&n);
-    if(_prepare(&n, points, count, radius))
+    if(_prepare(&n, points, count, radius, exact))
     {
       float d = nearest;
       for(int r = 0; r < rings; r++, d *= 1.18f)
@@ -439,8 +809,24 @@ int dt_app_source_find(const dt_app_source_map_t *map,
       }
       qsort(found, n_found, sizeof(dt_app_source_t), _by_cost);
 
+      if(n.heal)
+      {
+        const int tried = MIN(n_found, CLAMP(40000 / n.heal->count, 16, 80));
+        for(int i = 0; i < tried; i++)
+        {
+          _heal(&n, found[i].dx, found[i].dy);
+          found[i].cost += 2.0f * _beyond(&n);
+        }
+        // those that were not tried stay after them
+        float last = 0.0f;
+        for(int i = 0; i < tried; i++) last = MAX(last, found[i].cost);
+        for(int i = tried; i < n_found; i++) found[i].cost += last;
+        qsort(found, n_found, sizeof(dt_app_source_t), _by_cost);
+      }
+
       const float apart = MAX(radius, 2.0f);
-      const float doubtful = 0.06f + 2.0f * n.film;
+      // of the many parts of a line, one goes a little out by chance
+      const float beyond = MAX(count > 1 ? 0.009f : 0.0045f, 0.35f * n.film);
       for(int i = 0; i < n_found && kept < max; i++)
       {
         gboolean new = TRUE;
@@ -448,12 +834,25 @@ int dt_app_source_find(const dt_app_source_map_t *map,
           new = hypotf(found[i].dx - sources[j].dx, found[i].dy - sources[j].dy) >= apart;
         if(!new) continue;
         sources[kept] = found[i];
-        float cost, worst;
-        _look(&n, found[i].dx, found[i].dy, exact, &cost, &worst);
-        sources[kept++].doubt = cost + worst > doubtful;
+        if(n.heal)
+        {
+          _heal(&n, found[i].dx, found[i].dy);
+          const float broken = count == 1 ? _broken(&n, found[i].dx, found[i].dy) : 0.0f;
+          // a little of both is as visible as much of one
+          sources[kept].doubt = n.heal->uneven > 0.0205f || _beyond(&n) > beyond
+            || broken > 0.65f || (n.heal->uneven > 0.0168f && broken > 0.38f);
+        }
+        else
+        {
+          float cost, worst;
+          _look(&n, found[i].dx, found[i].dy, exact, &cost, &worst);
+          sources[kept].doubt = cost + worst > 0.06f + 2.0f * n.film;
+        }
+        kept++;
       }
     }
   }
+  _heal_free(n.heal);
   free(n.defect);
   free(n.fine);
   free(n.inside.at);
