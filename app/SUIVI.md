@@ -52,7 +52,8 @@ Reste connu :
 - Position d'un point : 0,8 px au plus à 100 %, jusqu'à 1,5 px en vue ajustée. À reprendre dans le lot 3.
 - Importer un dossier ignore ses sous-dossiers, et Cmd A ne fait rien dans la grille : lot 9.
 - Rétablir peut être perdu si Cmd Z est tapé avant la fin du chargement de la photo.
-- En mode avancé, l'app plante parfois au démarrage  (sous Linux, 8 fois sur 60, contre 3 sur 60 pour darktable 5.8.0). Jamais vu dans le mode normal, 0 sur 60. Cause non trouvée, à reprendre au lot 11.
+- Corrigé depuis, sur `app/socle` : plantage au démarrage, dans darktable aussi. Un script Lua dessinait l'interface depuis un autre fil. Après correction, 0 plantage sur 51 premiers lancements et sur 50 démarrages en mode avancé (7 sur 50 juste avant). La touche X ignorée une fois sur deux et deux Cmd Z rapides qui annulaient trois étapes sont corrigés aussi.
+- Vu une seule fois sous Linux : plantage pendant le dessin des repères du module Retouche d'origine (`_brush_events_post_expose`, `src/develop/masks/brush.c`), photo ouverte. Le lot 3 dessine ses propres repères ; à garder en tête pour le lot 6 et le mode avancé.
 - macOS demande l'accès au réseau local à la première ouverture. Cause non cherchée.
 
 ## Lot 1, mesures sur les photos de contrôle
@@ -82,6 +83,7 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `src/gui/accelerators.c`, `src/common/act_on.c` | touches du cadre, photo visée par une action |
 | `src/common/undo.[ch]` | notes annulables après un changement de photo, type et photo de l'étape |
 | `src/common/styles.c` | pas de message pour les styles au premier lancement |
+| `src/lua/call.c`, `src/lua/gui.c`, `src/control/signal.c` | plantages au démarrage |
 | `src/dtgtk/thumbnail.c`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
 | `data/darktableconfig.xml.in` | réglages du cadre, aucune étoile sur une photo neuve |
 | `src/CMakeLists.txt`, `data/CMakeLists.txt`, `src/tests/unittests/CMakeLists.txt` | nos fichiers et nos tests |
