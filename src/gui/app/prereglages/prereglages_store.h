@@ -74,9 +74,11 @@ gboolean dt_app_presets_bring_back(dt_app_preset_t *preset);
 
 gboolean dt_app_presets_is_file(const char *path);
 
-/** the files of presets in a folder and all those inside it, by name; the
- *  first 5000. To g_ptr_array_unref(). */
-GPtrArray *dt_app_presets_in_folder(const char *folder);
+/** the files of presets in a folder and all those inside it, by name.
+ *  whole: FALSE if there were more than 5000, or folders too deep. To
+ *  g_ptr_array_unref(). */
+GPtrArray *dt_app_presets_in_folder(const char *folder,
+                                    gboolean *whole);
 
 G_END_DECLS
 

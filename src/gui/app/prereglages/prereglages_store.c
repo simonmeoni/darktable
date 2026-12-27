@@ -474,13 +474,24 @@ gboolean dt_app_presets_bring_back(dt_app_preset_t *preset)
 
 /* ---- the files of a pack ---- */
 
+typedef struct _pack_t
+{
+  GPtrArray *files;
+  gboolean full, deep; // something was left out: files, folders
+} _pack_t;
+
 static void _gather(const char *folder,
-                    GPtrArray *files,
+                    _pack_t *pack,
                     const int deep)
 {
-  GDir *dir = deep > FOLDERS_DEEP ? NULL : g_dir_open(folder, 0, NULL);
+  if(deep > FOLDERS_DEEP)
+  {
+    pack->deep = TRUE;
+    return;
+  }
+  GDir *dir = g_dir_open(folder, 0, NULL);
   const char *name;
-  while(dir && files->len < FILES_MAX && (name = g_dir_read_name(dir)))
+  while(dir && !pack->full && (name = g_dir_read_name(dir)))
   {
     // "._x.xmp" is what a Mac leaves on other disks
     if(name[0] == '.' || !strcmp(name, "__MACOSX")) continue;
@@ -488,12 +499,16 @@ static void _gather(const char *folder,
     // a link may lead back here
     if(g_file_test(path, G_FILE_TEST_IS_DIR))
     {
-      if(!g_file_test(path, G_FILE_TEST_IS_SYMLINK)) _gather(path, files, deep + 1);
+      if(!g_file_test(path, G_FILE_TEST_IS_SYMLINK)) _gather(path, pack, deep + 1);
     }
     else if(_extension(name))
     {
-      g_ptr_array_add(files, path);
-      path = NULL;
+      if(pack->files->len >= FILES_MAX) pack->full = TRUE;
+      else
+      {
+        g_ptr_array_add(pack->files, path);
+        path = NULL;
+      }
     }
     g_free(path);
   }
@@ -506,12 +521,14 @@ static gint _by_path(gconstpointer a,
   return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
-GPtrArray *dt_app_presets_in_folder(const char *folder)
+GPtrArray *dt_app_presets_in_folder(const char *folder,
+                                    gboolean *whole)
 {
-  GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
-  _gather(folder, files, 0);
-  g_ptr_array_sort(files, _by_path);
-  return files;
+  _pack_t pack = { .files = g_ptr_array_new_with_free_func(g_free) };
+  _gather(folder, &pack, 0);
+  g_ptr_array_sort(pack.files, _by_path);
+  *whole = !pack.full && !pack.deep;
+  return pack.files;
 }
 
 // clang-format off

@@ -216,12 +216,38 @@ static void test_pack(void **state)
     g_file_set_contents(path, "x", 1, NULL);
     g_free(path);
   }
-  GPtrArray *found = dt_app_presets_in_folder(pack);
+  gboolean whole = FALSE;
+  GPtrArray *found = dt_app_presets_in_folder(pack, &whole);
   assert_int_equal(found->len, 2);
+  assert_true(whole);
   assert_true(g_str_has_suffix(g_ptr_array_index(found, 0), "a.lrtemplate"));
   g_ptr_array_unref(found);
   _clear(pack);
   g_free(deep);
+  g_free(pack);
+}
+
+// what is left out of a pack is not left out in silence
+static void test_huge_pack(void **state)
+{
+  char *pack = g_dir_make_tmp("pack-XXXXXX", NULL);
+  gboolean whole;
+  for(int i = 0; i <= 5000; i++)
+  {
+    char *path = g_strdup_printf("%s/%d.xmp", pack, i);
+    g_file_set_contents(path, "x", 1, NULL);
+    g_free(path);
+    if(i != 4999) continue;
+    GPtrArray *found = dt_app_presets_in_folder(pack, &whole);
+    assert_int_equal(found->len, 5000);
+    assert_true(whole);
+    g_ptr_array_unref(found);
+  }
+  GPtrArray *found = dt_app_presets_in_folder(pack, &whole);
+  assert_int_equal(found->len, 5000);
+  assert_false(whole);
+  g_ptr_array_unref(found);
+  _clear(pack);
   g_free(pack);
 }
 
@@ -234,6 +260,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_refused),
     cmocka_unit_test(test_aside),
     cmocka_unit_test(test_pack),
+    cmocka_unit_test(test_huge_pack),
   };
   return cmocka_run_group_tests(tests, _setup, _teardown);
 }

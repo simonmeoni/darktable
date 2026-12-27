@@ -324,7 +324,16 @@ static int32_t _import_run(dt_job_t *job)
       _import_one(import, l->data);
       continue;
     }
-    GPtrArray *files = dt_app_presets_in_folder(l->data);
+    gboolean whole;
+    GPtrArray *files = dt_app_presets_in_folder(l->data, &whole);
+    if(!whole)
+    {
+      char *name = g_filename_display_basename(l->data);
+      g_ptr_array_add(import->errors, g_strdup_printf
+        ("%s : dossier trop grand, tout n’a pas été lu ; %u fichiers l’ont été. Choisis ses "
+         "sous-dossiers un par un pour les autres.", name, files->len));
+      g_free(name);
+    }
     g_atomic_int_add(&_s.total, (gint)files->len - 1);
     if(!files->len)
     {
