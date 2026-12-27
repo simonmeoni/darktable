@@ -1265,6 +1265,11 @@ static GtkWidget *_wrapped_new(const char *name,
   return label;
 }
 
+static void _open_resume(gpointer data)
+{
+  dt_app_sheet_open("reprise", NULL);
+}
+
 static GtkWidget *_build_photos(void)
 {
   _s.source_place = _place_new();
@@ -1293,7 +1298,10 @@ static GtkWidget *_build_photos(void)
 
   GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   dt_gui_box_add(left, _field_new("Source", _s.source_place),
-                 dt_app_row_new(_s.all, _s.count, NULL), _s.stack);
+                 dt_app_row_new(_s.all, _s.count, NULL), _s.stack,
+                 dt_app_row_new(_named(dt_app_button_new("Reprendre un dossier de Lightroom…",
+                                                         _open_resume, NULL),
+                                       "app-import-lightroom"), NULL));
   gtk_widget_set_hexpand(left, TRUE);
   return left;
 }

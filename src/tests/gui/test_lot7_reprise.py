@@ -270,6 +270,24 @@ def test_open(app, check):
         now[n] == disk[n] for n in disk if not (n.endswith(".xmp") and n[:-4] in disk)))
 
 
+def test_button(app, check):
+    app.click_on("app-tool-importer")
+    app.send("sleep 0.7")
+    app.capture("importer")
+    app.click_on("app-import-lightroom")
+    app.wait(lambda s: s["sheet"] == "reprise")
+    folder = os.path.join(app.home, "Un seul")
+    os.mkdir(folder)
+    jpeg(os.path.join(folder, "seule.jpg"), packet(SETTINGS[0]))
+    app.click_on("app-reprise-choose")
+    app.choose(folder)
+    app.send("sleep 2")
+    said = json.loads(app.send("prereglages-reprendre"))
+    check("the button of the import sheet leads there", [p["name"] for p in said["photos"]]
+          == ["seule.jpg"], said)
+    app.send("sheet -")
+
+
 def test_again(app, check):
     top = os.path.join(app.home, "Voyages")
     before = rows(app, HISTORY)
