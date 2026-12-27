@@ -43,6 +43,16 @@ def settled(app):
     raise AssertionError("it goes on writing")
 
 
+def contents(app):
+    """the lines of every .xmp: when darktable writes one again, the same
+    attributes may come in another order"""
+    found = {}
+    for path in glob.glob(os.path.join(app.photos, "*.xmp")):
+        with open(path, encoding="utf-8") as f:
+            found[os.path.basename(path)] = sorted(line.strip().rstrip(">") for line in f)
+    return found
+
+
 def differences(a, b):
     return [k for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
 
@@ -90,6 +100,7 @@ def test_fifty(app, check):
     app.key("ctrl+a")
     app.send("sleep 0.5")
     virgin = settled(app)
+    lines = contents(app)
     put(app, 0)
     longest, said = done(app)
     print("      %s, the window answers in %.2f s at most" % (said, longest))
@@ -105,6 +116,8 @@ def test_fifty(app, check):
     back = settled(app)
     check("one undo: the library is as before", not [k for k in differences(virgin, back)
                                                      if k in TABLES], differences(virgin, back))
+    now = contents(app)
+    check("and what every .xmp says", len(now) == 50 and now == lines, differences(lines, now))
     app.key("ctrl+shift+z")
     app.send("sleep 1")
     again = settled(app)
