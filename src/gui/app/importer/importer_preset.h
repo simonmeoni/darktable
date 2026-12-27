@@ -34,6 +34,15 @@ void dt_app_preset_apply(dt_app_preset_run_t **run,
                          const char *style,
                          const dt_imgid_t imgid);
 
+/** the same with settings that are not in a style. put() writes the history of
+ *  the photo, or answers FALSE before it has changed anything: that photo is
+ *  then not in the run. */
+gboolean dt_app_preset_apply_with(dt_app_preset_run_t **run,
+                                  const dt_imgid_t imgid,
+                                  gboolean (*put)(const dt_imgid_t imgid,
+                                                  gpointer data),
+                                  gpointer data);
+
 /** makes one step of all the photos of the run, those applied later included */
 void dt_app_preset_record(dt_app_preset_run_t *run);
 
