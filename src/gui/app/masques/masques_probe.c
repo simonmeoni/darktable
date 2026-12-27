@@ -29,6 +29,12 @@
      masques model <state> [fail]    a model that is not one: 0 none, 1 to be
                                      downloaded, 2 there; -1 gives the real one
 
+     masques copy                    those that can be made again: how many, and
+                                     how many are left out
+     masques remake                  on the photo shown
+     masques remade                  how many were made and how many were absent,
+                                     -1 as long as it is not done
+
    kind is that of dt_app_area_kind_t, the numbers those of masques_zone.h. For a
    brush: radius, soft, 1 to erase, then the points; "then" with how 3 paints in
    the last brush. */
@@ -36,6 +42,7 @@
 #include "gui/app/masques/masques_probe.h"
 
 #include "gui/app/app_probe.h"
+#include "gui/app/masques/masques.h"
 #include "gui/app/masques/masques_find.h"
 #include "gui/app/masques/masques_model.h"
 #include "gui/app/masques/masques_modules.h"
@@ -191,6 +198,20 @@ static gchar *_stub_download(void (*fraction)(const double done, gpointer data),
   return NULL;
 }
 
+static struct
+{
+  dt_app_masks_copy_t *copy;
+  int made, absent;
+} _c;
+
+static void _remade(const int made,
+                    const int absent,
+                    gpointer data)
+{
+  _c.made = made;
+  _c.absent = absent;
+}
+
 static void _run(const char *argument,
                  GString *answer)
 {
@@ -238,6 +259,20 @@ static void _run(const char *argument,
     dt_app_model_replace(atoi(w[1]) < 0 ? NULL : &stub);
     g_string_append_printf(answer, "%d", _s.looks);
   }
+  else if(!strcmp(what, "copy"))
+  {
+    int left = 0;
+    dt_app_masks_copy_free(_c.copy);
+    _c.copy = dt_app_masks_copy(&left);
+    g_string_append_printf(answer, "%d %d", dt_app_masks_copy_count(_c.copy), left);
+  }
+  else if(!strcmp(what, "remake"))
+  {
+    _c.made = _c.absent = -1;
+    g_string_append_printf(answer, "%d", dt_app_masks_remake(_c.copy, _remade, NULL));
+  }
+  else if(!strcmp(what, "remade"))
+    g_string_append_printf(answer, "%d %d", _c.made, _c.absent);
   else if(!strcmp(what, "list"))
   {
     g_string_append_c(answer, '{');

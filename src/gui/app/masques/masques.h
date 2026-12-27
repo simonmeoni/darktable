@@ -28,6 +28,35 @@ G_BEGIN_DECLS
  *  photo view. */
 gboolean dt_app_masques_is_ours(const dt_iop_module_t *module);
 
+/* To paste masks on another photo. A zone drawn by hand is only right on its own
+   photo; one that the app found (sky, subject, background) can be looked for
+   again. Those made of nothing else are copied, by what they are and not by
+   their pixels; an object too is left out, for it was found at a place. GUI
+   thread, photo view. */
+
+typedef struct dt_app_masks_copy_t dt_app_masks_copy_t;
+
+/** of the photo shown. NULL: it has none that can be made again. left_out: how
+ *  many masks it has beside; may be NULL */
+dt_app_masks_copy_t *dt_app_masks_copy(int *left_out);
+int dt_app_masks_copy_count(const dt_app_masks_copy_t *copy);
+void dt_app_masks_copy_free(dt_app_masks_copy_t *copy);
+
+/** made: how many are now on the photo. absent: how many were not found there,
+ *  or need the model that is not downloaded */
+typedef void (*dt_app_masks_remade_t)(const int made,
+                                      const int absent,
+                                      gpointer data);
+
+/** looks for them on the photo shown, away from the GUI thread, and adds them
+ *  with their settings, in one undo step. The copy is not needed any more once
+ *  this returns. FALSE: it could not begin, another search is on for instance.
+ *  done is not called if the photo changes or if the search fails, which is
+ *  told on the screen: nothing is added then. */
+gboolean dt_app_masks_remake(const dt_app_masks_copy_t *copy,
+                             dt_app_masks_remade_t done,
+                             gpointer data);
+
 G_END_DECLS
 
 // clang-format off
