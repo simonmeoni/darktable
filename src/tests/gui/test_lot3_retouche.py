@@ -181,6 +181,32 @@ def test_move(app, check):
     check.equal("one step", _retouche(app)["corrections"][0]["source"], c["source"])
 
 
+def test_the_photo_follows(app, check):
+    """before the button is up"""
+    before = app.state()
+    c = before["tools"]["retouche"]["corrections"][0]
+    x, y = map(round, _view(app, *DUSTS[0]))
+    app.xdotool("mousemove", x, y, "mousedown", 1)
+    for i in range(1, 6):
+        app.xdotool("mousemove", x + 16 * i, y)
+        time.sleep(0.03)
+    app.send("sleep 0.8")
+    pixels = app.pixels("suivi", x - 1, y - 1, 3, 3)
+    check("the dust shows while the correction is dragged away",
+          sum(map(sum, pixels)) / 27 < 100, pixels[4])
+    # and back where it was
+    app.xdotool("mousemove", x + 40, y, "mousemove", x + 80, y, "mouseup", 1)
+    _settle(app)
+    check("moved", _retouche(app)["corrections"][0]["points"] != c["points"])
+    app.key("ctrl+z")
+    _settle(app)
+    after = app.state()
+    check.equal("one step, and the very same state",
+                (after["history"], after["history_hash"], after["tools"]["retouche"]["corrections"]),
+                (before["history"], before["history_hash"],
+                 before["tools"]["retouche"]["corrections"]))
+
+
 def test_other_source(app, check):
     first = _retouche(app)["corrections"][0]
     seen = [first["source"]]
@@ -258,3 +284,153 @@ def test_shapes_stay_out_of_other_tools(app, check):
     app.key("t")
     _settle(app)
     check.equal("still there", _retouche(app)["count"], 2)
+
+
+def test_hold_v_and_o(app, check):
+    _click(app, *DUSTS[0])
+    _settle(app)
+    app.key("h")
+    history = app.state()["history"] if "history" in app.state() else None
+    check("corrected", abs(_dark(app, *DUSTS[0])) < 6)
+    app.xdotool("keydown", "v")
+    _settle(app)
+    check("V: without this one", _dark(app, *DUSTS[0]) > 25)
+    check("the other one stays", abs(_dark(app, *HAIR[1])) < 6)
+    check.equal("nothing changed for good", _retouche(app)["corrections"][0]["values"][2], 1.0)
+    app.xdotool("keyup", "v")
+    _settle(app)
+    check("let go: corrected again", abs(_dark(app, *DUSTS[0])) < 6)
+
+    app.xdotool("keydown", "o")
+    app.wait(lambda s: s["tools"]["retouche"]["original"], 20)
+    app.send("sleep 0.2")
+    check("O: the original", _dark(app, *DUSTS[0]) > 25 and _dark(app, *HAIR[1]) > 25)
+    app.capture("original")
+    app.xdotool("keyup", "o")
+    app.send("sleep 0.2")
+    check("let go: corrected again", abs(_dark(app, *DUSTS[0])) < 6 and abs(_dark(app, *HAIR[1])) < 6)
+    check.equal("the same history", app.state().get("history"), history)
+    app.key("h")
+
+
+def test_reveal(app, check):
+    app.key("Escape")
+    app.key("h")
+    app.key("a")
+    app.send("sleep 0.6")
+    check("Seuil", app.where("app-retouche-threshold"))
+    check("the dust left is white on gray", _dark(app, *DUSTS[1]) < -100, _dark(app, *DUSTS[1]))
+    check("the one corrected is not", abs(_dark(app, *DUSTS[0])) < 12)
+    app.capture("taches")
+    app.key("a")
+    app.key("h")
+    app.send("sleep 0.2")
+    check("Seuil is gone", not app.where("app-retouche-threshold"))
+    check("and the photo is back", _dark(app, *DUSTS[1]) > 25)
+
+
+def test_sweep(app, check):
+    zoom = []
+    app.key("space")
+    _settle(app)
+    app.capture("balayage")
+    s = app.state()
+    check("the photo is at 100 %", s["detail"])
+    check.equal("first screen", _retouche(app)["step"], 1)
+    for _ in range(30):
+        zoom.append(tuple(app.state()["zoom"]) if isinstance(app.state()["zoom"], list)
+                    else app.state()["zoom"])
+        app.key("space")
+        app.send("sleep 0.1")
+        if not app.state()["detail"]:
+            break
+        if len(zoom) == 6:
+            _settle(app)
+            app.capture("balayage-6")
+    # 3000 x 2000 in a view of about 880 x 760
+    check("every screen, then the whole photo again", 9 <= len(zoom) <= 16
+          and not app.state()["detail"], zoom)
+    check.equal("never twice the same", len(set(map(str, zoom))), len(zoom))
+    _settle(app)
+
+
+def test_passes(app, check):
+    """more than the module can hold"""
+    added, ms = eval(app.send("retouche add 310"))
+    check.equal("all of them", added, 310)
+    print("         310 at once: %d ms" % ms)
+    start = time.time()
+    _settle(app)
+    print("         shown after %.1f s" % (time.time() - start))
+    r = _retouche(app)
+    check.equal("312, in two passes", (r["count"], r["passes"]), (312, 2))
+    said = app.send("text app-retouche-help")
+    check("and it says so", "312 taches, 2 passes" in said, said)
+    app.capture("passes")
+    app.key("ctrl+z")
+    _settle(app)
+    r = _retouche(app)
+    check.equal("one step", (r["count"], r["passes"]), (2, 1))
+    app.key("ctrl+shift+z")
+    _settle(app)
+    r = _retouche(app)
+    check.equal("done again", (r["count"], r["passes"]), (312, 2))
+    app.key("ctrl+z")
+    _settle(app)
+
+
+def test_the_original_darktable_reads_it(app, check):
+    """a correction of each kind, one turned off, two passes: the sidecar
+    rendered by darktable 5.8.0 itself, given by DARKTABLE_580_CLI"""
+    first = _retouche(app)["corrections"][0]["id"]
+    if _retouche(app)["chosen"] > 0:
+        app.key("Escape")
+    x, y, w, h = app.where("app-retouche-tiles")
+    app.click(x + w * 5 // 6, y + h // 2)
+    _click(app, *DUSTS[1])
+    _settle(app)
+    app.key("Escape")
+    app.click(x + w // 6, y + h // 2)
+    _click(app, *DUSTS[2])
+    _settle(app)
+    app.key("Escape")
+    app.send("retouche add 310")
+    app.send("retouche disable %d" % first)
+    _settle(app)
+    r = _retouche(app)
+    check.equal("one of each", (sorted({c["tool"] for c in r["corrections"]}), r["count"],
+                                r["corrections"][0]["disabled"]), ([0, 1, 2], 314, True))
+    # the sidecar is written when the photo is left
+    app.key("g")
+    app.send("ready")
+    app.send("sleep 0.5")
+    photo = os.path.join(app.photos, "0_defauts.png")
+    xmp = photo + ".xmp"
+    with open(xmp) as f:
+        text = f.read()
+    check.equal("two instances in it", len(re.findall(r'operation="retouch"', text)) >= 2, True)
+    ours = app.export(photo, xmp, "ours")
+    original = os.environ.get("DARKTABLE_580_CLI")
+    if not original:
+        check("DARKTABLE_580_CLI is not set: not compared", True)
+    else:
+        here, app.darktable = app.darktable, original[:-len("-cli")]
+        theirs = app.export(photo, xmp, "theirs")
+        app.darktable = here
+        check.equal("the same size", ours[:2], theirs[:2])
+        check("the same pixels", ours[2] == theirs[2],
+              sum(a != b for a, b in zip(ours[2], theirs[2])))
+    x, y = [round(v * ours[0] / WIDTH) for v in DUSTS[1]]
+    at = 3 * (y * ours[0] + x)
+    beside = 3 * (y * ours[0] + x + 15)
+    check("without the dust", abs(ours[2][at] - ours[2][beside]) < 12)
+    x, y = [round(v * ours[0] / WIDTH) for v in DUSTS[0]]
+    at = 3 * (y * ours[0] + x)
+    beside = 3 * (y * ours[0] + x + 15)
+    check("with the one that is turned off", abs(ours[2][at] - ours[2][beside]) > 30)
+    app.key("d")
+    app.send("ready")
+    _settle(app)
+    r = _retouche(app)
+    check.equal("read again as it was", (r["count"], r["passes"], r["corrections"][0]["disabled"]),
+                (314, 2, True))
