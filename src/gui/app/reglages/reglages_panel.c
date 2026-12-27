@@ -46,6 +46,7 @@ static struct
   GtkWidget *actions, *bw, *profile, *lens, *fringes, *picker;
   guint watch_id;
   guint32 late;         // parts moved since the last write
+  gboolean by_hand;
   gint64 asked;         // when the photo now computed was, 0: it is shown
   int frames;           // the rest is for the tests
   double write_ms, shown_ms, slowest_write_ms, slowest_shown_ms;
@@ -85,6 +86,9 @@ void dt_app_reglages_end(void)
   if(_r.watch_id) g_source_remove(_r.watch_id);
   _r.watch_id = 0;
   dt_app_edit_end();
+  _r.by_hand = FALSE;
+  // the last photo first
+  if(!_r.asked) dt_app_preview_release();
 }
 
 static gboolean _watch(gpointer data)
@@ -129,7 +133,10 @@ static void _write(guint32 parts)
   const gint64 start = g_get_monotonic_time();
   _r.asked = start;
   _begin();
-  if(!dt_app_photo_settings_write(&_r.p, parts)) _r.asked = 0;
+  if(!dt_app_photo_settings_write(&_r.p, parts))
+    _r.asked = 0;
+  else if(_r.by_hand)
+    dt_app_preview_hold();
   _r.write_ms = (g_get_monotonic_time() - start) / 1000.0;
   _r.slowest_write_ms = fmax(_r.slowest_write_ms, _r.write_ms);
 }
@@ -147,6 +154,7 @@ void dt_app_reglages_move(const guint32 parts)
 {
   _r.late |= parts;
   _begin();
+  _r.by_hand = TRUE;
   if(!_r.asked) _write(_r.late);
   _show();
 }
@@ -159,7 +167,11 @@ static void _shown(gpointer instance,
   _r.slowest_shown_ms = fmax(_r.slowest_shown_ms, _r.shown_ms);
   _r.frames++;
   _r.asked = 0;
-  if(_r.late && _r.loaded && dt_app_editing()) _write(_r.late);
+  if(_r.late && _r.loaded && dt_app_editing())
+    _write(_r.late);
+  else
+    // the hand rests: the histogram follows
+    dt_app_preview_release();
 }
 
 /* ---- the panel follows the photo ---- */

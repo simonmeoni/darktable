@@ -85,6 +85,12 @@ gboolean dt_app_part_from_params(const dt_app_part_t part,
                                  const dt_app_camera_t *camera,
                                  dt_app_settings_t *s);
 
+/** under a hand that moves, after a write: only the image on screen is computed.
+ *  The preview, that gives the histogram, would take half of the processor.
+ *  dt_app_preview_release() computes it for the last values. */
+void dt_app_preview_hold(void);
+void dt_app_preview_release(void);
+
 G_END_DECLS
 
 // clang-format off

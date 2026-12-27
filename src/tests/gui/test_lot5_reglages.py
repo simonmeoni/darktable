@@ -182,6 +182,29 @@ def test_answers_quickly(app, check):
     app.send("reglages-set exp 0 con 0 sh 0 vib 0 tmp %g" % _state(app)["camera"])
 
 
+def test_the_histogram_follows(app, check):
+    # it is left behind during a drag, not after it. With dehaze the full image
+    # waits for the preview: nothing is left behind
+    x, y, width, _ = app.state()["zones"]["right"]
+    for haze in (0, 30):
+        app.send("reglages-set haz %d exp 0" % haze)
+        app.send("ready")
+        before = app.pixels("histogramme", x, y, width, 84)
+        app.drag(*_rail(app, "exp", 0.5), *_rail(app, "exp", 0.7), steps=30)
+        app.send("ready")
+        dragged = app.pixels("histogramme", x, y, width, 84)
+        value = _state(app)["values"]["exp"]
+        app.send("reglages-set exp 0")
+        app.send("ready")
+        check("back, haze %d" % haze, app.pixels("histogramme", x, y, width, 84) == before)
+        app.send("reglages-set exp %g" % value)
+        app.send("ready")
+        check("the one of the last value, haze %d" % haze,
+              dragged != before and app.pixels("histogramme", x, y, width, 84) == dragged, value)
+    app.send("reglages-set haz 0 exp 0")
+    app.send("ready")
+
+
 def test_set_in_darktable(app, check):
     # a file of darktable: its own instances of our modules
     check("nothing is set elsewhere", _state(app)["elsewhere"] == [])

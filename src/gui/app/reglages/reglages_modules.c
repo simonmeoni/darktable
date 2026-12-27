@@ -22,6 +22,7 @@
 #include "common/image.h"
 #include "common/iop_order.h"
 #include "develop/blend.h"
+#include "control/control.h"
 #include "develop/develop.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
@@ -34,6 +35,7 @@ static struct
 {
   gboolean editing;
   gboolean recorded;
+  gboolean preview_held;
   guint32 written; // parts whose controls in darktable are to be updated
 } _m;
 
@@ -301,6 +303,50 @@ static gboolean _done_elsewhere(const dt_app_part_t part,
     }
   }
   return FALSE;
+}
+
+/* ---- the preview waits ---- */
+
+// these take a measure of the photo from the preview, the full image waits for
+// it (dt_dev_sync_pixelpipe_hash())
+static gboolean _preview_is_needed(const dt_develop_t *dev)
+{
+  static const char *const waiting[] = { "hazeremoval", "colorreconstruct", "globaltonemap",
+                                         "levels" };
+  for(const GList *l = dev->iop; l; l = g_list_next(l))
+  {
+    const dt_iop_module_t *module = l->data;
+    if(!module->enabled) continue;
+    for(int i = 0; i < G_N_ELEMENTS(waiting); i++)
+      if(dt_iop_module_is(module, waiting[i])) return TRUE;
+  }
+  return FALSE;
+}
+
+void dt_app_preview_hold(void)
+{
+  dt_develop_t *dev = darktable.develop;
+  if(!dt_app_in_darkroom() || _preview_is_needed(dev)) return;
+  dt_dev_pixelpipe_t *pipe = dev->preview_pipe;
+  // a busy one ends its run, and is not started again by us
+  if(!pipe || pipe->loading || dt_pthread_mutex_trylock(&pipe->mutex)) return;
+  if(pipe->status == DT_DEV_PIXELPIPE_DIRTY)
+  {
+    // what changed stays noted in pipe->changed for its next run
+    pipe->status = DT_DEV_PIXELPIPE_VALID;
+    pipe->input_timestamp = dev->timestamp;
+    _m.preview_held = TRUE;
+  }
+  dt_pthread_mutex_unlock(&pipe->mutex);
+}
+
+void dt_app_preview_release(void)
+{
+  if(!_m.preview_held) return;
+  _m.preview_held = FALSE;
+  if(!dt_app_in_darkroom()) return;
+  dt_dev_invalidate_preview(darktable.develop);
+  dt_control_queue_redraw_center();
 }
 
 gboolean dt_app_photo_settings_read(dt_app_photo_settings_t *p)
