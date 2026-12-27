@@ -272,7 +272,7 @@ class App:
         self.xdotool("key", "Return")
         time.sleep(0.5)
         # a folder is opened first, then chosen
-        if dialog in self.xdotool("search", "--onlyvisible", "--class", "darktable").split():
+        if os.path.isdir(path) and dialog in self.xdotool("search", "--onlyvisible", "--class", "darktable").split():
             self.xdotool("key", "Return")
             time.sleep(0.5)
         self.xdotool("windowfocus", self.window)
