@@ -5,7 +5,9 @@ import os
 from test_lot6_modules import _open
 
 APP = {"pictures": 1}
-BRUSH, LINEAR, RADIAL, LIGHT, COLOR = range(5)
+BRUSH, LINEAR, RADIAL, LIGHT, COLOR, PIXELS = range(6)
+# the tiles: subject, sky, background and object come first
+FIRST = 4
 EXPOSURE, CONTRAST, HIGHLIGHTS, SHADOWS, TEMPERATURE, SATURATION, TEXTURE, CLARITY = range(8)
 
 
@@ -28,7 +30,7 @@ def _undo(app, masks, times=1):
 def _tile(app, index):
     """three in a row"""
     x, y, width, height = app.where("app-masques-outils")
-    column, row, rows = index % 3, index // 3, 2
+    column, row, rows = index % 3, index // 3, 3
     app.click(round(x + width * (column + 0.5) / 3), round(y + height * (row + 0.5) / rows))
 
 
@@ -74,7 +76,7 @@ def test_empty(app, check):
 def test_linear(app, check):
     before = _pixels(app, "avant")
     app.key("l")
-    check.equal("L takes the gradient", _state(app)["tool"], LINEAR)
+    check.equal("L takes the gradient", _state(app)["tool"], FIRST + LINEAR)
     app.screenshot("message")
     _drag(app, (0.5, 0.2), (0.5, 0.6))
     s = _wait(app, lambda t: t["masks"])
@@ -146,7 +148,7 @@ def test_brush(app, check):
     _drag(app, (0.2, 0.3), (0.45, 0.3), steps=20)
     s = _wait(app, lambda t: len(t["masks"]) == 2)
     check.equal("a second mask", [m["name"] for m in s["masks"]], ["Dégradé droit", "Pinceau"])
-    check.equal("the brush stays in hand", s["tool"], BRUSH)
+    check.equal("the brush stays in hand", s["tool"], FIRST + BRUSH)
     app.send("ready")
     first = _state(app)["share"]
     _drag(app, (0.2, 0.7), (0.45, 0.7), steps=20)
@@ -204,7 +206,7 @@ def test_combine(app, check):
 def test_light_and_color(app, check):
     app.key("Escape")
     check.equal("Escape: nothing is chosen", _state(app)["chosen"], 0)
-    _tile(app, 3)
+    _tile(app, FIRST + LIGHT)
     s = _wait(app, lambda t: len(t["masks"]) == 3)
     check.equal("a range of light", s["masks"][2]["areas"][0]["numbers"][:2], [60, 100])
     app.send("ready")
@@ -216,8 +218,8 @@ def test_light_and_color(app, check):
     app.send("ready")
     check("wider", _state(app)["share"] > light + 0.1, (light, _state(app)["share"]))
     app.key("Escape")
-    _tile(app, 4)
-    check.equal("the color is to be clicked", _state(app)["tool"], COLOR)
+    _tile(app, FIRST + COLOR)
+    check.equal("the color is to be clicked", _state(app)["tool"], FIRST + COLOR)
     # the fifth of nine colors
     app.click(*app.on_photo(4.5 / 9, 0.6))
     s = _wait(app, lambda t: len(t["masks"]) == 4, 30)

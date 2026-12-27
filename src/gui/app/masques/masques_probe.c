@@ -26,6 +26,8 @@
      masques off <mask> 0|1
      masques name <mask> <text>
      masques remove <mask>
+     masques model <state> [fail]    a model that is not one: 0 none, 1 to be
+                                     downloaded, 2 there; -1 gives the real one
 
    kind is that of dt_app_area_kind_t, the numbers those of masques_zone.h. For a
    brush: radius, soft, 1 to erase, then the points; "then" with how 3 paints in
@@ -34,6 +36,8 @@
 #include "gui/app/masques/masques_probe.h"
 
 #include "gui/app/app_probe.h"
+#include "gui/app/masques/masques_find.h"
+#include "gui/app/masques/masques_model.h"
 #include "gui/app/masques/masques_modules.h"
 
 #include <stdlib.h>
@@ -81,8 +85,10 @@ void dt_app_masques_describe(GString *json)
       const dt_app_area_t *a = g_ptr_array_index(m->zone->areas, i);
       float n[DT_APP_AREA_NUMBERS];
       dt_app_area_get(a, size, n);
-      g_string_append_printf(json, "%s{\"kind\":%d,\"factor\":%s,\"inverse\":%s,\"strokes\":%d",
-                             i ? "," : "", a->kind, a->factor ? "true" : "false",
+      dt_app_find_t found = DT_APP_FINDS;
+      dt_app_find_kind(a->form, &found);
+      g_string_append_printf(json, "%s{\"found\":%d,\"kind\":%d,\"factor\":%s,\"inverse\":%s,\"strokes\":%d",
+                             i ? "," : "", found, a->kind, a->factor ? "true" : "false",
                              a->inverse ? "true" : "false", a->strokes ? a->strokes->len : 0);
       _numbers(json, "numbers", n, DT_APP_AREA_NUMBERS);
       g_string_append_c(json, '}');
@@ -112,6 +118,77 @@ static void _add(dt_app_zone_t *zone,
   dt_app_area_t *brush = how < 3 ? dt_app_zone_add_brush(zone, how)
     : g_ptr_array_index(zone->areas, zone->areas->len - 1);
   dt_app_area_add_stroke(brush, n + 3, (count - 3) / 2, n[0], n[1], n[2] > 0.0f);
+}
+
+/* ---- a model that is not one ---- */
+
+// it takes for one thing what has the color of the point; nothing is downloaded
+static struct
+{
+  dt_app_model_state_t state;
+  gboolean fails;
+  const uint8_t *rgb;
+  int width, height, looks;
+} _s;
+
+static dt_app_model_state_t _stub_state(void)
+{
+  return _s.state;
+}
+
+static gboolean _stub_look(const guint64 key,
+                           const uint8_t *rgb,
+                           const int width,
+                           const int height)
+{
+  _s.looks += _s.rgb != rgb;
+  _s.rgb = rgb;
+  _s.width = width;
+  _s.height = height;
+  return TRUE;
+}
+
+static float *_stub_ask(const dt_app_cut_point_t *points,
+                        const int count,
+                        gpointer data)
+{
+  const gboolean box = points[0].label == 2;
+  const int x = box ? (points[0].x + points[1].x) / 2 : points[0].x;
+  const int y = box ? (points[0].y + points[1].y) / 2 : points[0].y;
+  const uint8_t *at = _s.rgb + 3 * ((size_t)y * _s.width + x);
+  float *mask = g_new(float, (size_t)_s.width * _s.height);
+  for(size_t k = 0; k < (size_t)_s.width * _s.height; k++)
+  {
+    int gap = 0;
+    for(int c = 0; c < 3; c++) gap = MAX(gap, abs(_s.rgb[3 * k + c] - at[c]));
+    mask[k] = CLAMP(1.5f - gap / 40.0f, 0.02f, 0.98f);
+  }
+  return mask;
+}
+
+static void _stub_forget(void)
+{
+  _s.rgb = NULL;
+}
+
+static gint64 _stub_size(void)
+{
+  g_usleep(300000);
+  return _s.fails ? 0 : 123456789;
+}
+
+static gchar *_stub_download(void (*fraction)(const double done, gpointer data),
+                             gpointer data,
+                             const gboolean *stop)
+{
+  for(int i = 0; i < 10 && !*stop; i++)
+  {
+    fraction(i / 10.0, data);
+    g_usleep(100000);
+  }
+  if(*stop || _s.fails) return g_strdup("stub: no download");
+  _s.state = DT_APP_MODEL_READY;
+  return NULL;
 }
 
 static void _run(const char *argument,
@@ -151,6 +228,16 @@ static void _run(const char *argument,
   }
   else if(!strcmp(what, "remove") && m)
     dt_app_mask_remove(m->id);
+  else if(!strcmp(what, "model") && count > 1)
+  {
+    // none, missing or ready, as dt_app_model_state_t; -1: the real one
+    static const dt_app_model_t stub =
+      { _stub_state, _stub_look, _stub_ask, _stub_forget, _stub_size, _stub_download };
+    _s.state = MAX(0, atoi(w[1]));
+    _s.fails = count > 2;
+    dt_app_model_replace(atoi(w[1]) < 0 ? NULL : &stub);
+    g_string_append_printf(answer, "%d", _s.looks);
+  }
   else if(!strcmp(what, "list"))
   {
     g_string_append_c(answer, '{');

@@ -19,15 +19,19 @@
 #include "gui/app/app_module.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_widgets.h"
+#include "gui/app/masques/masques_find.h"
 #include "gui/app/masques/masques_look.h"
+#include "gui/app/masques/masques_model.h"
 #include "gui/app/masques/masques_modules.h"
 #include "gui/app/masques/masques_probe.h"
+#include "gui/app/masques/masques_stroke.h"
 #include "gui/app/reglages/reglages_modules.h"
 #include "gui/app/retouche/brush.h"
 #include "gui/gtk.h"
 
 #include "control/conf.h"
 #include "control/control.h"
+#include "control/jobs.h"
 #include "control/signal.h"
 #include "develop/develop.h"
 #include "develop/pixelpipe_hb.h"
@@ -36,13 +40,16 @@
 #include <string.h>
 
 #define COLOR_KEY "app/masques/couleur" // of the zone, for all the photos
-#define STROKE_MAX 160 // points of a stroke, once thinned
 #define TOUCH 12.0     // pixels around a handle that take it
 #define KNOB 6.0
 
 typedef enum _tool_t
 {
-  _BRUSH = 0,
+  _SUBJECT = 0,
+  _SKY,
+  _BACKGROUND,
+  _OBJECT,
+  _BRUSH,
   _LINEAR,
   _RADIAL,
   _LIGHT,
@@ -53,6 +60,10 @@ typedef enum _tool_t
 
 static const struct { dt_app_area_kind_t kind; const char *name, *toast; } _tools[_TOOLS] =
 {
+  [_SUBJECT] = { DT_APP_AREA_PIXELS, "Sujet", NULL },
+  [_SKY] = { DT_APP_AREA_PIXELS, "Ciel", NULL },
+  [_BACKGROUND] = { DT_APP_AREA_PIXELS, "Fond", NULL },
+  [_OBJECT] = { DT_APP_AREA_PIXELS, "Objet", "Clique l’objet à isoler" },
   [_BRUSH] = { DT_APP_AREA_BRUSH, "Pinceau", "Peins la zone sur la photo" },
   [_LINEAR] = { DT_APP_AREA_LINEAR, "Dégradé droit", "Glisse de l’effet plein vers l’effet nul" },
   [_RADIAL] = { DT_APP_AREA_RADIAL, "Dégradé rond", "Glisse du centre vers le bord" },
@@ -92,6 +103,7 @@ static struct
   GtkWidget *card, *name, *how[3], *invert, *show_check, *dots[4], *changed_elsewhere;
   GtkWidget *light, *from, *to, *color, *reach;
   GtkWidget *settings, *sliders[DT_APP_LOCALS];
+  GtkWidget *model, *model_text, *model_size, *model_get;
   gchar *rows_key; // what the rows show
 
   dt_imgid_t imgid;
@@ -119,10 +131,20 @@ static struct
   gint64 touched;
   guint timer;
 
+  // what is being looked for, and where it goes
+  _tool_t find;
+  int find_combine;
+  dt_mask_id_t find_mask;
+
+  _tool_t model_for;   // the tool that asked for the model, or _NO_TOOL
+  gboolean measuring, downloading, stop_download;
+  gint64 model_bytes;  // 0: not known
+
   // for the tests
   gint64 applied;
   double write_ms, shown_ms, slowest_write_ms, slowest_shown_ms;
-} _m = { .tool = _NO_TOOL, .combine = -1, .brush_size = 45.0f, .brush_soft = 50.0f };
+} _m = { .tool = _NO_TOOL, .combine = -1, .model_for = _NO_TOOL, .brush_size = 45.0f,
+         .brush_soft = 50.0f };
 
 static void _reload(void);
 
@@ -163,6 +185,11 @@ static gboolean _ends_with_brush(const dt_app_mask_t *m)
 static int _color_index(void)
 {
   return CLAMP(dt_conf_get_int(COLOR_KEY), 0, 3);
+}
+
+const double *dt_app_zone_color(void)
+{
+  return _colors[_color_index()];
 }
 
 /* ---- the panel follows ---- */
@@ -211,8 +238,13 @@ static const char *_icon_of(const dt_app_mask_t *m)
     [DT_APP_AREA_PIXELS] = DT_APP_ICON_OBJECT,
     [DT_APP_AREA_OTHER] = DT_APP_ICON_MASKS,
   };
-  return m->zone && m->zone->areas->len
-    ? icons[((dt_app_area_t *)g_ptr_array_index(m->zone->areas, 0))->kind] : DT_APP_ICON_MASKS;
+  if(!m->zone || !m->zone->areas->len) return DT_APP_ICON_MASKS;
+  const dt_app_area_t *a = g_ptr_array_index(m->zone->areas, 0);
+  dt_app_find_t what;
+  if(!dt_app_find_kind(a->form, &what)) return icons[a->kind];
+  return what == DT_APP_FIND_SKY ? DT_APP_ICON_SKY
+         : what == DT_APP_FIND_OBJECT ? DT_APP_ICON_OBJECT
+         : a->inverse ? DT_APP_ICON_BACKGROUND : DT_APP_ICON_SUBJECT;
 }
 
 static GtkWidget *_row_new(const dt_app_mask_t *m,
@@ -273,6 +305,25 @@ static void _show_rows(void)
     dt_gui_box_add(_m.rows, _row_new(l->data, i));
 }
 
+static void _show_model(void)
+{
+  gtk_widget_set_visible(_m.model, _m.model_for != _NO_TOOL);
+  if(_m.model_for == _NO_TOOL) return;
+  const gboolean none = dt_app_model_state() == DT_APP_MODEL_NONE;
+  gtk_label_set_text(GTK_LABEL(_m.model_text), none
+    ? "Cette version de l’app a été faite sans Sujet, Fond et Objet. Les autres outils marchent."
+    : "Sujet, Fond et Objet ont besoin d’un modèle, à télécharger une seule fois. Il travaille sur "
+      "ton ordinateur : tes photos ne partent nulle part.");
+  gchar *size = _m.measuring ? g_strdup("Taille : un instant…")
+    : _m.model_bytes ? g_strdup_printf("Taille : %d Mo", (int)ceil(_m.model_bytes / 1e6))
+    : g_strdup("Taille inconnue : le site de téléchargement ne répond pas.");
+  gtk_label_set_text(GTK_LABEL(_m.model_size), size);
+  g_free(size);
+  gtk_widget_set_visible(_m.model_size, !none);
+  gtk_widget_set_visible(_m.model_get, !none);
+  gtk_widget_set_sensitive(_m.model_get, !_m.measuring && !_m.downloading);
+}
+
 static void _show_panel(void)
 {
   if(!_m.rows) return;
@@ -284,6 +335,7 @@ static void _show_panel(void)
                                         "Croiser : choisis un outil." };
   gtk_label_set_text(GTK_LABEL(_m.title), _m.combine < 0 ? "Nouveau masque" : titles[_m.combine]);
   dt_app_choice_set(_m.tiles, _m.tool);
+  _show_model();
 
   const dt_app_area_t *radial = _m.tool == _NO_TOOL ? _area_of(m, DT_APP_AREA_RADIAL) : NULL;
   const gboolean brush = _m.tool == _BRUSH;
@@ -480,44 +532,207 @@ static void _choose(const dt_mask_id_t id)
   _reload();
 }
 
-// the area just made goes in a new mask, or with the chosen one
-static void _add_area(const _tool_t tool,
-                      const float numbers[DT_APP_AREA_NUMBERS])
+// named after the tool
+static void _new_mask(const _tool_t tool,
+                      const dt_app_zone_t *zone)
+{
+  GList *names = NULL;
+  for(const GList *l = _m.masks; l; l = g_list_next(l))
+    names = g_list_prepend(names, ((dt_app_mask_t *)l->data)->name);
+  gchar *name = dt_app_mask_new_name(_tools[tool].name, names);
+  _m.chosen = dt_app_mask_add(name, zone);
+  if(!dt_is_valid_maskid(_m.chosen))
+    dt_app_error("Le masque n’a pas pu être créé", NULL, NULL, NULL);
+  g_free(name);
+  g_list_free(names);
+}
+
+// what was just made: an area of those numbers, or a shape found in the photo,
+// that is taken. In a new mask, or with the one called to
+static void _place(const _tool_t tool,
+                   const int combine,
+                   const dt_mask_id_t to,
+                   const float numbers[DT_APP_AREA_NUMBERS],
+                   dt_masks_form_t *form)
 {
   float size[2];
-  if(!dt_app_mask_photo_size(size)) return;
-  const gint64 start = g_get_monotonic_time();
-  const dt_app_mask_t *m = _m.combine >= 0 ? _find(_m.chosen) : NULL;
-  if(m && m->zone)
+  if(!dt_app_mask_photo_size(size))
   {
-    dt_app_zone_t *zone = dt_app_zone_copy(m->zone);
-    dt_app_zone_add(zone, _tools[tool].kind, _m.combine, numbers, size);
-    dt_app_mask_set_zone(m->id, zone);
-    dt_app_zone_free(zone);
+    if(form) dt_masks_free_form(form);
+    return;
+  }
+  const gint64 start = g_get_monotonic_time();
+  const dt_app_mask_t *m = combine >= 0 ? _find(to) : NULL;
+  const gboolean with = m && m->zone;
+  dt_app_zone_t *zone = with ? dt_app_zone_copy(m->zone) : dt_app_zone_new();
+  const dt_app_combine_t how = with ? combine : DT_APP_COMBINE_ADD;
+  if(form)
+  {
+    dt_app_area_t *a = dt_app_zone_add_form(zone, how, form);
+    if(tool == _BACKGROUND) a->inverse = !a->inverse;
   }
   else
+    dt_app_zone_add(zone, _tools[tool].kind, how, numbers, size);
+  if(with)
   {
-    GList *names = NULL;
-    for(const GList *l = _m.masks; l; l = g_list_next(l))
-      names = g_list_prepend(names, ((dt_app_mask_t *)l->data)->name);
-    gchar *name = dt_app_mask_new_name(_tools[tool].name, names);
-    dt_app_zone_t *zone = dt_app_zone_new();
-    dt_app_zone_add(zone, _tools[tool].kind, DT_APP_COMBINE_ADD, numbers, size);
-    const dt_mask_id_t id = dt_app_mask_add(name, zone);
-    if(dt_is_valid_maskid(id))
-      _m.chosen = id;
-    else
-      dt_app_error("Le masque n’a pas pu être créé", NULL, NULL, NULL);
-    dt_app_zone_free(zone);
-    g_free(name);
-    g_list_free(names);
+    dt_app_mask_set_zone(m->id, zone);
+    _m.chosen = m->id;
   }
+  else
+    _new_mask(tool, zone);
+  dt_app_zone_free(zone);
   _applied(start);
   _m.combine = -1;
   _m.tool = _NO_TOOL;
   _m.same_brush = FALSE;
   _zone_changes();
   _reload();
+}
+
+static void _add_area(const _tool_t tool,
+                      const float numbers[DT_APP_AREA_NUMBERS])
+{
+  _place(tool, _m.combine, _m.chosen, numbers, NULL);
+}
+
+/* ---- what the app finds ---- */
+
+static void _found(const dt_app_find_request_t *request,
+                   dt_masks_form_t *form,
+                   gpointer data)
+{
+  static const char *const nothing[] =
+  {
+    [DT_APP_FIND_SUBJECT] = "Pas de sujet net sur cette photo",
+    [DT_APP_FIND_SKY] = "Pas de ciel repéré sur cette photo",
+    [DT_APP_FIND_OBJECT] = "Aucun objet net à cet endroit",
+  };
+  static const char *const done[] = { "Sujet isolé", "Ciel isolé", "Fond isolé", "Objet isolé" };
+  if(!form)
+  {
+    dt_app_toast(nothing[request->what]);
+    return;
+  }
+  // a gesture may be under way: it was asked for before
+  _finish();
+  _place(_m.find, _m.find_combine, _m.find_mask, NULL, form);
+  dt_app_toast(done[_m.find]);
+}
+
+static void _look_for(const _tool_t tool,
+                      const float u,
+                      const float v)
+{
+  const dt_app_find_request_t request =
+  {
+    .what = tool == _SKY ? DT_APP_FIND_SKY : tool == _OBJECT ? DT_APP_FIND_OBJECT
+                                                             : DT_APP_FIND_SUBJECT,
+    .u = u,
+    .v = v,
+  };
+  if(!dt_app_find(&request, _found, NULL)) return;
+  _m.find = tool;
+  _m.find_combine = _m.combine;
+  _m.find_mask = _m.chosen;
+}
+
+static void _use_model_tool(const _tool_t tool);
+
+static gboolean _measured(gpointer data)
+{
+  _m.measuring = FALSE;
+  _show_panel();
+  return G_SOURCE_REMOVE;
+}
+
+static int32_t _measure_job(dt_job_t *job)
+{
+  _m.model_bytes = dt_app_model_size();
+  g_main_context_invoke(NULL, _measured, NULL);
+  return 0;
+}
+
+typedef struct _download_t
+{
+  guint progress;
+  gchar *error;
+} _download_t;
+
+static void _downloaded_part(const double done,
+                             gpointer data)
+{
+  dt_app_progress_set(((_download_t *)data)->progress, done);
+}
+
+static void _get_model(gpointer data);
+
+static gboolean _downloaded(gpointer data)
+{
+  _download_t *d = data;
+  const _tool_t tool = _m.model_for;
+  dt_app_progress_end(d->progress);
+  _m.downloading = FALSE;
+  if(d->error)
+  {
+    if(!_m.stop_download)
+      dt_app_error("Le modèle n’a pas pu être téléchargé", d->error, _get_model, NULL);
+  }
+  else
+  {
+    _m.model_for = _NO_TOOL;
+    dt_app_toast("Modèle prêt");
+    // what was asked for at first
+    if(tool != _NO_TOOL && dt_app_view() == DT_APP_PHOTO) _use_model_tool(tool);
+  }
+  _show_panel();
+  g_free(d->error);
+  g_free(d);
+  return G_SOURCE_REMOVE;
+}
+
+static int32_t _download_job(dt_job_t *job)
+{
+  _download_t *d = g_new(_download_t, 1);
+  *d = *(_download_t *)dt_control_job_get_params(job);
+  d->error = dt_app_model_download(_downloaded_part, d, &_m.stop_download);
+  g_main_context_invoke(NULL, _downloaded, d);
+  return 0;
+}
+
+static void _stop_download(gpointer data)
+{
+  _m.stop_download = TRUE;
+}
+
+static void _get_model(gpointer data)
+{
+  dt_job_t *job = _m.downloading ? NULL : dt_control_job_create(_download_job, "app: get the model");
+  if(!job) return;
+  _m.downloading = TRUE;
+  _m.stop_download = FALSE;
+  _download_t *d = g_new0(_download_t, 1);
+  d->progress = dt_app_progress_start("Téléchargement du modèle…", _stop_download, NULL);
+  dt_control_job_set_params(job, d, g_free);
+  dt_control_add_job(DT_JOB_QUEUE_USER_BG, job);
+  _show_panel();
+}
+
+// FALSE: it was told in the panel what is missing
+static gboolean _has_model(const _tool_t tool)
+{
+  const dt_app_model_state_t state = dt_app_model_state();
+  if(state == DT_APP_MODEL_READY) return TRUE;
+  _m.model_for = tool;
+  if(state == DT_APP_MODEL_MISSING && !_m.model_bytes && !_m.measuring)
+  {
+    dt_job_t *job = dt_control_job_create(_measure_job, "app: size of the model");
+    if(job)
+    {
+      _m.measuring = TRUE;
+      dt_control_add_job(DT_JOB_QUEUE_USER_BG, job);
+    }
+  }
+  return FALSE;
 }
 
 /* ---- the panel ---- */
@@ -527,6 +742,21 @@ static void _tool_chosen(const int index,
 {
   _finish();
   _m.same_brush = FALSE;
+  _m.model_for = _NO_TOOL;
+  if(index != _OBJECT && index < _BRUSH)
+  {
+    // one click is enough, and nothing is in hand after it
+    _m.tool = _NO_TOOL;
+    if(index == _SKY || _has_model(index)) _look_for(index, 0.0f, 0.0f);
+    _reload();
+    return;
+  }
+  if(index == _OBJECT && !_has_model(index))
+  {
+    _m.tool = _NO_TOOL;
+    _reload();
+    return;
+  }
   _m.tool = index;
   if(index == _LIGHT)
   {
@@ -537,6 +767,11 @@ static void _tool_chosen(const int index,
   if(_m.combine < 0) _m.chosen = NO_MASKID;
   if(_tools[index].toast) dt_app_toast(_tools[index].toast);
   _reload();
+}
+
+static void _use_model_tool(const _tool_t tool)
+{
+  _tool_chosen(tool, NULL);
 }
 
 static void _combine_clicked(gpointer data)
@@ -831,6 +1066,10 @@ static GtkWidget *_build(void)
   _m.title = _named(dt_app_text_new("", DT_APP_TEXT_SECTION), "titre");
   static const dt_app_tile_t tiles[_TOOLS] =
   {
+    [_SUBJECT] = { DT_APP_ICON_SUBJECT, "Sujet" },
+    [_SKY] = { DT_APP_ICON_SKY, "Ciel" },
+    [_BACKGROUND] = { DT_APP_ICON_BACKGROUND, "Fond" },
+    [_OBJECT] = { DT_APP_ICON_OBJECT, "Objet", "Objet (S)" },
     [_BRUSH] = { DT_APP_ICON_BRUSH, "Pinceau", "Pinceau (B)" },
     [_LINEAR] = { DT_APP_ICON_GRADIENT_LINEAR, "Dégradé droit", "Dégradé droit (L)" },
     [_RADIAL] = { DT_APP_ICON_GRADIENT_RADIAL, "Dégradé rond", "Dégradé rond (R)" },
@@ -838,6 +1077,12 @@ static GtkWidget *_build(void)
     [_COLOR] = { DT_APP_ICON_PICKER, "Couleur", "Plage de couleur" },
   };
   _m.tiles = _named(dt_app_tiles_new(tiles, _TOOLS, -1, _tool_chosen, NULL), "outils");
+  _m.model_text = _named(dt_app_text_new("", DT_APP_TEXT_NORMAL), "modele-texte");
+  _m.model_size = _named(dt_app_text_new("", DT_APP_TEXT_MUTED), "modele-taille");
+  _m.model_get = _named(dt_app_button_new("Télécharger", _get_model, NULL), "modele-telecharger");
+  _m.model = _named(dt_app_card_new(), "modele");
+  gtk_box_set_spacing(GTK_BOX(_m.model), 7);
+  dt_gui_box_add(_m.model, _m.model_text, _m.model_size, _m.model_get);
   GCallback brush = G_CALLBACK(_brush_slid);
   _m.size = _slider("taille", "Taille du pinceau", 1, DT_APP_BRUSH_MAX, _m.brush_size, NULL, brush);
   _m.soft = _slider("douceur", "Douceur du bord", 0, 100, _m.brush_soft, NULL, brush);
@@ -846,14 +1091,15 @@ static GtkWidget *_build(void)
   _m.card = _card_new();
 
   GtkWidget *pad = dt_app_pad_new();
-  dt_gui_box_add(pad, _m.empty, _m.rows, _m.title, _m.tiles, _m.brush, _m.card);
+  dt_gui_box_add(pad, _m.empty, _m.rows, _m.title, _m.tiles, _m.model, _m.brush, _m.card);
   _m.settings = _settings_new();
   GtkWidget *panel = dt_gui_vbox(pad, _m.settings);
   dt_gui_add_class(panel, "app-masques");
   gtk_widget_show_all(panel);
   // shown by _show_panel() only
   GtkWidget *alone[] = { _m.empty, _m.rows, _m.brush, _m.size, _m.erase, _m.card, _m.settings,
-                         _m.light, _m.color, _m.changed_elsewhere };
+                         _m.light, _m.color, _m.changed_elsewhere, _m.model, _m.model_size,
+                         _m.model_get };
   for(int i = 0; i < G_N_ELEMENTS(alone); i++) gtk_widget_set_no_show_all(alone[i], TRUE);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_UI_PIPE_FINISHED, _photo_shown, NULL);
   _show_panel();
@@ -1045,45 +1291,14 @@ static gboolean _moved(const dt_app_pointer_t *p)
   return TRUE;
 }
 
-// fewer points: the curve passes through them, and each one costs. The hand
-// goes in straight lines between those that were heard
-static int _thinned(const float radius,
-                    float *points)
-{
-  float size[2];
-  const int count = _m.stroke->len / 2;
-  const float *raw = (const float *)_m.stroke->data;
-  memcpy(points, raw, 2 * sizeof(float));
-  if(count < 2 || !_m.moving || !dt_app_mask_photo_size(size)) return 1;
-  const float side = MIN(size[0], size[1]), x = size[0] / side, y = size[1] / side;
-  float length = 0.0f;
-  for(int i = 1; i < count; i++)
-    length += hypotf((raw[2 * i] - raw[2 * i - 2]) * x, (raw[2 * i + 1] - raw[2 * i - 1]) * y);
-  if(length < 0.1f * radius) return 1;
-  const float step = MAX(0.3f * radius, length / (STROKE_MAX - 2));
-  int made = 1;
-  float next = step, done = 0.0f;
-  for(int i = 1; i < count; i++)
-  {
-    const float *a = raw + 2 * i - 2, *b = raw + 2 * i;
-    const float d = hypotf((b[0] - a[0]) * x, (b[1] - a[1]) * y);
-    for(; d > 0.0f && next <= done + d && made < STROKE_MAX - 1; next += step, made++)
-      for(int k = 0; k < 2; k++) points[2 * made + k] = a[k] + (b[k] - a[k]) * (next - done) / d;
-    done += d;
-  }
-  // it ends where the hand stopped
-  if(made > 1 && next - length > 0.7f * step) made--;
-  memcpy(points + 2 * made, raw + 2 * (count - 1), 2 * sizeof(float));
-  return made + 1;
-}
-
 static void _painted(void)
 {
   if(!_m.stroke->len) return;
   const gint64 start = g_get_monotonic_time();
   const float radius = _radius(), soft = _m.brush_soft / 100.0f;
-  float points[2 * (STROKE_MAX + 1)];
-  const int count = _thinned(radius, points);
+  float points[2 * DT_APP_STROKE_POINTS];
+  const int count = dt_app_stroke_thin((const float *)_m.stroke->data, _m.moving ? _m.stroke->len / 2 : 1,
+                                       radius, points);
   g_array_set_size(_m.stroke, 0);
   const dt_app_mask_t *m = _find(_m.chosen);
   const gboolean here = m && m->zone && (_m.combine >= 0 || (_m.same_brush && _ends_with_brush(m)));
@@ -1101,17 +1316,7 @@ static void _painted(void)
   if(here)
     dt_app_mask_set_zone(m->id, zone);
   else
-  {
-    GList *names = NULL;
-    for(const GList *l = _m.masks; l; l = g_list_next(l))
-      names = g_list_prepend(names, ((dt_app_mask_t *)l->data)->name);
-    gchar *name = dt_app_mask_new_name(_tools[_BRUSH].name, names);
-    _m.chosen = dt_app_mask_add(name, zone);
-    if(!dt_is_valid_maskid(_m.chosen))
-      dt_app_error("Le masque n’a pas pu être créé", NULL, NULL, NULL);
-    g_free(name);
-    g_list_free(names);
-  }
+    _new_mask(_BRUSH, zone);
   dt_app_zone_free(zone);
   _applied(start);
   _m.combine = -1;
@@ -1144,6 +1349,8 @@ static void _released(const dt_app_pointer_t *p)
     float numbers[DT_APP_AREA_NUMBERS] = { 0.0f };
     if(gesture == _PAINT)
       _painted();
+    else if(_m.tool == _OBJECT)
+      _look_for(_OBJECT, _m.trace[0], _m.trace[1]);
     else if(_m.tool == _COLOR)
       dt_app_zone_pick_color(_m.trace[0], _m.trace[1], _color_picked, NULL);
     else if(_traced(numbers))
@@ -1198,17 +1405,6 @@ static const char *_cursor(const dt_app_pointer_t *p)
 
 /* ---- the drawing ---- */
 
-static void _white_on_black(cairo_t *cr,
-                            const double width)
-{
-  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.55);
-  cairo_set_line_width(cr, width + 1.6);
-  cairo_stroke_preserve(cr);
-  cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-  cairo_set_line_width(cr, width);
-  cairo_stroke(cr);
-}
-
 static void _draw_knob(cairo_t *cr,
                        const double x,
                        const double y)
@@ -1253,12 +1449,12 @@ static void _draw_handles(cairo_t *cr,
     const float far = hypotf(size[0], size[1]) / MAX(hypotf(dx, dy), 1e-3f);
     const float du = -dy * far / size[0], dv = dx * far / size[1];
     _draw_line(cr, n[0], n[1], du, dv);
-    _white_on_black(cr, 1.4);
+    dt_app_white_on_black(cr, 1.4);
     const double dashes[] = { 6.0, 5.0 };
     cairo_save(cr);
     cairo_set_dash(cr, dashes, 2, 0.0);
     _draw_line(cr, n[2], n[3], du, dv);
-    _white_on_black(cr, 1.4);
+    dt_app_white_on_black(cr, 1.4);
     cairo_restore(cr);
   }
   else
@@ -1276,7 +1472,7 @@ static void _draw_handles(cairo_t *cr,
     cairo_new_path(cr);
     for(int i = 0; i < 64; i++) cairo_line_to(cr, points[2 * i], points[2 * i + 1]);
     cairo_close_path(cr);
-    _white_on_black(cr, 1.4);
+    dt_app_white_on_black(cr, 1.4);
   }
   for(int h = 0; h < 3; h++) _draw_knob(cr, at[2 * h], at[2 * h + 1]);
 }
@@ -1284,63 +1480,10 @@ static void _draw_handles(cairo_t *cr,
 static void _draw_trace(cairo_t *cr)
 {
   float numbers[DT_APP_AREA_NUMBERS] = { 0.0f }, size[2];
-  if(_m.tool == _COLOR || !_traced(numbers) || !dt_app_mask_photo_size(size)) return;
+  if(_m.tool == _COLOR || _m.tool == _OBJECT || !_traced(numbers) || !dt_app_mask_photo_size(size)) return;
   dt_app_zone_t *zone = dt_app_zone_new();
   _draw_handles(cr, dt_app_zone_add(zone, _tools[_m.tool].kind, DT_APP_COMBINE_ADD, numbers, size));
   dt_app_zone_free(zone);
-}
-
-static void _draw_stroke(cairo_t *cr)
-{
-  const int count = _m.stroke->len / 2;
-  if(!count) return;
-  float *points = g_new(float, 2 * count);
-  memcpy(points, _m.stroke->data, 2 * count * sizeof(float));
-  const float radius = dt_app_length_to_view(points[0], points[1], _radius());
-  if(dt_app_photo_to_view(points, count))
-  {
-    const double *color = _colors[_color_index()];
-    cairo_save(cr);
-    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    cairo_new_path(cr);
-    cairo_move_to(cr, points[0], points[1]);
-    if(count == 1) cairo_line_to(cr, points[0], points[1]);
-    for(int i = 1; i < count; i++) cairo_line_to(cr, points[2 * i], points[2 * i + 1]);
-    if(_m.erasing) cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.35);
-    else cairo_set_source_rgba(cr, color[0], color[1], color[2], 0.45);
-    // about where half of the effect is
-    cairo_set_line_width(cr, radius * (2.0 + _m.brush_soft / 100.0));
-    cairo_stroke(cr);
-    cairo_restore(cr);
-  }
-  g_free(points);
-}
-
-static void _draw_brush(cairo_t *cr,
-                        const dt_app_pointer_t *p)
-{
-  const double full = dt_app_length_to_view(p->u, p->v, _radius());
-  const double edge = full * (1.0 + _m.brush_soft / 100.0);
-  if(full <= 3.0) return;
-  cairo_new_path(cr);
-  cairo_arc(cr, p->x, p->y, edge, 0.0, 2.0 * G_PI);
-  _white_on_black(cr, 1.2);
-  if(edge - full > 1.5)
-  {
-    const double dashes[] = { 3.0, 3.0 };
-    cairo_save(cr);
-    cairo_set_dash(cr, dashes, 2, 0.0);
-    cairo_arc(cr, p->x, p->y, full, 0.0, 2.0 * G_PI);
-    _white_on_black(cr, 0.8);
-    cairo_restore(cr);
-  }
-  if(!_m.erasing) return;
-  // a minus sign
-  cairo_new_path(cr);
-  cairo_move_to(cr, p->x - 4.0, p->y);
-  cairo_line_to(cr, p->x + 4.0, p->y);
-  _white_on_black(cr, 1.4);
 }
 
 static void _draw(cairo_t *cr,
@@ -1352,14 +1495,17 @@ static void _draw(cairo_t *cr,
   if(m && !m->off && _m.shown)
   {
     dt_iop_module_t *carrier = dt_app_mask_module(m->id);
-    if(carrier) dt_app_zone_look_draw(cr, width, height, carrier, _colors[_color_index()]);
+    if(carrier) dt_app_zone_look_draw(cr, width, height, carrier, dt_app_zone_color());
   }
-  if(_m.gesture == _PAINT) _draw_stroke(cr);
+  if(_m.gesture == _PAINT)
+    dt_app_stroke_draw(cr, (const float *)_m.stroke->data, _m.stroke->len / 2, _radius(),
+                       _m.brush_soft / 100.0f, _m.erasing, dt_app_zone_color());
   if(_m.gesture == _TRACE) _draw_trace(cr);
   if(_handles_shown(m))
     for(guint i = 0; i < m->zone->areas->len; i++)
       _draw_handles(cr, g_ptr_array_index(m->zone->areas, i));
-  if(p && p->on_photo && _m.tool == _BRUSH) _draw_brush(cr, p);
+  if(p && p->on_photo && _m.tool == _BRUSH)
+    dt_app_stroke_draw_brush(cr, p, _radius(), _m.brush_soft / 100.0f, _m.erasing);
 }
 
 /* ---- keys ---- */
@@ -1368,6 +1514,11 @@ static gboolean _press_tool(const _tool_t tool)
 {
   _tool_chosen(tool, NULL);
   return TRUE;
+}
+
+static gboolean _press_object(void)
+{
+  return _press_tool(_OBJECT);
 }
 
 static gboolean _press_brush(void)
@@ -1427,7 +1578,9 @@ static void _closed(void)
   _stop();
   _m.tool = _NO_TOOL;
   _m.combine = -1;
+  _m.model_for = _NO_TOOL;
   dt_app_zone_look_forget();
+  dt_app_find_forget();
 }
 
 static void _photo_changed(const dt_imgid_t imgid)
@@ -1496,6 +1649,9 @@ static void _describe(GString *json)
     // the slowest one since the last look
     if(i > 3) *numbers[i].value = 0.0;
   }
+  g_string_append_printf(json, "\"finding\":%s,\"model\":%d,\"model_asked\":%s,",
+                         dt_app_finding() ? "true" : "false", dt_app_model_state(),
+                         _m.model_for != _NO_TOOL ? "true" : "false");
   const dt_app_mask_t *m = _find(_m.chosen);
   g_string_append(json, "\"share\":");
   dt_app_probe_number(json, m ? dt_app_zone_look_share(dt_app_mask_module(m->id)) : -1.0);
@@ -1507,6 +1663,7 @@ void dt_app_masques_register(void)
 {
   static const dt_app_key_t keys[] =
   {
+    { "masques/objet", "s", "Objet", "Masques", _press_object },
     { "masques/pinceau", "b", "Pinceau", "Masques", _press_brush },
     { "masques/degrade-droit", "l", "Dégradé droit", "Masques", _press_linear },
     { "masques/degrade-rond", "r", "Dégradé rond", "Masques", _press_radial },

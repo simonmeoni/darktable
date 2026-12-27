@@ -19,18 +19,23 @@ EXPOSURE, CONTRAST, HIGHLIGHTS, SHADOWS, TEMPERATURE, SATURATION, TEXTURE, CLARI
 EVERYWHERE = "add %d 0 100" % LIGHT
 
 
-def _photo(path):
+def _bands(rand):
     """nine colors from dark to light, with fine and coarse detail"""
-    rand = random.Random(6)
+    def color(x, y):
+        light = 0.12 + 0.75 * y / HEIGHT
+        i = x * 9 // WIDTH
+        grain = 1 + 0.10 * (rand.random() - 0.5) + 0.12 * ((x // 25 + y // 25) % 2 - 0.5)
+        return colorsys.hsv_to_rgb(i / 8, 0 if i == 8 else 0.45, min(1, light * grain))
+    return color
+
+
+def _photo(path, scene=_bands):
+    color = scene(random.Random(6))
     rows = bytearray()
     for y in range(HEIGHT):
         rows.append(0)
-        light = 0.12 + 0.75 * y / HEIGHT
         for x in range(WIDTH):
-            i = x * 9 // WIDTH
-            grain = 1 + 0.10 * (rand.random() - 0.5) + 0.12 * ((x // 25 + y // 25) % 2 - 0.5)
-            color = colorsys.hsv_to_rgb(i / 8, 0 if i == 8 else 0.45, min(1, light * grain))
-            rows += bytes(int(255 * c) for c in color)
+            rows += bytes(max(0, min(255, int(255 * c))) for c in color(x, y))
 
     def chunk(kind, data):
         body = kind + data
@@ -42,10 +47,10 @@ def _photo(path):
                 + chunk(b"IDAT", zlib.compress(bytes(rows), 1)) + chunk(b"IEND", b""))
 
 
-def _open(app, path):
+def _open(app, path, scene=_bands):
     """the photo made here, in place of the first of the app"""
     app.quit()
-    _photo(path)
+    _photo(path, scene)
     app.start()
     app.send("show photo")
     app.send("ready")
