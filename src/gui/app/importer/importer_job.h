@@ -40,6 +40,7 @@ typedef struct dt_app_import_order_t
 {
   GList *paths;        // char *, NULL: nothing to copy, known is compared
   char *source;        // the folder they are in
+  char *top;           // of the disk source is on
   gboolean card;       // "Tu peux éjecter la carte" makes sense
   char *whole;         // the card that source is only a folder of, or NULL
   // photos of source that the user saw: path -> dt_app_import_key(), NULL: none
@@ -105,8 +106,8 @@ const dt_app_import_order_t *dt_app_import_order(void);
 /** one line for each failed photo, or for what stopped it. To free. */
 char *dt_app_import_detail(void);
 
-/** is this one, a dt_app_import_key(), known to be safe in the library since
- *  dt_app_import_start()? Its copy was compared with it. */
+/** is this one, of dt_app_import_missing(), known to be safe in the library since
+ *  dt_app_import_start() or _resume()? Its copy was compared with it. */
 gboolean dt_app_import_is_safe(const char *key);
 
 /** once it is finished: the keys of what is not safe, one for each line of

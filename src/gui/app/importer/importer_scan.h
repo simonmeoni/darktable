@@ -121,8 +121,9 @@ void dt_app_import_set_doubt(const char *path,
 char *dt_app_import_mark(const char *name,
                          const int64_t mtime);
 
-/** the same file, or folder, whatever the card is called and wherever it is:
- *  cameras give all their cards the same name. To free. */
+/** the same file, or folder: once the place of the card is taken off its
+ *  beginning, whatever the card is called and wherever it is, as cameras give
+ *  all their cards the same name. To free. */
 char *dt_app_import_key(const char *path,
                         const uint64_t size,
                         const int64_t mtime);

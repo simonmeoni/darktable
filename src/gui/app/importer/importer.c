@@ -747,7 +747,8 @@ static void _start(void)
   _begin();
   const dt_app_scan_t *scan = dt_app_import_grid_scan();
   dt_app_import_order_t *order = _order_new();
-  char *place = scan->cards->len ? dt_app_import_top(_s.source) : g_strdup(_s.source);
+  order->top = dt_app_import_top(_s.source);
+  char *place = g_strdup(scan->cards->len ? order->top : _s.source);
   GDateTime *now = g_date_time_new_now_local();
   g_free(_s.name);
   g_free(_s.begun);
@@ -759,7 +760,7 @@ static void _start(void)
   order->source = g_strdup(_s.source);
   // copies that are on the disk itself do not let it go
   order->card = _s.copy && scan->disks->len && !_is_with(scan->disks, order->folder);
-  char *top = order->card ? dt_app_import_top(_s.source) : NULL;
+  const char *top = order->card ? order->top : NULL;
   if(top && !dt_app_import_is_in(top, _s.source))
   {
     // all of a card is looked at before it may go; a big disk is not, and
@@ -767,7 +768,6 @@ static void _start(void)
     if(scan->cards->len) order->whole = g_strdup(top);
     else order->card = FALSE;
   }
-  g_free(top);
   order->left_behind = order->others = scan->others;
   order->seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   for(int i = scan->photos->len - 1; i >= 0; i--)
@@ -1000,16 +1000,25 @@ static void _show_warning(_warning_t *warning)
   g_free(text);
 }
 
-static void _add_warning(const char *text)
+// the import is finished, and not all is safe
+static void _warn(const dt_app_import_state_t *state)
 {
   static guint number = 0;
+  GList *next;
+  for(GList *l = _s.warnings; l; l = next)
+  {
+    // the new one is about the same photos
+    next = g_list_next(l);
+    if(((_warning_t *)l->data)->again) _drop_warning(l);
+  }
+  _name_apart();
   _warning_t *warning = g_new0(_warning_t, 1);
   warning->number = ++number;
   warning->again = TRUE;
   warning->card = dt_app_import_order()->card;
   warning->name = g_strdup(_s.name);
   warning->missing = dt_app_import_missing();
-  warning->text = g_strdup(text);
+  warning->text = _state_text(state);
   warning->detail = dt_app_import_detail();
   _s.warnings = g_list_append(_s.warnings, warning);
   _show_warning(warning);
@@ -1040,21 +1049,13 @@ static void _tell_below(void)
   dt_app_message_end(_s.said);
   _s.said = 0;
   _s.may_go = finished && !trouble && order->card;
-  GList *next;
-  for(GList *l = finished && trouble ? _s.warnings : NULL; l; l = next)
+  if(finished && trouble)
   {
-    // the new one is about the same photos
-    next = g_list_next(l);
-    if(((_warning_t *)l->data)->again) _drop_warning(l);
+    _warn(&state);
+    return;
   }
   _name_apart();
   char *what = _state_text(&state);
-  if(finished && trouble)
-  {
-    _add_warning(what);
-    g_free(what);
-    return;
-  }
   // two messages may be about two cards
   char *text = _message_text(order->card, _s.name, what);
   _s.said = dt_app_message(text, trouble,
@@ -1402,9 +1403,15 @@ static void _opened(gpointer data)
 
 static void _closed(void)
 {
-  const dt_app_import_phase_t phase = dt_app_import_state().phase;
-  if(phase == DT_APP_IMPORT_RUNNING) _tell_below();
-  if(phase == DT_APP_IMPORT_FINISHED) dt_app_import_forget();
+  const dt_app_import_state_t state = dt_app_import_state();
+  if(state.phase == DT_APP_IMPORT_RUNNING) _tell_below();
+  if(state.phase == DT_APP_IMPORT_FINISHED)
+  {
+    // what was only said in the sheet
+    _settle_warnings();
+    if(_is_trouble(&state)) _warn(&state);
+    dt_app_import_forget();
+  }
   // to read one is not to close it
   for(const GList *l = _s.warnings; l; l = g_list_next(l))
   {

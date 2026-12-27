@@ -419,11 +419,8 @@ char *dt_app_import_key(const char *path,
                         const uint64_t size,
                         const int64_t mtime)
 {
-  char *name = g_path_get_basename(path);
-  char *key = g_strdup_printf("%s|%" G_GUINT64_FORMAT "|%" G_GINT64_FORMAT, name,
-                              (guint64)size, (gint64)mtime);
-  g_free(name);
-  return key;
+  return g_strdup_printf("%s|%" G_GUINT64_FORMAT "|%" G_GINT64_FORMAT, path,
+                         (guint64)size, (gint64)mtime);
 }
 
 static GMutex _doubts_mutex;

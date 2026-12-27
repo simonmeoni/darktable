@@ -48,10 +48,15 @@ def photos(folder):
 
 
 def to(app, folder):
-    app.click_on("app-import-to")
-    app.key("ctrl+a")
-    app.xdotool("type", folder)
-    app.send("sleep 0.2")
+    for turn in range(5):
+        app.click_on("app-import-to")
+        app.key("ctrl+a")
+        app.xdotool("type", folder)
+        app.send("sleep 0.2")
+        # letters can be lost on a loaded machine: the copies would go elsewhere
+        if text(app, "app-import-to") == folder:
+            return
+    raise AssertionError("the folder is not typed: " + text(app, "app-import-to"))
 
 
 def album(app, name):
@@ -678,6 +683,136 @@ def test_warnings_go_when_safe(app, check):
           "NIKON" not in said() and said().count(warning) == 1, said())
     shutil.rmtree(first)
     shutil.rmtree(second)
+
+
+def spoil(path):
+    """another content, that only reading it shows"""
+    stat = os.stat(path)
+    with open(path, "r+b") as f:
+        f.seek(100)
+        f.write(b"rot")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+def contents(folder):
+    found = []
+    for top, _, names in os.walk(folder):
+        for name in names:
+            if ".xmp" not in name:
+                with open(os.path.join(top, name), "rb") as f:
+                    found.append(f.read())
+    return found
+
+
+def test_spoilt_before_going_on(app, check):
+    """what a first pass copied is compared again before the card may go"""
+    media(app, REPRISE="1")
+    lib, second = os.path.join(app.home, "Pictures", "reprise"), os.path.join(app.home, "double")
+    os.makedirs(second)
+    card = make(app, "REPRISE", ["DCIM/1/P%d.PNG" % i for i in range(5)], 500)
+    lost, kept = os.path.join(card, "DCIM/1/P1.PNG"), os.path.join(app.home, "P1.PNG")
+    open_source(app, card, 5)
+    app.send("importer second " + second)
+    to(app, "reprise")
+    os.rename(lost, kept)
+    state = go(app)
+    check.equal("one failed", (state["done"], state["failed"]), (4, 1))
+    spoil(os.path.join(lib, "P0.PNG"))
+    os.unlink(os.path.join(lib, "P2.PNG"))
+    spoil(glob.glob(second + "/**/P3.PNG", recursive=True)[0])
+    os.rename(kept, lost)
+
+    def all_there(what):
+        wanted = contents(card)
+        for place in (lib, second):
+            there = contents(place)
+            check("%s: all in %s" % (what, os.path.basename(place)), all(c in there for c in wanted))
+
+    app.click_on("app-import-cancel")
+    state = until(app, lambda s: s["phase"] not in ("none", "running"))
+    check.equal("tried again", (state["done"], state["failed"]), (5, 0))
+    check("it may go", "éjecter" in state["text"], state["text"])
+    all_there("tried again")
+    known = {f + "/" + n for f, n in rows(app, "select f.folder, i.filename from images i"
+                                          " join film_rolls f on f.id = i.film_id")}
+    check("the new copies are in the library", all(os.path.join(lib, n) in known for n in photos(lib)),
+          (known, list(photos(lib))))
+    app.capture("reprise")
+    close(app)
+
+    # stopped, then unreadable when it goes on
+    for name in ("Y0", "Y1", "Y2"):
+        heavy(card, name + ".PNG")
+    open_source(app, card, 8)
+    app.send("importer second")
+    to(app, "reprise")
+    app.click_on("app-import-go")
+    until(app, lambda s: s["done"] >= 1 or s["phase"] != "running")
+    app.click_on("app-import-cancel")
+    state = until(app, lambda s: s["phase"] != "running")
+    check.equal("stopped", state["phase"], "stopped")
+    done = [n for n in ("Y0.PNG", "Y1.PNG", "Y2.PNG") if os.path.exists(os.path.join(lib, n))][0]
+    spoil(os.path.join(lib, done))
+    os.rename(os.path.join(card, "DCIM/1", done), kept)
+    app.click_on("app-import-go")
+    app.send("sleep 0.3")
+    state = until(app, lambda s: s["phase"] != "running", 60)
+    check("cannot be compared: no", "éjecter" not in state["text"], state["text"])
+    check("which one", done in state["detail"], state["detail"])
+    check.equal("counted once", (state["done"], state["failed"]), (2, 1))
+    os.rename(kept, os.path.join(card, "DCIM/1", done))
+    app.click_on("app-import-cancel")
+    app.send("sleep 0.3")
+    state = until(app, lambda s: s["phase"] != "running", 60)
+    check("then it may go", "éjecter" in state["text"], state["text"])
+    wanted, there = contents(card), contents(lib)
+    check("all there", all(c in there for c in wanted))
+    close(app)
+    shutil.rmtree(card)
+
+
+def test_failure_seen_in_the_sheet(app, check):
+    media(app, **{"VUE": "1", "VUE 1": "1"})
+
+    def said():
+        return app.send("text app-messages")
+
+    card = make(app, "VUE", ["DCIM/1/V%d.PNG" % i for i in range(3)], 520)
+    # the same name, size and date in another folder
+    twin = os.path.join(card, "DCIM", "2", "V1.PNG")
+    os.makedirs(os.path.dirname(twin))
+    first = os.path.join(card, "DCIM", "1", "V1.PNG")
+    shutil.copy2(first, twin)
+    spoil(twin)
+    open_source(app, card, 4)
+    to(app, "vue")
+    os.rename(first, os.path.join(app.home, "V1.PNG"))
+    state = go(app)
+    check.equal("one failed", state["failed"], 1)
+    close(app)
+    check("still said once the sheet is closed", said().count("N’efface pas") == 1, said())
+    shown = sheet(app)
+    check("its twin is safe, not this one", "V1.PNG" in shown, shown)
+    close(app)
+    check("once", said().count("N’efface pas") == 1, said())
+    os.rename(os.path.join(app.home, "V1.PNG"), first)
+    # elsewhere, as another reader gives it
+    media_top = os.path.join(app.home, "disks", "VUE 1")
+    os.rename(card, media_top)
+    app.send("sleep 5")
+    open_source(app, media_top, 4)
+    state = go(app)
+    check("its twin is no copy of it", "éjecter" not in state["text"] and "V1.PNG" in state["detail"],
+          (state["text"], state["detail"]))
+    check.equal("the button", text(app, "app-import-cancel"), "Les importer")
+    app.click_on("app-import-cancel")
+    until(app, lambda s: s["phase"] == "none" and not s["scanning"] and len(s["cells"]) == 4)
+    app.send("sleep 0.5")
+    state = go(app)
+    check("safe now", "éjecter" in state["text"], state["text"])
+    close(app)
+    check("safe, from another place: gone", "VUE" not in said(), said())
+    shutil.rmtree(media_top)
 
 
 def test_unreadable_folder_warning(app, check):
