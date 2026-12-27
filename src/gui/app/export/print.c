@@ -126,6 +126,7 @@ static void _update(void)
              : !size_ok ? "Écris une taille comme « 24 × 16 cm »."
              : measured && !fits ? "La photo ne tient pas sur ce papier avec ces marges." : NULL);
   gtk_widget_set_sensitive(_s.go, fits);
+  if(fits) dt_app_export_focus(_s.go);
   gtk_widget_set_visible(_s.size_entry, _s.size == SIZE_OTHER);
   const char *profile = dt_app_export_icc_text(p->icc);
   _show_text(_s.icc_text, profile);
@@ -526,6 +527,7 @@ static GtkWidget *_build(void)
   gtk_entry_set_width_chars(GTK_ENTRY(_s.size_entry), 8);
   gtk_entry_set_text(GTK_ENTRY(_s.size_entry), "24 × 16 cm");
   g_signal_connect(_s.size_entry, "changed", G_CALLBACK(_size_edited), NULL);
+  dt_app_export_entry_keys(_s.size_entry, &_s.go);
   _s.margin = _list_new(_margins, G_N_ELEMENTS(_margins), _margin_chosen, "app-imprimer-margin");
   _s.color = _list_new(_colors, G_N_ELEMENTS(_colors), _color_chosen, "app-imprimer-color");
   _s.icc_text = _wrapped_new("app-imprimer-icc-text", DT_APP_TEXT_MUTED);

@@ -18,6 +18,7 @@
 
 #include "gui/app/export/export_paper.h"
 #include "gui/app/export/export_icc.h"
+#include "gui/app/app_shell.h"
 #include "control/conf.h"
 #include "gui/gtk.h"
 
@@ -48,6 +49,34 @@ gboolean dt_app_export_paper_choose_icc(GtkWidget *problem)
   g_free(name);
   g_free(path);
   return ok;
+}
+
+static gboolean _entry_key(GtkEventControllerKey *controller,
+                           const guint keyval,
+                           const guint keycode,
+                           const GdkModifierType state,
+                           gpointer go)
+{
+  if(keyval == GDK_KEY_Escape)
+  {
+    dt_app_sheet_close();
+    return TRUE;
+  }
+  if(keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter) return FALSE;
+  gtk_widget_activate(*(GtkWidget **)go);
+  return TRUE;
+}
+
+void dt_app_export_entry_keys(GtkWidget *entry,
+                              GtkWidget **go)
+{
+  dt_gui_connect_key(entry, _entry_key, (gpointer)go);
+}
+
+void dt_app_export_focus(GtkWidget *go)
+{
+  GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
+  if(!focus && gtk_widget_get_sensitive(go)) gtk_widget_grab_focus(go);
 }
 
 // clang-format off

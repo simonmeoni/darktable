@@ -235,6 +235,7 @@ static void _update(void)
   gtk_widget_set_sensitive(_s.go, !problem);
   gtk_widget_set_visible(_s.example, !problem);
   if(problem) return;
+  dt_app_export_focus(_s.go);
 
   uint64_t weight = 0;
   for(int i = 0; i < _s.n; i++)
@@ -521,6 +522,7 @@ static GtkWidget *_entry_new(const char *name,
   GtkWidget *entry = _named(gtk_entry_new(), name);
   gtk_entry_set_width_chars(GTK_ENTRY(entry), 8);
   g_signal_connect_data(entry, "changed", edited, NULL, NULL, 0);
+  dt_app_export_entry_keys(entry, &_s.go);
   return entry;
 }
 
@@ -684,6 +686,8 @@ static void _probe(const char *argument,
   char **words = g_strsplit(argument, " ", -1);
   if(g_strv_length(words) == 3 && !strcmp(words[0], "album"))
     dt_app_export_album(atoi(words[1]), CLAMP(atoi(words[2]), 0, DT_APP_EXPORT_PRESETS - 1));
+  else if(!strcmp(argument, "quit"))
+    dt_app_export_may_quit();
   g_strfreev(words);
   g_string_append_c(answer, '{');
   dt_app_export_describe(answer);

@@ -54,6 +54,10 @@ gboolean dt_app_export_sign(const char *path,
                             const char *title,
                             const char *author);
 
+/** darktable writes the path of the file in a TIFF, the home of the person
+ *  included: takes it out. FALSE: it could not. */
+gboolean dt_app_export_hide_path(const char *path);
+
 G_END_DECLS
 
 // clang-format off

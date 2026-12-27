@@ -189,6 +189,44 @@ gboolean dt_app_export_may_say_place(const char *path)
   return may;
 }
 
+/* ---- the name of the document ---- */
+
+gboolean dt_app_export_hide_path(const char *path)
+{
+  GMappedFile *file = g_mapped_file_new(path, FALSE, NULL);
+  if(!file) return FALSE;
+  const guint8 *data = (const guint8 *)g_mapped_file_get_contents(file);
+  const size_t size = g_mapped_file_get_length(file);
+  FILE *out = g_fopen(path, "r+b");
+  // little endian, not BigTIFF: that is how darktable makes them
+  gboolean ok = out && size > 8 && !memcmp(data, "II*\0", 4);
+#define LE(at, n) ((n) == 2 ? (guint32)(data[at] | data[(at) + 1] << 8) \
+                   : data[at] | data[(at) + 1] << 8 | data[(at) + 2] << 16 | (guint32)data[(at) + 3] << 24)
+  const size_t first = ok ? LE(4, 4) : 0;
+  ok = ok && first + 2 <= size && first + 2 + 12 * (size_t)LE(first, 2) <= size;
+  const int entries = ok ? LE(first, 2) : 0;
+  for(int i = 0; i < entries && ok; i++)
+  {
+    const size_t at = first + 2 + 12 * i;
+    if(LE(at, 2) != TIFFTAG_DOCUMENTNAME) continue;
+    // one byte, a zero
+    static const guint8 empty[] = { 1, 0, 0, 0, 0, 0, 0, 0 };
+    ok = !fseek(out, at + 4, SEEK_SET) && fwrite(empty, sizeof(empty), 1, out) == 1;
+  }
+#undef LE
+  // the text itself, there and where another writer may have left it
+  const size_t length = strlen(path);
+  guint8 *zeros = g_malloc0(length);
+  const char *begin = (const char *)data, *end = begin + size;
+  for(const char *found = ok ? _find(begin, end, path) : NULL; found && ok;
+      found = _find(found + 1, end, path))
+    ok = !fseek(out, found - begin, SEEK_SET) && fwrite(zeros, length, 1, out) == 1;
+  g_free(zeros);
+  if(out && fclose(out)) ok = FALSE;
+  g_mapped_file_unref(file);
+  return ok;
+}
+
 /* ---- title and author ---- */
 
 static GString *_packet(const char *title,

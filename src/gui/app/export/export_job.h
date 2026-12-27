@@ -63,6 +63,10 @@ void dt_app_export_start(const GList *photos,
 const char *dt_app_export_original_problem(const dt_imgid_t imgid,
                                            char **detail);
 
+/** before the app quits: FALSE while photos are being exported, and then says
+ *  it with a button to quit all the same. GUI thread. */
+gboolean dt_app_export_may_quit(void);
+
 /** its strings are its own */
 void dt_app_export_settings_copy(dt_app_export_settings_t *to,
                                  const dt_app_export_settings_t *from);

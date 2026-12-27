@@ -23,7 +23,7 @@
 
 G_BEGIN_DECLS
 
-/* what "Tirage" and "Imprimer" share: the paper that is remembered */
+/* what "Exporter" and "Imprimer" share: the paper that is remembered, and keys */
 
 #define DT_APP_EXPORT_PAPER_ICC "app/export/icc"
 #define DT_APP_EXPORT_PAPER_GLOSSY "app/export/glossy"
@@ -34,6 +34,14 @@ gboolean dt_app_export_paper_choose_icc(GtkWidget *problem);
 
 /** the remembered one, "" if there is none any more. To free. */
 char *dt_app_export_paper_icc(void);
+
+/** Return in a field is a click on go, Escape closes the sheet at once: the
+ *  shell would only leave the field */
+void dt_app_export_entry_keys(GtkWidget *entry,
+                              GtkWidget **go);
+
+/** for Return to be a click on go, wherever nothing else reads the keyboard */
+void dt_app_export_focus(GtkWidget *go);
 
 G_END_DECLS
 

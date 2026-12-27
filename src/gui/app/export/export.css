@@ -14,3 +14,9 @@
 {
   border-color: @app_white;
 }
+
+#app .app-exporter entry selection
+{
+  background-color: @app_text;
+  color: @app_on_active;
+}

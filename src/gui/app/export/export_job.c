@@ -33,6 +33,7 @@
 #include "control/control.h"
 #include "control/jobs.h"
 #include "develop/develop.h"
+#include "gui/gtk.h"
 #include "imageio/imageio_common.h"
 #include "imageio/imageio_module.h"
 #include "views/view.h"
@@ -41,7 +42,8 @@
 #include <glib/gstdio.h>
 
 #define TIFF_CONF "plugins/imageio/format/tiff/"
-#define NAMES_SHOWN 3
+#define NAMES_SHOWN 2
+#define REASONS_SHOWN 2
 
 typedef struct _photo_t
 {
@@ -50,6 +52,7 @@ typedef struct _photo_t
   char *name;          // of its file, once known
   const char *problem; // in French; NULL when it is exported
   char *detail;
+  gboolean tried;
 } _photo_t;
 
 typedef struct _run_t
@@ -362,6 +365,60 @@ static gboolean _develop(_run_t *run,
   return ok;
 }
 
+static gboolean _same_files(const char *a,
+                            const char *b)
+{
+  char *x = NULL, *y = NULL;
+  gsize nx = 0, ny = 0;
+  const gboolean same = g_file_get_contents(a, &x, &nx, NULL) && g_file_get_contents(b, &y, &ny, NULL)
+                        && nx > 0 && nx == ny && !memcmp(x, y, nx);
+  g_free(x);
+  g_free(y);
+  return same;
+}
+
+typedef enum _develop_t
+{
+  _DEVELOPED,
+  _NOT_DEVELOPED,
+  _NO_SETTINGS,
+  _ALWAYS_CHANGED, // or stopped before it was right
+} _develop_t;
+
+// a photo and its .xmp from the same settings: they may be changed while the
+// photo is computed, so they are written before and after, and have to be the
+// same. xmp NULL: the photo alone
+static _develop_t _develop_with_settings(_run_t *run,
+                                         _photo_t *photo,
+                                         const char *path,
+                                         const char *xmp,
+                                         const gboolean portrait,
+                                         const int index)
+{
+  if(!xmp) return _develop(run, photo, path, portrait, index) ? _DEVELOPED : _NOT_DEVELOPED;
+  char *after = g_strconcat(xmp, ".after", NULL);
+  _develop_t result = _ALWAYS_CHANGED;
+  for(int i = 0; i < 5 && result == _ALWAYS_CHANGED && !g_atomic_int_get(&run->stop); i++)
+  {
+    // an existing one would be read first
+    g_unlink(xmp);
+    g_unlink(after);
+    g_unlink(path);
+    dt_exif_xmp_write(photo->imgid, xmp, TRUE);
+    if(!_develop(run, photo, path, portrait, index)) result = _NOT_DEVELOPED;
+    else
+    {
+      dt_exif_xmp_write(photo->imgid, after, TRUE);
+      if(_same_files(xmp, after)) result = _DEVELOPED;
+      else if(!g_file_test(xmp, G_FILE_TEST_EXISTS) || !g_file_test(after, G_FILE_TEST_EXISTS))
+        result = _NO_SETTINGS;
+    }
+  }
+  g_unlink(after);
+  g_free(after);
+  return result;
+}
+
 // FALSE: the disk is full, no need to go on
 static gboolean _export_one(_run_t *run,
                             const int index,
@@ -412,7 +469,6 @@ static gboolean _export_one(_run_t *run,
   char *name = dt_app_export_file_name(s->pattern, photo->name, s->number ? photo->rank : 0,
                                        run->count);
   const char *ending = dt_app_export_ending(s->format);
-  // with its own name already: darktable writes it in the TIFF
   char *file = g_strconcat(name, ending, NULL);
   char *path = g_build_filename(hidden, file, NULL);
   g_free(file);
@@ -420,8 +476,15 @@ static gboolean _export_one(_run_t *run,
   char *xmp = s->xmp ? g_build_filename(hidden, file, NULL) : NULL;
   g_free(file);
 
-  gboolean ok = _develop(run, photo, path, height > width, index);
-  if(!ok && !_w.called)
+  const _develop_t developed = _develop_with_settings(run, photo, path, xmp, height > width, index);
+  gboolean ok = developed == _DEVELOPED;
+  if(developed == _ALWAYS_CHANGED)
+  {
+    _fail(photo, "modifiée pendant l’export", NULL);
+    photo->tried = !g_atomic_int_get(&run->stop);
+  }
+  else if(developed == _NO_SETTINGS) _fail(photo, "ses réglages n’ont pas pu être écrits", NULL);
+  else if(!ok && !_w.called)
   {
     _fail(photo, "illisible", NULL);
     // darktable remembers that it could not read it: the file may come back
@@ -442,12 +505,10 @@ static gboolean _export_one(_run_t *run,
     ok = FALSE;
     _fail(photo, "le lieu n’a pas pu être retiré", NULL);
   }
-  if(ok && xmp)
+  if(ok && s->format == DT_APP_EXPORT_TIFF16 && !dt_app_export_hide_path(path))
   {
-    GStatBuf st;
-    dt_exif_xmp_write(photo->imgid, xmp, TRUE);
-    ok = !g_stat(xmp, &st) && st.st_size > 0;
-    if(!ok) _fail(photo, "ses réglages n’ont pas pu être écrits", NULL);
+    ok = FALSE;
+    _fail(photo, "n’a pas pu être écrite", NULL);
   }
   if(ok && !dt_app_export_check(path, s->format, _w.width, _w.height, _w.checksum, &detail))
   {
@@ -516,6 +577,7 @@ static int32_t _work(dt_job_t *job)
   for(; i < run->n && !g_atomic_int_get(&run->stop) && dt_control_running(); i++)
   {
     dt_app_progress_set(run->pill, run->n > 1 ? (double)i / run->n : -1.0);
+    run->photos[i].tried = TRUE;
     if(!_export_one(run, i, journal)) break;
     if(run->photos[i].problem) continue;
     g_atomic_int_inc(&run->done);
@@ -628,31 +690,48 @@ static void _retry(gpointer data)
   g_free(r);
 }
 
-// one line on the screen: all of it is under "Copier le détail"
+static void _add_name(GString *text,
+                      const char *name)
+{
+  const int most = 20;
+  if(!name) name = "sans nom";
+  char *start = g_utf8_substring(name, 0, MIN(most, g_utf8_strlen(name, -1)));
+  g_string_append_printf(text, "%s%s", start, strcmp(start, name) ? "…" : "");
+  g_free(start);
+}
+
+// the message is cut in its middle when a line is too long for the window, so
+// the reasons have lines of their own. All of it is under "Copier le détail"
 static char *_list_of_failures(const _run_t *run,
                                const int failed)
 {
-  const char *why = NULL;
-  gboolean same = TRUE;
+  const char *reasons[REASONS_SHOWN + 1] = { NULL };
+  int counts[REASONS_SHOWN + 1] = { 0 }, n = 0;
   for(int i = 0; i < run->n; i++)
   {
     const char *problem = run->photos[i].problem;
-    if(problem && why && strcmp(problem, why)) same = FALSE;
-    if(problem) why = problem;
+    if(!problem) continue;
+    int k = 0;
+    while(k < n && strcmp(reasons[k], problem)) k++;
+    // the last place is for all the others
+    k = MIN(k, REASONS_SHOWN);
+    if(k == n) reasons[n++] = k < REASONS_SHOWN ? problem : "autre raison";
+    counts[k]++;
   }
+  const char *s = failed > 1 ? "s" : "";
   GString *text = g_string_new(NULL);
-  g_string_printf(text, "%d photo%s non exportée%s", failed, failed > 1 ? "s" : "",
-                  failed > 1 ? "s" : "");
-  if(same) g_string_append_printf(text, " (%s)", why);
-  g_string_append(text, " : ");
-  const int most = same ? NAMES_SHOWN : NAMES_SHOWN - 1;
-  int shown = 0;
-  for(int i = 0; i < run->n && shown < most; i++)
+  g_string_printf(text, "%d photo%s non exportée%s", failed, s, s);
+  for(int k = 0; k < n; k++)
   {
-    const _photo_t *photo = &run->photos[i];
-    if(!photo->problem) continue;
-    g_string_append_printf(text, "%s%s", shown++ ? ", " : "", photo->name ? photo->name : "sans nom");
-    if(!same) g_string_append_printf(text, " (%s)", photo->problem);
+    g_string_append_printf(text, "\n%s", reasons[k]);
+    if(n > 1) g_string_append_printf(text, " : %d", counts[k]);
+  }
+  int shown = 0;
+  for(int i = 0; i < run->n && shown < NAMES_SHOWN; i++)
+  {
+    if(!run->photos[i].problem) continue;
+    g_string_append(text, shown++ ? ", " : "\n");
+    _add_name(text, run->photos[i].name);
   }
   if(failed > shown)
     g_string_append_printf(text, " et %d autre%s", failed - shown, failed - shown > 1 ? "s" : "");
@@ -664,8 +743,16 @@ static gboolean _finished(gpointer data)
   _run_t *run = data;
   dt_app_progress_end(run->pill);
   _runs = g_list_remove(_runs, run);
-  const int done = g_atomic_int_get(&run->done), failed = run->n - done;
+  const int done = g_atomic_int_get(&run->done), left = run->n - done;
   const gboolean stopped = !run->ended && !run->full;
+  // those that nobody tried to export are no failures: the person stopped it
+  int failed = 0;
+  for(int i = 0; i < run->n; i++)
+  {
+    _photo_t *photo = &run->photos[i];
+    if(stopped && !photo->tried) photo->problem = NULL;
+    if(photo->problem) failed++;
+  }
 
   // one good news at a time on screen
   dt_app_message_end(_last.done_message);
@@ -674,7 +761,7 @@ static gboolean _finished(gpointer data)
   g_clear_pointer(&_last.text, g_free);
   g_clear_pointer(&_last.problem, g_free);
   _last.exported = done;
-  _last.failed = failed;
+  _last.failed = left;
   g_free(_last.folder);
   _last.folder = g_strdup(run->folder);
 
@@ -687,7 +774,7 @@ static gboolean _finished(gpointer data)
     _last.done_message = dt_app_message(_last.text, FALSE, done ? "Ouvrir le dossier" : NULL,
                                         _open_folder, NULL);
   }
-  if(failed && !stopped)
+  if(failed)
   {
     GString *detail = g_string_new(NULL);
     for(int i = 0; i < run->n; i++)
@@ -702,7 +789,7 @@ static gboolean _finished(gpointer data)
       char *size = dt_app_copy_size_text(run->missing);
       char *missing = run->missing ? g_strdup_printf("Il manque %s sur le disque", size)
                                    : g_strdup("Le disque est plein");
-      _last.problem = g_strdup_printf("%s. %d photo%s non exportée%s.", missing, failed, s, s);
+      _last.problem = g_strdup_printf("%s\n%d photo%s non exportée%s", missing, failed, s, s);
       g_free(missing);
       g_free(size);
     }
@@ -740,6 +827,32 @@ void dt_app_export_start(const GList *photos,
   run->folder = g_strdup(folder);
   dt_app_export_settings_copy(&run->settings, settings);
   _launch(run);
+}
+
+static gboolean _quit_asked = FALSE;
+
+static void _quit_anyway(gpointer data)
+{
+  _quit_asked = TRUE;
+  gtk_window_close(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
+}
+
+gboolean dt_app_export_may_quit(void)
+{
+  static guint message = 0;
+  if(!_runs || _quit_asked) return TRUE;
+  int done = 0, total = 0;
+  for(const GList *l = _runs; l; l = g_list_next(l))
+  {
+    done += g_atomic_int_get(&((_run_t *)l->data)->done);
+    total += ((_run_t *)l->data)->n;
+  }
+  dt_app_message_end(message);
+  char *text = g_strdup_printf("L’export n’est pas fini\n%d photo%s sur %d", done, done > 1 ? "s" : "",
+                               total);
+  message = dt_app_message(text, TRUE, "Quitter quand même", _quit_anyway, NULL);
+  g_free(text);
+  return FALSE;
 }
 
 static int32_t _clean_work(dt_job_t *job)
