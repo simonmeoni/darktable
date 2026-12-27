@@ -144,12 +144,12 @@ static dt_develop_t *_dev(void)
    replays it (dt_dev_pixelpipe_synch_all()): a module then has no shapes for
    some milliseconds. All that looks at them does it with this lock, which the
    pipes hold, and which may be taken again by the same thread. */
-static void _lock(dt_develop_t *dev)
+static void _lock(dt_develop_t *dev) ACQUIRE(dev->history_mutex)
 {
   dt_pthread_mutex_lock(&dev->history_mutex);
 }
 
-static void _unlock(dt_develop_t *dev)
+static void _unlock(dt_develop_t *dev) RELEASE(dev->history_mutex)
 {
   dt_pthread_mutex_unlock(&dev->history_mutex);
 }
