@@ -29,6 +29,7 @@ G_BEGIN_DECLS
 
      show grid|photo         tool <id>      close <id>     sheet <id>|-
      key <accelerator>       run <command>  click <name>   advanced on|off
+     press <x> <y>           a click on the photo, from 0 to 1 across it
      ready                   wait until the photo is computed (60 s at most)
      sleep <seconds>
      state                   prints everything as JSON
