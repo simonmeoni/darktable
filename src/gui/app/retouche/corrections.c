@@ -398,7 +398,20 @@ static void _show(dt_develop_t *dev)
 static void _commit(dt_develop_t *dev,
                     dt_iop_module_t *module)
 {
-  dt_dev_add_masks_history_item_ext(dev, module, TRUE, FALSE);
+  // off once empty: on without a shape is what darktable's own panel leaves
+  // when a shape is only chosen, and dt_app_undo() skips that step
+  const gboolean used = dt_is_valid_maskid(module->blend_params->mask_id);
+  if(!used)
+  {
+    module->enabled = FALSE;
+    if(module->off)
+    {
+      DT_ENTER_GUI_UPDATE();
+      dt_iop_gui_set_enable_button(module);
+      DT_LEAVE_GUI_UPDATE();
+    }
+  }
+  dt_dev_add_masks_history_item_ext(dev, module, used, FALSE);
   _outdate(dev, module);
 }
 

@@ -108,6 +108,21 @@ def test_click(app, check):
     check("the dust is gone", abs(after) < 6, (before, after))
 
 
+def test_remove_the_only_one(app, check):
+    one = app.state()
+    app.key("BackSpace")
+    _settle(app)
+    check.equal("none left", _retouche(app)["count"], 0)
+    app.key("h")
+    check("the dust is back", _dark(app, *DUSTS[0]) > 25)
+    app.key("h")
+    app.key("ctrl+z")
+    _settle(app)
+    check.equal("one step: exactly as it was", app.state()["history_hash"], one["history_hash"])
+    _click(app, *DUSTS[0])
+    _settle(app)
+
+
 def test_paint(app, check):
     app.key("Escape")
     check.equal("Escape lets it go", _retouche(app)["chosen"] > 0, False)
