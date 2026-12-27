@@ -23,6 +23,7 @@
 #include "common/file_location.h"
 #include "common/grealpath.h"
 #include "common/image_cache.h"
+#include "common/ratings.h"
 #include "control/conf.h"
 #include "control/jobs.h"
 #include "develop/imageop_math.h"
@@ -882,7 +883,14 @@ static void _keep_changes(const dt_image_t *now,
                           const dt_image_t *before,
                           dt_image_t *loaded)
 {
-  const int32_t by_loader = before->flags ^ loaded->flags;
+  int32_t by_loader = before->flags ^ loaded->flags;
+  // a rating is one number, never half of one and half of another. The one
+  // the user just gave wins
+  const int32_t rating = DT_VIEW_RATINGS_MASK | DT_IMAGE_REJECTED;
+  if((now->flags ^ before->flags) & rating)
+    by_loader &= ~rating;
+  else
+    by_loader |= rating;
   loaded->flags = (loaded->flags & by_loader) | (now->flags & ~by_loader);
 #define KEEP(field)                                                          \
   if(!memcmp(&loaded->field, &before->field, sizeof(before->field)))         \
