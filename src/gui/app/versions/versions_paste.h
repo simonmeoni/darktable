@@ -1,0 +1,42 @@
+/*
+    This file is part of darktable,
+    Copyright (C) 2026 darktable developers.
+
+    darktable is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    darktable is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#pragma once
+
+#include "gui/app/versions/versions_dev.h"
+
+G_BEGIN_DECLS
+
+/** puts the settings on photos of the grid, one after the other, with a message
+ *  that can stop it. All of them are one step to undo. photos is taken. GUI
+ *  thread. */
+void dt_app_paste_start(GList *photos,
+                        const dt_app_copied_t *copied);
+
+gboolean dt_app_paste_running(void);
+
+/** says that the last one was cut by the end of the app; once, at its start */
+void dt_app_paste_tell_interrupted(void);
+
+G_END_DECLS
+
+// clang-format off
+// modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
+// vim: shiftwidth=2 expandtab tabstop=2 cindent
+// kate: tab-indents: off; indent-width 2; replace-tabs on; indent-mode cstyle; remove-trailing-spaces modified;
+// clang-format on
