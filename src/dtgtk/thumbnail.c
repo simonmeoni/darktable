@@ -430,8 +430,6 @@ static void _thumb_write_extension(dt_thumbnail_t *thumb)
     gtk_label_set_text(GTK_LABEL(thumb->w_ext), name);
     g_free(name);
     gtk_label_set_ellipsize(GTK_LABEL(thumb->w_ext), PANGO_ELLIPSIZE_END);
-    // room for "modifiée"
-    gtk_widget_set_margin_end(thumb->w_ext, thumb->is_altered ? 72 : 8);
     return;
   }
   ext++;
@@ -945,6 +943,8 @@ static void _app_labels_update(dt_thumbnail_t *thumb)
     stars[rejected ? 0 : CLAMP(thumb->rating, 0, MAX_STARS)],
     rejected ? "rejetée" : thumb->colorlabels & CPF_LABEL_GREEN ? "retenue" : "",
   };
+  // room for "modifiée"
+  gtk_widget_set_margin_end(thumb->w_ext, thumb->is_altered ? 72 : 8);
   for(int i = 0; i < 3; i++)
   {
     gtk_label_set_text(GTK_LABEL(thumb->w_app[i]), texts[i]);
@@ -1323,6 +1323,7 @@ static void _dt_mipmaps_updated_callback(gpointer instance,
 
   // we recompte the history tooltip if needed
   _thumb_update_altered_tooltip(thumb);
+  if(thumb->w_app[0]) _app_labels_update(thumb);
 
   // reset surface and invalidate native mipmap cache (content changed)
   thumb->img_surf_dirty = TRUE;
