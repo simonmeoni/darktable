@@ -79,6 +79,11 @@ jobs:
         run: |
           cmake -E make_directory "$BUILD_DIR"
           cmake -E make_directory "$INSTALL_PREFIX"
+          # the last USE_AI of the command line wins over that of ci-script.sh
+          if ! brew list --versions onnxruntime; then
+            echo "::warning::onnxruntime manquant : app sans Sujet ni Objet"
+            export ECO="$ECO -DUSE_AI=OFF"
+          fi
           ./src/.ci/ci-script.sh
       - name: Save the compiler cache
         uses: actions/cache/save@v5
