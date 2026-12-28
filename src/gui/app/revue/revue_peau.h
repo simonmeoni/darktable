@@ -18,15 +18,27 @@
 
 #pragma once
 
-#include <gtk/gtk.h>
+#include <glib.h>
 
 G_BEGIN_DECLS
 
-/* the review of the defects found by darktable's "defects" module, one after
-   the other. It has no icon: it is a part of the Retouche panel, which decides
-   where to put it. */
+/* the search of the spots of the skin, as dt_app_peau_set_search() of
+   gui/app/peau/peau.h takes it: the types are the same as there. */
 
-GtkWidget *dt_app_revue_new(void);
+typedef struct dt_app_revue_spot_t
+{
+  float u, v, radius; // as in app_shell.h
+  gboolean sure;      // FALSE: maybe a scar or a beauty spot
+} dt_app_revue_spot_t;
+
+typedef void (*dt_app_revue_spots_t)(const dt_app_revue_spot_t *spots,
+                                     const int count,
+                                     const char *message);
+
+/** searches the photo shown in a thread, with its progress and "Arrêter".
+ *  done() is called once, in the GUI thread, even if another photo is there by
+ *  then. FALSE: no photo, or the last search is not over. */
+gboolean dt_app_revue_search_skin(dt_app_revue_spots_t done);
 
 G_END_DECLS
 

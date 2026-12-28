@@ -23,6 +23,8 @@
 #include "gui/app/export/export_file.h"
 #include "gui/app/export/print_job.h"
 #include "gui/app/importer/importer_copy.h"
+#include "gui/app/importer/importer_job.h"
+#include "gui/app/versions/versions_paste.h"
 #include "common/exif.h"
 #include "common/file_location.h"
 #include "common/image.h"
@@ -686,11 +688,19 @@ typedef struct _retry_t
 {
   guint message;
   _run_t *run;
+  char *text, *detail;
 } _retry_t;
 
 // one for each message about failures that is still on screen: the end of
 // another export must not take it away
 static GList *_retries = NULL;
+
+static void _retry_free(_retry_t *r)
+{
+  g_free(r->text);
+  g_free(r->detail);
+  g_free(r);
+}
 
 static void _forget_closed(void)
 {
@@ -700,7 +710,7 @@ static void _forget_closed(void)
     _retry_t *r = l->data;
     if(dt_app_message_is_open(r->message)) continue;
     _run_free(r->run);
-    g_free(r);
+    _retry_free(r);
     _retries = g_list_delete_link(_retries, l);
   }
 }
@@ -709,9 +719,16 @@ static void _retry(gpointer data)
 {
   _retry_t *r = data;
   if(!g_list_find(_retries, r)) return;
+  if(dt_app_paste_unfinished())
+  {
+    // the click has closed it. First: it takes the place of a toast
+    r->message = dt_app_error(r->text, r->detail, _retry, r);
+    dt_app_paste_refuses();
+    return;
+  }
   _retries = g_list_remove(_retries, r);
   _launch(r->run);
-  g_free(r);
+  _retry_free(r);
 }
 
 static void _add_name(GString *text,
@@ -822,9 +839,10 @@ static gboolean _finished(gpointer data)
       _last.problem = _list_of_failures(run, failed);
     _retry_t *r = g_new0(_retry_t, 1);
     r->run = _rest(run);
-    r->message = dt_app_error(_last.problem, detail->str, _retry, r);
+    r->text = g_strdup(_last.problem);
+    r->detail = g_string_free(detail, FALSE);
+    r->message = dt_app_error(r->text, r->detail, _retry, r);
     _retries = g_list_append(_retries, r);
-    g_string_free(detail, TRUE);
   }
   dt_app_refresh();
   _run_free(run);
@@ -866,7 +884,7 @@ static gboolean _printing(void)
 static struct
 {
   gboolean yes;
-  guint message;
+  guint message, follow;
 } _quit;
 
 static void _quit_anyway(gpointer data)
@@ -878,29 +896,79 @@ static void _quit_anyway(gpointer data)
   gtk_window_close(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
 }
 
+gboolean dt_app_export_is_running(void)
+{
+  return _runs || _printing();
+}
+
+// what is not finished, a line for each. NULL: nothing. Also an import: the next
+// start neither goes on with it nor says it, and the card may be erased
+static char *_unfinished(void)
+{
+  const char *changed = dt_app_paste_unfinished();
+  const dt_app_import_state_t import = dt_app_import_state();
+  const gboolean imports = import.phase == DT_APP_IMPORT_RUNNING;
+  if(!dt_app_export_is_running() && !changed && !imports) return NULL;
+  GString *text = g_string_new(NULL);
+  if(_runs)
+  {
+    int done = 0, total = 0;
+    for(const GList *l = _runs; l; l = g_list_next(l))
+    {
+      done += g_atomic_int_get(&((_run_t *)l->data)->done);
+      total += ((_run_t *)l->data)->n;
+    }
+    g_string_append_printf(text, "L’export n’est pas fini\n%d photo%s sur %d", done, done > 1 ? "s" : "",
+                           total);
+  }
+  if(_printing())
+    g_string_append(text, _runs ? "\nL’impression non plus" : "L’impression n’est pas finie");
+  if(changed) g_string_append_printf(text, "%s%s", text->len ? "\n" : "", changed);
+  if(imports)
+  {
+    g_string_append_printf(text, "%sL’import des photos n’est pas fini", text->len ? "\n" : "");
+    if(import.done < import.total)
+      g_string_append_printf(text, "\n%d photo%s sur %d", import.done, import.done > 1 ? "s" : "",
+                             import.total);
+  }
+  return g_string_free(text, FALSE);
+}
+
+// an import does not tell its end here
+static gboolean _follow_import(gpointer data)
+{
+  if(dt_app_import_state().phase == DT_APP_IMPORT_RUNNING && dt_app_message_is_open(_quit.message))
+    return G_SOURCE_CONTINUE;
+  _quit.follow = 0;
+  dt_app_export_question_ends();
+  return G_SOURCE_REMOVE;
+}
+
+static void _ask_to_quit(char *text)
+{
+  if(!_quit.follow && dt_app_import_state().phase == DT_APP_IMPORT_RUNNING)
+    _quit.follow = g_timeout_add(500, _follow_import, NULL);
+  dt_app_message_end(_quit.message);
+  _quit.message = dt_app_question(text, "Quitter quand même", _quit_anyway, NULL);
+  g_free(text);
+}
+
 gboolean dt_app_export_may_quit(void)
 {
-  if((!_runs && !_printing()) || _quit.yes) return TRUE;
-  int done = 0, total = 0;
-  for(const GList *l = _runs; l; l = g_list_next(l))
-  {
-    done += g_atomic_int_get(&((_run_t *)l->data)->done);
-    total += ((_run_t *)l->data)->n;
-  }
-  char *text = !_runs ? g_strdup("L’impression n’est pas finie")
-    : g_strdup_printf("L’export n’est pas fini\n%d photo%s sur %d%s", done, done > 1 ? "s" : "", total,
-                      _printing() ? "\nL’impression non plus" : "");
-  dt_app_message_end(_quit.message);
-  _quit.message = dt_app_message(text, TRUE, "Quitter quand même", _quit_anyway, NULL);
-  g_free(text);
+  char *text = _quit.yes ? NULL : _unfinished();
+  if(!text) return TRUE;
+  _ask_to_quit(text);
   return FALSE;
 }
 
 void dt_app_export_question_ends(void)
 {
-  if(_runs || _printing()) return;
-  dt_app_message_end(_quit.message);
-  _quit.message = 0;
+  if(!dt_app_message_is_open(_quit.message)) return;
+  char *text = _unfinished();
+  if(text)
+    _ask_to_quit(text);
+  else
+    dt_app_message_end(_quit.message);
 }
 
 static int32_t _clean_work(dt_job_t *job)

@@ -2623,6 +2623,9 @@ void dt_iop_gui_cleanup_module(dt_iop_module_t *module)
   dt_pthread_mutex_destroy(&module->gui_lock);
   dt_free_align(module->gui_data);
   module->gui_data = NULL;
+  // the last: the release of the masks panel asks who has the focus
+  if(darktable.develop->gui_module == module)
+    darktable.develop->gui_module = NULL;
 }
 
 void dt_iop_gui_update(dt_iop_module_t *module)

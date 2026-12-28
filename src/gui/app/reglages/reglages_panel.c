@@ -683,7 +683,10 @@ static void _probe_save(const char *argument,
 {
   if(!dt_app_module("exposure")) return;
   dt_dev_write_history(darktable.develop);
+  // or a thumbnail read meanwhile leaves it a part of the history
+  dt_lock_image(darktable.develop->image_storage.id);
   dt_image_write_sidecar_file(darktable.develop->image_storage.id);
+  dt_unlock_image(darktable.develop->image_storage.id);
 }
 
 void dt_app_reglages_connect_probe(void)

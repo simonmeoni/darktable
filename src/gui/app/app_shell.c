@@ -529,6 +529,15 @@ static void _view_changed(gpointer instance,
   dt_app_photo_changed();
 }
 
+void dt_app_shell_photo_read(void)
+{
+  // the modules are not the same ones any more, even for the same photo
+  _opened = NO_IMGID;
+  // darktable records the settings it gives to a photo it opens as a step:
+  // nobody asked for it, and undoing it would take all of them away
+  if(dt_app_shell_active()) dt_undo_clear(darktable.undo, DT_UNDO_HISTORY);
+}
+
 static void _image_changed(gpointer instance,
                            gpointer data)
 {
@@ -539,9 +548,6 @@ static void _image_changed(gpointer instance,
   _opened = imgid;
   // the modules of the photo are not the same ones any more
   _switch_live(&_s.live, NULL);
-  // darktable records the settings it gives to a photo it opens as a step:
-  // nobody asked for it, and undoing it would change the photo for no reason
-  if(dt_app_shell_active()) dt_undo_clear(darktable.undo, DT_UNDO_HISTORY);
   dt_app_photo_changed();
 }
 
@@ -665,6 +671,9 @@ gboolean dt_app_shell_key(GtkWidget *window,
   *result = TRUE;
   if(repeated) return TRUE;
 
+  // before the grab: darktable takes one itself while a command makes it busy
+  if(dt_app_command_wait(event)) return TRUE;
+
   // an open menu or list reads the keyboard itself
   GtkWidget *grab = gtk_grab_get_current();
   if(grab && grab != window)
@@ -672,8 +681,6 @@ gboolean dt_app_shell_key(GtkWidget *window,
     *result = FALSE;
     return TRUE;
   }
-
-  if(dt_app_command_wait(event)) return TRUE;
 
   if(type == GDK_KEY_PRESS && dt_modifier_is(event->key.state, GDK_CONTROL_MASK)
      && gdk_keyval_to_lower(keyval) == GDK_KEY_q)

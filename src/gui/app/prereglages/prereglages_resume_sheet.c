@@ -169,8 +169,8 @@ static char *_said_text(void)
   }
   if(rewritten)
     _add_line(said, g_strdup_printf
-      (rewritten > 1 ? "%d photos réglées ici n’avaient plus leur fichier .xmp : il est écrit à nouveau."
-       : "%d photo réglée ici n’avait plus son fichier .xmp : il est écrit à nouveau.", rewritten));
+      (rewritten > 1 ? "%d photos réglées ici n’avaient pas de fichier .xmp à jour : il est écrit à nouveau."
+       : "%d photo réglée ici n’avait pas de fichier .xmp à jour : il est écrit à nouveau.", rewritten));
   if(unwritten)
     _add_line(said, g_strdup_printf
       ("%d photo%s : les réglages sont dans la bibliothèque, mais n’ont pas pu être écrits à côté "

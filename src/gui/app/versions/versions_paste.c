@@ -25,6 +25,8 @@
 #include "control/signal.h"
 #include "develop/develop.h"
 #include "gui/app/app_internal.h"
+#include "gui/app/export/export_job.h"
+#include "gui/app/revue/revue_batch.h"
 #include "gui/app/versions/versions_state.h"
 
 #include <glib/gstdio.h>
@@ -59,6 +61,21 @@ typedef struct _run_t
 static _run_t *_running = NULL;
 // steps that were undone or done again while a paste was stopping
 static GList *_waiting = NULL;
+// why nothing may be pasted now, NULL: nothing prevents it
+static const char *_held = NULL, *_unfinished = NULL;
+
+void dt_app_paste_hold(const char *why,
+                       const char *unfinished)
+{
+  _held = why;
+  _unfinished = unfinished;
+  if(!why) dt_app_export_question_ends();
+}
+
+const char *dt_app_paste_unfinished(void)
+{
+  return _running ? "Le collage des réglages n’est pas fini" : _unfinished;
+}
 
 gboolean dt_app_paste_running(void)
 {
@@ -67,8 +84,8 @@ gboolean dt_app_paste_running(void)
 
 gboolean dt_app_paste_refuses(void)
 {
-  if(_running) dt_app_toast("Attends la fin du collage des réglages");
-  return _running != NULL;
+  if(_running || _held) dt_app_toast(_held ? _held : "Attends la fin du collage des réglages");
+  return _running != NULL || _held;
 }
 
 static void _photo_free(gpointer data)
@@ -224,6 +241,7 @@ static gboolean _finished(gpointer data)
 {
   _run_t *run = data;
   _running = NULL;
+  dt_app_export_question_ends();
   dt_app_progress_end(run->message);
   _trace(NULL);
   _tell(run);
@@ -290,9 +308,14 @@ static void _stop(gpointer data)
 void dt_app_paste_start(GList *photos,
                         const dt_app_copied_t *copied)
 {
-  if(_running)
+  if(_running || _held)
   {
-    dt_app_toast("Un collage est déjà en cours");
+    dt_app_toast(_held ? _held : "Un collage est déjà en cours");
+    g_list_free(photos);
+    return;
+  }
+  if(dt_app_batch_refuses())
+  {
     g_list_free(photos);
     return;
   }
@@ -306,10 +329,9 @@ void dt_app_paste_start(GList *photos,
   run->failed = g_ptr_array_new_with_free_func(g_free);
   run->message = dt_app_progress_start("Collage des réglages…", _stop, NULL);
   _running = run;
-  // a type that the photo view does not forget when it opens a photo; a group,
-  // or a second one in the same half second would be the same step
-  dt_undo_start_group(darktable.undo, DT_UNDO_RATINGS);
-  dt_undo_record(darktable.undo, NULL, DT_UNDO_RATINGS, run->step, _pop, _step_free);
+  // a group, or a second one in the same half second would be the same step
+  dt_undo_start_group(darktable.undo, DT_UNDO_APP_SETTINGS);
+  dt_undo_record(darktable.undo, NULL, DT_UNDO_APP_SETTINGS, run->step, _pop, _step_free);
   dt_undo_end_group(darktable.undo);
   _keep_count(run);
   dt_job_t *job = dt_control_job_create(_work, "app paste settings");
