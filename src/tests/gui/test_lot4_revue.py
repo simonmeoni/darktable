@@ -27,6 +27,7 @@ def test_open(app, check):
     app.start()
     app.send("show photo")
     app.send("ready")
+    app.scan = app.state()["photo"]
     open_section(app)
     app.key("n")
     check("nothing to review yet", not revue(app)["reviewing"])
@@ -137,3 +138,51 @@ def test_planche(app, check):
     app.key("ctrl+z")
     settle(app)
     check.equal("in one step", corrections(app), made)
+
+
+def _open(app, number):
+    app.send("revue open %d" % number)
+    app.wait(lambda s: s["photo"] == number)
+    settle(app)
+
+
+def _search(app):
+    """the scan again, with nothing refused"""
+    _open(app, app.scan)
+    if not app.where("app-revue"):
+        open_section(app)
+    x, y, w, h = app.where("app-revue")
+    app.xdotool("mousemove", x + w // 2, app.size()[1] // 2, "click", "--repeat", 30, 4)
+    app.send("sleep 0.4")
+    app.click_on("app-revue-search")
+    idle(app)
+    settle(app)
+
+
+def _said(app):
+    app.send("sleep 0.2")
+    return app.send("text app-message").strip()
+
+
+def _over(app):
+    """to the end of the review, and what it says"""
+    s = revue(app)
+    app.key(*["n"] * (s["count"] - s["at"] - 1))
+    app.send("ready")
+    app.key("n")
+    return _said(app)
+
+
+def test_what_the_end_says(app, check):
+    _open(app, 2)
+    _search(app)
+    app.key("n")
+    check.equal("nothing", _over(app), "Revue terminée : 0 corrigée, 0 refusée")
+    app.key("n", "BackSpace")
+    check.equal("one", _over(app), "Revue terminée : 0 corrigée, 1 refusée")
+    app.key("n", "n", "Return")
+    idle(app)
+    check.equal("the other one", _over(app), "Revue terminée : 1 corrigée, 0 refusée")
+    app.key("n", "n", "n", "Return", "Return", "BackSpace", "BackSpace")
+    idle(app)
+    check.equal("two of each", _over(app), "Revue terminée : 2 corrigées, 2 refusées")

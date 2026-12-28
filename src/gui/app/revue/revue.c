@@ -478,7 +478,8 @@ static void _review_end(const gboolean told)
     dt_app_refresh();
   }
   if(!told) return;
-  gchar *text = g_strdup_printf("Revue terminée : %d corrigées, %d refusées", _v.accepted, _v.refused);
+  gchar *text = g_strdup_printf("Revue terminée : %d corrigée%s, %d refusée%s", _v.accepted,
+                                _v.accepted > 1 ? "s" : "", _v.refused, _v.refused > 1 ? "s" : "");
   dt_app_toast(text);
   g_free(text);
 }
