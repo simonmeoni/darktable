@@ -16,6 +16,7 @@
 | 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
 | 10. Copier et versions | validé sous Linux | rien | `app/lot-10-versions` | détail ci-dessous |
 | 11. Finition | à vérifier | rien | `app/lot-11-finition` | |
+| 12. Négatif | en cours | 11 | `app/lot-12-negatif` | |
 
 ## Lot 0, exigences
 
@@ -321,3 +322,4 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 - 28 décembre 2026, tests allégés, décidé avec l'utilisateur : après une correction, seuls les tests de la partie touchée. La série complète passe avant chaque fusion dans `app/socle`, puis une fois à la fin. Un petit défaut rare, sans plantage, sans travail perdu et sans photo abîmée, est noté ici au lieu d'être poursuivi.
 - 28 décembre 2026, demandé par l'utilisateur : une fois tous les lots réunis et l'app compilée, un agent du modèle Fable passe toute l'app en revue avant la livraison : ergonomie, agrément, défauts. Prévu sur l'app Linux, avant l'unique fabrication du DMG, pour que ses corrections soient dans le DMG.
 - 28 décembre 2026, l'utilisateur est d'accord pour une fabrication du DMG final, quand tous les lots sont terminés. Une deuxième demande un nouvel accord.
+- 28 décembre 2026 : l'inversion des négatifs scannés, notée « Existe » dans `DESIGN.md` mais sans lot ni écran, manquait à l'app. L'utilisateur demande cet outil dans cette version : lot 12, fait avec le module `negadoctor` de darktable, avant la revue de toute l'app et le DMG.
