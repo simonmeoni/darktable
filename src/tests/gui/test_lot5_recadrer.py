@@ -125,6 +125,16 @@ def _slope(photo):
     return float(np.median(angles)) if angles else float("nan")
 
 
+def _turned(a, b):
+    """degrees from one photo to the other, clockwise"""
+    orb = cv2.ORB_create(4000)
+    (ka, da), (kb, db) = (orb.detectAndCompute(i, None) for i in (a, b))
+    pairs = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(da, db)
+    move, _ = cv2.estimateAffinePartial2D(np.float32([ka[p.queryIdx].pt for p in pairs]),
+                                          np.float32([kb[p.trainIdx].pt for p in pairs]))
+    return float(np.degrees(np.arctan2(move[1, 0], move[0, 0])))
+
+
 def _black(photo):
     """pixels of a black corner"""
     size = 6
@@ -175,6 +185,8 @@ def test_mirror(app, check):
     base = _export(app, "base")
     app.send("sleep 0.7")
     app.drag(*_rail(app, "redresser", 0.5), *_rail(app, "redresser", 0.6), steps=8)
+    # the photo is drawn elsewhere once it is turned: its corner is read after
+    app.send("sleep 0.7")
     app.drag(*_at(app, 0, 0), *_at(app, 0.3, 0.2), steps=8)
     before = _state(app)
     app.send("sleep 0.7")
@@ -192,8 +204,10 @@ def test_mirror(app, check):
           (mirror.shape, straight.shape, shift, left))
     app.drag(*_rail(app, "redresser", 0.5), *_rail(app, "redresser", 0.7), steps=8)
     angle = _state(app)["angle"]
-    slope = _slope(_export(app, "again"))
-    check("the slider still turns clockwise", abs(slope - angle) < 0.8, (slope, angle))
+    # by the details of both photos: the frame can leave the wooden bar out
+    turned = _turned(mirror, _export(app, "again"))
+    check("the slider still turns clockwise", abs(turned - (angle - after["angle"])) < 0.3,
+          (turned, angle, after["angle"]))
     app.capture("miroir")
     app.click_on("app-recadrer-zero")
     check("all at zero: the first photo", np.array_equal(_export(app, "zero"), base), _state(app))
