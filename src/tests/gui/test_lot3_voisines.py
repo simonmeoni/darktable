@@ -11,6 +11,8 @@ APP = {"pictures": 1}
 WIDTH, HEIGHT = 1800, 1260
 SIDE = min(WIDTH, HEIGHT)
 RADIUS = 4
+# the radius of the brush of the start, of 30
+ASKED = 0.00936 * SIDE
 SEEN = 9
 WHITE, BLACK = "white", "rgb(4,4,4)"
 
@@ -242,6 +244,85 @@ def _orders(app, check, detail):
     _look(app, check, name + ", undo, redo, undo")
 
 
+def test_a_click_takes_one_dust(app, check):
+    """the others are out of the ring it shows: they stay as they are"""
+    for detail in (True, False):
+        for d in range(3):
+            _clear(app)
+            groups = [g for g in GROUPS if len(g) > d]
+
+            def one(g):
+                count = _r(app)["count"]
+                if len(g) > d:
+                    _click(app, g[d])
+                    check.equal("%s: one more" % (g[d],), _r(app)["count"], count + 1)
+
+            _each(app, detail, one)
+            corrections = _centers(app)
+            for g in groups:
+                taken = [o for o in g if o != g[d] and _covered(corrections, o)]
+                check("%s, %s alone" % ("100 %" if detail else "fit", g[d]),
+                      _covered(corrections, g[d]) and not taken, taken)
+                size = [c[2] for c in corrections if _covered([c], g[d])]
+                check("%s, %s: not larger than asked" % ("100 %" if detail else "fit", g[d]),
+                      size and size[0] <= 1.31 * ASKED, size)
+            _look(app, check, "%s, only the dust %d" % ("100 %" if detail else "fit", d), groups)
+
+
+def _made(app):
+    return [(c["id"], c["values"], c["points"], c["source"], c["disabled"])
+            for c in _r(app)["corrections"]]
+
+
+def test_two_that_hold_together(app, check):
+    """the second one may go around the first; whatever happens to one, the other
+    is as if it had been alone, and each click or key is one step"""
+    for detail in (True, False):
+        name = "100 %" if detail else "fit"
+        for g in (GROUPS[0], GROUPS[1], GROUPS[4], GROUPS[5]):
+            _clear(app)
+            if detail:
+                _near(app, *g[0][:2])
+            _click(app, g[0])
+            first = _made(app)
+            _click(app, g[1])
+            both = _made(app)
+            check("%s, %s: the first did not change" % (name, g), both[:1] == first and len(both) == 2,
+                  (first, both))
+            app.key("ctrl+z")
+            _settle(app)
+            check.equal("%s, %s: undone" % (name, g), _made(app), first)
+            app.key("ctrl+shift+z")
+            _settle(app)
+            check.equal("%s, %s: made again" % (name, g), _made(app), both)
+            for what in ("remove", "disable"):
+                for i in (0, 1):
+                    app.send("retouche %s %d" % (what, both[i][0]))
+                    _settle(app)
+                    left = _centers(app)
+                    check("%s, %s, %s %d: the other has its own area" % (name, g, what, i),
+                          len(left) == 1 and _covered(left, g[1 - i]) and not _covered(left, g[i])
+                          and left[0][2] <= 1.31 * ASKED, left)
+                    if what == "disable":
+                        app.send("retouche enable %d" % both[i][0])
+                        _settle(app)
+                        now = _made(app)
+                        check("%s, %s: on again" % (name, g), [m[1] for m in now] == [m[1] for m in both],
+                              (now, both))
+                        app.key("ctrl+z")
+                        _settle(app)
+                    app.key("ctrl+z")
+                    _settle(app)
+                    check.equal("%s, %s, %s %d: one step" % (name, g, what, i), _made(app), both)
+            if detail:
+                _zoom(app, False)
+            # last: leaving the photo for the export forgets the steps
+            _look(app, check, "%s, both" % name, [g])
+            app.send("retouche remove %d" % both[0][0])
+            _settle(app)
+            _look(app, check, "%s, the first removed" % name, [g])
+
+
 def test_any_order_at_100(app, check):
     _orders(app, check, True)
 
@@ -274,7 +355,7 @@ def test_moved_off_its_dust(app, check):
             at = c["points"][0] * WIDTH, c["points"][1] * HEIGHT
             check("moved by %d: it is there" % by, math.hypot(at[0] - x - by, at[1] - y) < 4, at)
             edge = [v[0] * (1 + v[1]) for v in (c["values"], asked)]
-            check("moved by %d: about as large" % by, 0.4 < edge[0] / edge[1] < 1.8,
+            check("moved by %d: about as large" % by, 0.3 < edge[0] / edge[1] < 1.31,
                   (c["values"], asked))
             app.key("ctrl+z")
             _settle(app)
@@ -330,3 +411,50 @@ def test_grown_over_a_dust(app, check):
         _settle(app)
     _zoom(app, False)
     _look(app, check, "] 8 times", [g])
+
+
+def _again(app):
+    app.quit()
+    app.start()
+    app.send("show photo")
+    app.send("ready")
+    app.key("t")
+    _settle(app)
+
+
+def test_two_after_a_restart(app, check):
+    """what goes around two is known as such in another session"""
+    for what in ("move", "remove", "larger"):
+        for g in (GROUPS[0], GROUPS[4]):
+            _clear(app)
+            check.equal("all removed", _made(app), [])
+            # the brush of the start
+            _again(app)
+            check.equal("restart: what was removed does not come back", _made(app), [])
+            _click(app, g[0])
+            _click(app, g[1])
+            both = _made(app)
+            _again(app)
+            name = "restart, %s, %s" % (what, g)
+            check.equal("%s: the same two" % name, _made(app), both)
+            if what == "move":
+                _drag(app, g[1][:2], (g[1][0] + 90, g[1][1] + 60))
+                _settle(app)
+                left = _centers(app)
+                check("%s: it has its own size" % name, len(left) == 2 and left[1][2] <= 1.31 * ASKED
+                      and not _covered(left[1:], g[0]) and _covered(left[:1], g[0]), left)
+                check("%s: one circle" % name, len(_r(app)["corrections"][1]["points"]) == 2, left)
+            elif what == "larger":
+                _click(app, g[0])
+                for _ in range(6):
+                    app.xdotool("key", "--clearmodifiers", "bracketright")
+                app.send("sleep 0.9")
+                _settle(app)
+                check("%s: it is" % name, _centers(app)[0][2] > 1.2 * both[0][1][0] * SIDE, _centers(app))
+                _look(app, check, name, [g])
+            else:
+                app.send("retouche remove %d" % both[0][0])
+                _settle(app)
+                left = _centers(app)
+                check("%s: the other has its own area" % name, len(left) == 1 and _covered(left, g[1])
+                      and not _covered(left, g[0]) and left[0][2] <= 1.31 * ASKED, left)

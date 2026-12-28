@@ -158,13 +158,28 @@ class App:
         self.probe.flush()
         name = line.split(" ")[0]
         while True:
-            answer = self.answers.get(timeout=timeout)
+            try:
+                answer = self.answers.get(timeout=timeout)
+            except queue.Empty:
+                raise RuntimeError("no answer to '%s' in %d s, see %s"
+                                   % (line, timeout, self._stacks())) from None
             if answer is None:
                 raise RuntimeError("the app stopped at '%s', see %s" % (line, self.log.name))
             if answer.split(" ")[0] == name:
                 return answer.partition(" ")[2]
             # said by itself, not in answer to this line
             self.events.append(answer)
+
+    def _stacks(self):
+        """where every thread of a frozen app is; a hang seldom comes twice"""
+        path = os.path.join(self.out, "%s-frozen-%d.txt" % (self.name, self.process.pid))
+        if not shutil.which("gdb"):
+            return self.log.name
+        with open(path, "wb") as f:
+            subprocess.run(["gdb", "-p", str(self.process.pid), "-batch", "-ex",
+                            "thread apply all bt 30"], stdout=f, stderr=subprocess.STDOUT,
+                           timeout=180)
+        return path
 
     def state(self):
         return json.loads(self.send("state"))

@@ -93,7 +93,10 @@ static void _fit(const _picture_t *in,
   const dt_app_source_map_t map = { across, across, rgb, state };
   float radius = p->radius / pixel;
   const float margin = 1.35f * MAX(1.0f, MAX(in->width, in->height) / 800.0f) / pixel;
-  if(dt_app_source_fit(&map, half, half, margin, &radius, &p->soft)) p->radius = radius * pixel;
+  float at[2] = { half, half };
+  int count = 1;
+  // no room for a line to another defect: a patch keeps the points it has
+  if(dt_app_source_fit(&map, at, &count, 1, margin, NULL, 0, &radius, &p->soft)) p->radius = radius * pixel;
   g_free(rgb);
   g_free(state);
 }

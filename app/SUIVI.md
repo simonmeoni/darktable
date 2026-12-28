@@ -232,3 +232,6 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 - Nom de l'app : à trouver. « Retouche » est provisoire, dans le nom du fichier seulement. Le dossier de réglages, `darktable-retouche`, ne changera pas avec le nom.
 - Machines Mac de GitHub saturées le 26 décembre 2026 : « The job was not acquired by Runner ». Les passages sont relancés sans toucher au code.
 - Non corrigé : trois textes d'aide des préférences avancées citent encore `~/.config/darktable` et `.cache/darktable`. Les changer casserait leur traduction.
+- 28 décembre 2026, tests allégés, décidé avec l'utilisateur : après une correction, seuls les tests de la partie touchée. La série complète passe avant chaque fusion dans `app/socle`, puis une fois à la fin. Un petit défaut rare, sans plantage, sans travail perdu et sans photo abîmée, est noté ici au lieu d'être poursuivi.
+- 28 décembre 2026, demandé par l'utilisateur : une fois tous les lots réunis et l'app compilée, un agent du modèle Fable passe toute l'app en revue avant la livraison : ergonomie, agrément, défauts. Prévu sur l'app Linux, avant l'unique fabrication du DMG, pour que ses corrections soient dans le DMG.
+- 28 décembre 2026, l'utilisateur est d'accord pour une fabrication du DMG final, quand tous les lots sont terminés. Une deuxième demande un nouvel accord.
