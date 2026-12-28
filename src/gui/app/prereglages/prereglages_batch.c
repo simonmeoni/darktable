@@ -19,15 +19,21 @@
 #include "gui/app/prereglages/prereglages.h"
 
 #include "common/atomic.h"
+#include "common/file_location.h"
 #include "common/image.h"
 #include "common/image_cache.h"
 #include "control/control.h"
 #include "control/jobs.h"
+#include "control/signal.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_shell.h"
 #include "gui/app/prereglages/prereglages_apply.h"
 #include "gui/app/prereglages/prereglages_panel.h"
+#include "gui/app/revue/revue_batch.h"
 #include "gui/app/versions/versions_paste.h"
+
+#include <glib/gstdio.h>
+#include <stdio.h>
 
 /* a preset on the chosen photos of the grid */
 
@@ -44,6 +50,57 @@ typedef struct _batch_t
 static _batch_t *_running;
 static dt_atomic_int _stop;
 
+// "photos seen/changed/asked for" while they are changed, as for a paste
+static char *_trace_path(void)
+{
+  char dir[PATH_MAX] = { 0 };
+  dt_loc_get_user_config_dir(dir, sizeof(dir));
+  return g_build_filename(dir, "app-prereglage", NULL);
+}
+
+// NULL: it is over
+static void _trace(const _batch_t *batch)
+{
+  char *path = _trace_path();
+  if(batch)
+  {
+    char *text = g_strdup_printf("%d/%d/%d", batch->done + batch->failed, batch->done, batch->total);
+    g_file_set_contents(path, text, -1, NULL);
+    g_free(text);
+  }
+  else
+    g_unlink(path);
+  g_free(path);
+}
+
+static void _tell_interrupted(void)
+{
+  int seen = 0, done = 0, count = 0;
+  char *path = _trace_path(), *trace = NULL;
+  g_file_get_contents(path, &trace, NULL, NULL);
+  g_free(path);
+  if(trace && sscanf(trace, "%d/%d/%d", &seen, &done, &count) == 3 && seen < count)
+  {
+    char *text = g_strdup_printf("Le préréglage a été interrompu après %d photo%s sur %d.",
+                                 done, done > 1 ? "s" : "", count);
+    dt_app_message(text, TRUE, NULL, NULL, NULL);
+    g_free(text);
+  }
+  if(trace) _trace(NULL);
+  g_free(trace);
+}
+
+// messages have a place from here on
+static void _started(gpointer instance,
+                     gpointer old_view,
+                     gpointer new_view,
+                     gpointer data)
+{
+  static gboolean told = FALSE;
+  if(!told) _tell_interrupted();
+  told = TRUE;
+}
+
 static void _batch_free(_batch_t *batch)
 {
   dt_app_preset_unref(batch->preset);
@@ -56,6 +113,7 @@ static gboolean _finished(gpointer data)
 {
   _batch_t *batch = data;
   _running = NULL;
+  _trace(NULL);
   dt_app_paste_hold(NULL, NULL);
   dt_app_progress_end(batch->pill);
   char *done = batch->done == 1 ? g_strdup_printf("Préréglage %s sur 1 photo", batch->preset->name)
@@ -122,10 +180,12 @@ static int32_t _run(dt_job_t *job)
     }
     else
       _fail(batch, imgid, "photo illisible");
+    _trace(batch);
   }
   dt_app_preset_record(run);
   dt_app_preset_forget(run);
-  g_idle_add(_finished, batch);
+  // quitting: nothing on the GUI thread runs any more, the next start tells it
+  if(dt_control_running()) g_idle_add(_finished, batch);
   return 0;
 }
 
@@ -141,7 +201,7 @@ static void _start(dt_app_preset_t *preset)
     dt_app_toast("Un préréglage est déjà en cours d’application");
     return;
   }
-  if(dt_app_paste_refuses()) return;
+  if(dt_app_batch_refuses()) return;
   GList *photos = dt_app_photos();
   if(!photos) return;
   _batch_t *batch = g_new0(_batch_t, 1);
@@ -155,6 +215,7 @@ static void _start(dt_app_preset_t *preset)
   g_free(text);
   dt_atomic_set_int(&_stop, FALSE);
   _running = batch;
+  _trace(batch);
   dt_app_paste_hold("Attends la fin du préréglage", "Le préréglage n’est pas fini");
   dt_job_t *job = dt_control_job_create(&_run, "app preset on photos");
   _batch_t **params = g_new(_batch_t *, 1);
@@ -253,6 +314,7 @@ GtkWidget *dt_app_preset_button_new(void)
   GtkWidget *button = dt_app_button_new("Préréglage…", _open_menu, self);
   *self = button;
   g_object_set_data_full(G_OBJECT(button), "app-self", self, g_free);
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_VIEWMANAGER_VIEW_CHANGED, _started, NULL);
   return button;
 }
 

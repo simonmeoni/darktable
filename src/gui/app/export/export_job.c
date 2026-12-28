@@ -884,7 +884,7 @@ static gboolean _printing(void)
 static struct
 {
   gboolean yes;
-  guint message;
+  guint message, follow;
 } _quit;
 
 static void _quit_anyway(gpointer data)
@@ -898,12 +898,14 @@ gboolean dt_app_export_is_running(void)
   return _runs || _printing();
 }
 
-// what is not finished, a line for each. NULL: nothing. An import is
-// named, but does not ask alone: the photos already copied are safe
+// what is not finished, a line for each. NULL: nothing. Also an import: the next
+// start neither goes on with it nor says it, and the card may be erased
 static char *_unfinished(void)
 {
   const char *changed = dt_app_paste_unfinished();
-  if(!dt_app_export_is_running() && !changed) return NULL;
+  const dt_app_import_state_t import = dt_app_import_state();
+  const gboolean imports = import.phase == DT_APP_IMPORT_RUNNING;
+  if(!dt_app_export_is_running() && !changed && !imports) return NULL;
   GString *text = g_string_new(NULL);
   if(_runs)
   {
@@ -919,13 +921,30 @@ static char *_unfinished(void)
   if(_printing())
     g_string_append(text, _runs ? "\nL’impression non plus" : "L’impression n’est pas finie");
   if(changed) g_string_append_printf(text, "%s%s", text->len ? "\n" : "", changed);
-  if(dt_app_import_state().phase == DT_APP_IMPORT_RUNNING)
-    g_string_append(text, "\nL’import des photos n’est pas fini");
+  if(imports)
+  {
+    g_string_append_printf(text, "%sL’import des photos n’est pas fini", text->len ? "\n" : "");
+    if(import.done < import.total)
+      g_string_append_printf(text, "\n%d photo%s sur %d", import.done, import.done > 1 ? "s" : "",
+                             import.total);
+  }
   return g_string_free(text, FALSE);
+}
+
+// an import does not tell its end here
+static gboolean _follow_import(gpointer data)
+{
+  if(dt_app_import_state().phase == DT_APP_IMPORT_RUNNING && dt_app_message_is_open(_quit.message))
+    return G_SOURCE_CONTINUE;
+  _quit.follow = 0;
+  dt_app_export_question_ends();
+  return G_SOURCE_REMOVE;
 }
 
 static void _ask_to_quit(char *text)
 {
+  if(!_quit.follow && dt_app_import_state().phase == DT_APP_IMPORT_RUNNING)
+    _quit.follow = g_timeout_add(500, _follow_import, NULL);
   dt_app_message_end(_quit.message);
   _quit.message = dt_app_message(text, TRUE, "Quitter quand même", _quit_anyway, NULL);
   g_free(text);
@@ -935,6 +954,8 @@ gboolean dt_app_export_may_quit(void)
 {
   char *text = _quit.yes ? NULL : _unfinished();
   if(!text) return TRUE;
+  // a sheet covers the question. The import goes on without its own
+  if(!g_strcmp0(dt_app_sheet_current(), "importer")) dt_app_sheet_close();
   _ask_to_quit(text);
   return FALSE;
 }

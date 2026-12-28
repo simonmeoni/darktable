@@ -74,9 +74,9 @@ void dt_app_export_photo_size(const dt_imgid_t imgid,
 /** or printing, those that wait too. GUI thread. */
 gboolean dt_app_export_is_running(void);
 
-/** before the app quits: FALSE while photos are exported or printed, or closed
- *  ones are changed (dt_app_paste_unfinished()), and says it with a button to
- *  quit all the same. GUI thread. */
+/** before the app quits: FALSE while photos are exported, printed or imported, or
+ *  closed ones are changed (dt_app_paste_unfinished()), and says it with a button
+ *  to quit all the same. GUI thread. */
 gboolean dt_app_export_may_quit(void);
 
 /** one of them ended: the question says what is left, or goes away once all is
