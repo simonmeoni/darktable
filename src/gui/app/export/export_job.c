@@ -872,6 +872,9 @@ static struct
 static void _quit_anyway(gpointer data)
 {
   _quit.yes = TRUE;
+#ifdef DT_APP_PRINT
+  dt_app_print_stop_all();
+#endif
   gtk_window_close(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
 }
 
