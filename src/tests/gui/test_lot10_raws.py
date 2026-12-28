@@ -18,6 +18,7 @@ versions, rows, histories, differ, contents, settled, copy, open_first, choose_a
 close_messages, back_to = _coller.close_messages, _coller.back_to
 
 APP = {"pictures": 0}
+MORE = 300
 
 
 def started(app):
@@ -161,14 +162,30 @@ def test_annuler_pendant(app, check):
 
 
 def test_quitter(app, check):
-    before = histories(app)
+    # the end of the app waits 5 s for the work: fifty would all be done
+    app.quit()
+    for i in range(MORE):
+        os.link(os.path.join(app.photos, "a_raw.cr2"), os.path.join(app.photos, "c_raw_%03d.cr2" % i))
+    app.start()
+    app.send("sleep 1")
+    # a photo gets its first settings when it is read: that is not the paste
+    open_first(app)
+    copy(app, "exp 0.6")
     choose_all(app)
+    app.key("ctrl+shift+v")
+    check("all of them have settings", pasted(app, 300))
+    settled(app)
+    open_first(app)
+    copy(app, "exp 0.3")
+    before = histories(app)
+    count = choose_all(app)["photos"]
+    check.equal("all are chosen", count, 50 + MORE)
     app.key("ctrl+shift+v")
     started(app)
     check.equal("the app quits", app.quit(), 0)
     now = histories(app)
     n = len(differ(before, now))
-    check("in the middle", 0 < n < 50, n)
+    check("in the middle", 0 < n < count, n)
     whole = rows(app, "select count(*) from images as i where history_end <>"
                  " (select count(*) from history where imgid = i.id)")[0][0]
     check.equal("no photo is half done", whole, 0)
