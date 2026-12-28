@@ -52,6 +52,7 @@ static struct
   dt_imgid_t imgid;
   dt_app_search_kind_t kind;
   dt_app_proposals_t *proposals;
+  GHashTable *others; // imgid -> proposals: of the photos seen since the start
   dt_app_picture_t *picture;
   dt_app_work_t *work;
   gboolean searching;
@@ -134,6 +135,25 @@ static void _forget(void)
   dt_app_picture_free(_v.picture);
   _v.picture = NULL;
   g_array_set_size(_v.waiting, 0);
+}
+
+// the photo goes, what was found and refused on it stays. Not its picture: that
+// one is large, and is read again when a correction needs it
+static void _put_aside(void)
+{
+  if(_v.reviewing) _review_end(FALSE);
+  if(_v.proposals && dt_is_valid_imgid(_v.imgid))
+    g_hash_table_insert(_v.others, GINT_TO_POINTER(_v.imgid), g_steal_pointer(&_v.proposals));
+  _forget();
+}
+
+static void _take_back(void)
+{
+  _v.proposals = g_hash_table_lookup(_v.others, GINT_TO_POINTER(_v.imgid));
+  if(!_v.proposals) return;
+  g_hash_table_steal(_v.others, GINT_TO_POINTER(_v.imgid));
+  _v.kind = _v.proposals->kind;
+  _v.picture = dt_app_picture_empty(_v.kind);
 }
 
 /* ---- the search ---- */
@@ -907,9 +927,10 @@ static void _photo_changed(gpointer instance,
     if(_v.work) dt_app_work_leave(_v.work);
     _v.work = NULL;
     _v.searching = FALSE;
-    _forget();
+    _put_aside();
     _v.imgid = imgid;
     _v.kind = dt_is_valid_imgid(imgid) ? dt_app_search_kind_for(imgid) : DT_APP_SEARCH_SCAN;
+    _take_back();
     if(_v.section) dt_app_choice_set(_v.kinds, _v.kind);
   }
   _soon();
@@ -1116,6 +1137,7 @@ void dt_app_revue_register(void)
   dt_app_series_register();
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_VIEWMANAGER_VIEW_CHANGED, _started, NULL);
   _v.waiting = g_array_new(FALSE, FALSE, sizeof(int));
+  _v.others = g_hash_table_new_full(NULL, NULL, NULL, (GDestroyNotify)dt_app_proposals_free);
   dt_app_retouche_add_section(_build);
   dt_app_command_register(keys, "retouche");
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_ACTIVE_IMAGES_CHANGE, _photo_leaves, NULL);

@@ -232,3 +232,29 @@ def test_another_photo_under_the_sheet(app, check):
     app.capture("planche-quittee")
     check.equal("it is closed with its photo", (state["photo"], app.state()["sheet"]), (2, ""))
     check.equal("nothing is left of it", _sheet(app)["count"], 0)
+
+
+def test_each_photo_keeps_its_own(app, check):
+    _search(app)
+    app.key("n", "BackSpace", "BackSpace", "Return")
+    idle(app)
+    _over(app)
+    numbers = ("found", "all", "shown", "refused", "done", "kind")
+    before = {k: revue(app)[k] for k in numbers}
+    check.equal("two refused", before["refused"], 2)
+    _open(app, 2)
+    check.equal("the other photo has none", revue(app)["found"], 0)
+    _open(app, app.scan)
+    check.equal("the first has its own", {k: revue(app)[k] for k in numbers}, before)
+    app.key("n", "Return")
+    idle(app)
+    check.equal("they can be corrected", revue(app)["done"], before["done"] + 1)
+    app.send("ready")
+    app.key("Escape")
+    left = {k: revue(app)[k] for k in numbers}
+    app.send("show grid")
+    app.send("sleep 0.5")
+    app.send("show photo")
+    settle(app)
+    check.equal("the grid does not forget them", {k: revue(app)[k] for k in numbers}, left)
+    check("one is still refused", left["refused"] >= 1, left)
