@@ -39,6 +39,7 @@
 #include "dtgtk/icon.h"
 #include "gui/draw.h"
 #include "gui/accelerators.h"
+#include "gui/app/app_shell.h"
 #include "gui/gtk.h"
 #include "gui/preferences.h"
 #include "libs/lib.h"
@@ -536,6 +537,10 @@ static void _masks_box_set_visible(dt_iop_gui_blend_data_t *bd, const gboolean v
 // the chain bottom-up refreshes each mode before the next parent reads it
 static void _refresh_request_modes(GtkWidget *from)
 {
+  // the app does not show this panel, and once per module it takes most of the
+  // time to open the first photo. Its advanced mode measures all of it anew
+  if(dt_app_shell_active()) return;
+
   for(GtkWidget *a = from; a; a = gtk_widget_get_parent(a))
   {
     gtk_widget_queue_resize(a);
