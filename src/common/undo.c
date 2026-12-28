@@ -294,11 +294,12 @@ static void _undo_do_undo_redo(dt_undo_t *self,
     // remove duplicates
     for(const GList *img = imgs; img; img = g_list_next(img))
     {
-      // udpate xmp is done via set_change_timestamp
+      // this writes the library only
       dt_image_cache_set_change_timestamp(GPOINTER_TO_INT(img->data));
       while(img->next && img->data == img->next->data)
         imgs = g_list_delete_link(imgs, img->next);
     }
+    dt_image_synch_xmps(imgs);
   }
 
   self->last_image = imgs && !imgs->next ? GPOINTER_TO_INT(imgs->data) : NO_IMGID;
