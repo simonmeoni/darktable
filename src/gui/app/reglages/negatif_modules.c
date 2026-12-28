@@ -269,7 +269,7 @@ static void _set_balance(dt_develop_t *dev,
                          const gboolean anew)
 {
   dt_iop_module_t *white = dt_iop_get_module_by_op_priority(dev->iop, "temperature", 0);
-  if(white && on && anew) _set(dev, white, white->default_params, white->default_enabled);
+  if(white && on) _set(dev, white, white->default_params, white->default_enabled);
   dt_iop_module_t *warmth = _of_part(dev, DT_APP_PART_WARMTH);
   if(!warmth) return;
   static const char *const cones[3] = { "red", "green", "blue" };

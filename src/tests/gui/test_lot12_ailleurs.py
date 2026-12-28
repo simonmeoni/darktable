@@ -173,6 +173,26 @@ def test_settings_from_before(app, check):
           _far(_photo(app, "revenu"), negative))
 
 
+def test_balance_behind_the_eye(app, check):
+    """a temperature given to the negative, the eye closed, does not stay under
+    the positive"""
+    app.key("ctrl+z")
+    before = _card(app)
+    x, y, width, _ = app.where("app-reglages-negatif")
+    app.click(x + width - 23, y + 20)
+    app.move(x - 100, y)
+    check("the eye is closed", _neg(app)["off"])
+    app.send("reglages-set tmp 9000")
+    app.send("ready")
+    app.click(x + width - 23, y + 20)
+    app.move(x - 100, y)
+    check("and open", not _neg(app)["off"])
+    now = _card(app)
+    check("the same positive", max(abs(a - b) for a, b in zip(before, now)) < 1, (before, now))
+    app.click_on("app-negatif-revenir")
+    app.send("ready")
+
+
 def test_crop(app, check):
     """the bare film is looked for in what the crop cuts too"""
     base = None
