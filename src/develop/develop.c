@@ -3512,6 +3512,8 @@ static void _dev_zoom_move(dt_dev_viewport_t *port,
 
   const float old_pts0 = pts[0];
   const float old_pts1 = pts[1];
+  // while an image loads its nodes have no size yet, and ashift.c divides by it
+  const gboolean lost = !dt_isfinite(pts[0]) || !dt_isfinite(pts[1]);
   const float old_zoom_scale = port->zoom_scale;
   const dt_dev_zoom_t old_zoom = port->zoom;
   int old_closeup = port->closeup;
@@ -3519,8 +3521,8 @@ static void _dev_zoom_move(dt_dev_viewport_t *port,
   int procw = 0, proch = 0;
   dt_dev_get_processed_size(port, &procw, &proch);
 
-  float zoom_x = (procw > 0) ? (pts[0] / procw - 0.5f) : 0.0f;
-  float zoom_y = (proch > 0) ? (pts[1] / proch - 0.5f) : 0.0f;
+  float zoom_x = (procw > 0 && !lost) ? (pts[0] / procw - 0.5f) : 0.0f;
+  float zoom_y = (proch > 0 && !lost) ? (pts[1] / proch - 0.5f) : 0.0f;
 
   const float cur_scale = dt_dev_get_zoom_scale(port, port->zoom, 1<<port->closeup, FALSE);
 
@@ -3674,12 +3676,16 @@ static void _dev_zoom_move(dt_dev_viewport_t *port,
   // which appears as a visible mask/image shift after the crop is removed.
   const float moved_threshold = (zoom == DT_ZOOM_MOVE && !x && !y && !fit_center) ? 3.0f : 0.5f;
   const gboolean has_moved = fabsf(pts[0] - old_pts0) + fabsf(pts[1] - old_pts1) > moved_threshold
-    || (zoom == DT_ZOOM_MOVE && (x || y));
+    || (zoom == DT_ZOOM_MOVE && (x || y)) || lost;
   if(has_moved)
   {
     _dev_distort_transform_locked(dev, port->pipe, TRUE, 0.0f, DT_DEV_TRANSFORM_DIR_ALL_GEOMETRY, pts, 1);
-    port->zoom_x = pts[0];
-    port->zoom_y = pts[1];
+    // kept, it would never go: the photo would not be seen any more
+    if(dt_isfinite(pts[0]) && dt_isfinite(pts[1]))
+    {
+      port->zoom_x = pts[0];
+      port->zoom_y = pts[1];
+    }
   }
 
   dt_pthread_mutex_unlock(&dev->history_mutex);
