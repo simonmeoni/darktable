@@ -44,6 +44,7 @@ typedef struct _item_t
   gboolean before;     // since an earlier pass: to compare again
   char *copy;          // in the library
   char *failure;
+  gboolean plain;      // see dt_app_import_state_t
 } _item_t;
 
 static struct
@@ -104,8 +105,10 @@ gboolean dt_app_import_add(const char *path,
                            const char *source,
                            const char *album,
                            const char *style,
-                           dt_app_preset_run_t **run)
+                           dt_app_preset_run_t **run,
+                           gboolean *plain)
 {
+  if(plain) *plain = FALSE;
   // found in the library already: its settings are not to be touched
   const gboolean known = dt_is_valid_imgid(dt_image_get_id_full_path(path));
 
@@ -137,7 +140,7 @@ gboolean dt_app_import_add(const char *path,
     if(dt_tag_new(tag, &id)) dt_tag_attach(id, imgid, FALSE, FALSE);
     g_free(tag);
   }
-  if(style && !known) dt_app_preset_apply(run, style, imgid);
+  if(style && !known && !dt_app_preset_apply(run, style, imgid) && plain) *plain = TRUE;
   dt_image_synch_xmp(imgid);
   return TRUE;
 }
@@ -293,9 +296,10 @@ static gboolean _import_item(_item_t *item,
         return FALSE;
     }
   }
+  gboolean plain = item->plain;
   if(!_is_as_before(item, path)
      && !dt_app_import_add(path, order->copy ? item->path : NULL, order->album, order->style,
-                           &_i.presets))
+                           &_i.presets, &plain))
   {
     _set_failure(item, "impossible à ouvrir");
     return TRUE;
@@ -307,6 +311,8 @@ static gboolean _import_item(_item_t *item,
   g_mutex_lock(&_i.mutex);
   if(!item->done) _i.state.done++;
   item->done = TRUE;
+  _i.state.plain += plain - item->plain;
+  item->plain = plain;
   g_mutex_unlock(&_i.mutex);
   return TRUE;
 }
@@ -711,6 +717,14 @@ char *dt_app_import_detail(void)
     if(((_item_t *)l->data)->failure)
       g_string_append_printf(text, "%s\n", ((_item_t *)l->data)->failure);
   if(_i.unsure) g_string_append(text, _i.unsure->str);
+  for(const GList *l = _i.items; l; l = g_list_next(l))
+  {
+    const _item_t *item = l->data;
+    if(!item->plain) continue;
+    char *name = g_path_get_basename(item->path);
+    g_string_append_printf(text, "%s : illisible, sans le préréglage\n", name);
+    g_free(name);
+  }
   if(_i.state.phase == DT_APP_IMPORT_FINISHED)
     for(int i = 0; _i.order->unread && _i.order->unread[i]; i++)
       g_string_append_printf(text, "%s : illisible\n", _i.order->unread[i]);

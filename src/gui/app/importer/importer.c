@@ -959,18 +959,24 @@ static char *_state_text(const dt_app_import_state_t *state)
                            one ? "a" : "ont", one ? "" : "s",
                            order->card ? " N’efface pas la carte." : "");
   if(state->unsure || state->unread || state->elsewhere) return _doubt_text(state, order);
-  if(!order->copy) return g_strdup("Terminé.");
-  if(!order->card) return g_strdup("Terminé, fichiers vérifiés.");
+  GString *text = g_string_new(order->copy ? "Terminé, fichiers vérifiés." : "Terminé.");
   // which card, now that another one came or went?
-  if(_s.old) return g_strdup("Terminé, fichiers vérifiés.");
-  const int left = order->left_behind + state->others;
-  if(!left)
-    return g_strdup("Terminé, fichiers vérifiés. Tu peux éjecter la carte.");
-  return g_strdup_printf("Terminé, fichiers vérifiés. Tu peux éjecter la carte. "
-                         "%d autre%s fichier%s n’%s que sur elle : ne l’efface pas encore.",
-                         left, left > 1 ? "s" : "",
-                         left > 1 ? "s" : "",
-                         left > 1 ? "sont" : "est");
+  if(order->copy && order->card && !_s.old)
+  {
+    const int left = order->left_behind + state->others;
+    g_string_append(text, " Tu peux éjecter la carte.");
+    if(left)
+      g_string_append_printf(text, " %d autre%s fichier%s n’%s que sur elle : ne l’efface pas encore.",
+                             left, left > 1 ? "s" : "",
+                             left > 1 ? "s" : "",
+                             left > 1 ? "sont" : "est");
+  }
+  if(state->plain)
+    g_string_append_printf(text, "\n%d photo%s arrivée%s sans le préréglage : fichier%s illisible%s.",
+                           state->plain, state->plain > 1 ? "s sont" : " est",
+                           state->plain > 1 ? "s" : "", state->plain > 1 ? "s" : "",
+                           state->plain > 1 ? "s" : "");
+  return g_string_free(text, FALSE);
 }
 
 static gboolean _is_trouble(const dt_app_import_state_t *state)
@@ -1068,7 +1074,7 @@ static void _tell_below(void)
   char *what = _state_text(&state);
   // two messages may be about two cards
   char *text = _message_text(order->card, _s.name, what);
-  _s.said = dt_app_message(text, trouble,
+  _s.said = dt_app_message(text, trouble || state.plain,
                            !finished ? "Ouvrir" : order->paths ? "Voir les photos" : NULL,
                            finished ? _show_photos : _open_sheet, NULL);
   g_free(text);

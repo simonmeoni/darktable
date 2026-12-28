@@ -34,10 +34,10 @@ typedef struct dt_app_preset_run_t dt_app_preset_run_t;
 #define DT_APP_PRESET_OWN "\x1f"
 
 /** applies a style, or a preset of the app, to a photo that no view
- *  shows. *run is made when needed. */
-void dt_app_preset_apply(dt_app_preset_run_t **run,
-                         const char *style,
-                         const dt_imgid_t imgid);
+ *  shows. *run is made when needed. FALSE if the photo cannot be read */
+gboolean dt_app_preset_apply(dt_app_preset_run_t **run,
+                             const char *style,
+                             const dt_imgid_t imgid);
 
 /** the same with settings that are not in a style. put() writes the history of
  *  the photo, or answers FALSE before it has changed anything: that photo is

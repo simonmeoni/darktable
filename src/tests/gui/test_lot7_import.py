@@ -27,6 +27,8 @@ def test_arrival(app, check):
     state = go(app)
     app.capture("fini")
     check.equal("all of them came", state["done"], 4)
+    check("the one without the preset is said", "1 photo est arrivée sans le préréglage" in state["text"]
+          and state["detail"] == "Q3.CR2 : illisible, sans le préréglage", state)
     app.click_on("app-import-go")
     app.send("ready")
     after = settled(app)
