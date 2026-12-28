@@ -25,6 +25,18 @@ def _at(app, u, v):
     return round(x + u * width), round(y + v * height)
 
 
+def _still(app):
+    """waits for the photo to be drawn at its place: a busy machine is late"""
+    app.send("ready")
+    last, same = None, 0
+    for _ in range(50):
+        app.send("sleep 0.2")
+        shown = app.state()["shown"]
+        same, last = same + 1 if shown == last else 0, shown
+        if same == 4:
+            return
+
+
 def _rail(app, name, at):
     x, y, width, height = app.where("app-recadrer-" + name)
     return round(x + 7 + at * (width - 14)), y + height - 10
@@ -186,7 +198,7 @@ def test_mirror(app, check):
     app.send("sleep 0.7")
     app.drag(*_rail(app, "redresser", 0.5), *_rail(app, "redresser", 0.6), steps=8)
     # the photo is drawn elsewhere once it is turned: its corner is read after
-    app.send("sleep 0.7")
+    _still(app)
     app.drag(*_at(app, 0, 0), *_at(app, 0.3, 0.2), steps=8)
     before = _state(app)
     app.send("sleep 0.7")
