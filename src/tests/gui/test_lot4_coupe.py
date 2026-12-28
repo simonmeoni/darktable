@@ -149,17 +149,25 @@ def taken_over(app, check, name, spots):
     def judge(whole):
         if whole:
             resume(app, top)
-            # the .xmp of the first opening may have come just before this one
-            app.send("sleep 1.5")
         now = state(app, name + ".CR2")
         if not whole:
             return now
         beside = os.path.join(top, name + ".CR2.xmp")
-        text = open(beside).read() if os.path.exists(beside) else ""
         if now != whole:
             return "%s\n     instead of %s" % (words(now), words(whole))
-        if "Lumière" not in text or ('operation="retouch"' in text) != spots:
-            return ".xmp of %d without them" % len(text)
+
+        def good():
+            text = open(beside).read() if os.path.exists(beside) else ""
+            return "Lumière" in text and ('operation="retouch"' in text) == spots
+        # darktable may just have written the one of the first opening: it looks
+        # for the next one once a second
+        start = time.time()
+        while not good():
+            if time.time() - start > 5:
+                return "the .xmp stays without them"
+            app.send("sleep 0.1")
+        if time.time() - start > 0.3:
+            print("      the .xmp came %.1f s later" % (time.time() - start))
     sweep(app, check, name, lambda: None, lambda: app.send("prereglages-reprendre " + top),
           lambda: resume(app, top), judge)
 
