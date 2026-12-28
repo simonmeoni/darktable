@@ -818,6 +818,7 @@ static GtkWidget *_rail_new(const gboolean right,
     _tool_t *t = l->data;
     if(t->def.place == DT_APP_GRID_PANEL || _is_right(t) != right) continue;
     t->button = dt_app_icon_button_new(t->def.icon, t->def.tooltip, _rail_clicked, t);
+    dt_app_command_tooltip(t->button, t->def.id);
     gtk_widget_set_halign(t->button, GTK_ALIGN_CENTER);
     dt_gui_add_class(t->button, "app-rail-button");
     gchar *button_name = g_strdup_printf("app-tool-%s", t->def.id);

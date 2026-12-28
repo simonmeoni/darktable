@@ -21,6 +21,7 @@
 #include "control/control.h"
 #include "control/signal.h"
 #include "develop/develop.h"
+#include "gui/app/app_commands.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/reglages/reglages_panel.h"
@@ -424,6 +425,8 @@ static void _follow_reglages(void)
     _s.paste = dt_app_icon_button_new(DT_APP_ICON_PASTE, "Coller les réglages (Cmd Maj V)",
                                       dt_app_paste_clicked, NULL);
     gtk_widget_set_name(_s.paste, "app-reglages-coller");
+    dt_app_command_tooltip(copy, "versions/copier");
+    dt_app_command_tooltip(_s.paste, "versions/coller");
     dt_app_reglages_add_action(copy);
     dt_app_reglages_add_action(_s.paste);
   }

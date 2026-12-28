@@ -19,21 +19,77 @@
 #include "gui/app/app_commands.h"
 #include "gui/app/app_shell.h"
 
-// "Cmd_Z Cmd_Maj_Z": a space between two keys, "_" for a space inside one
-static GtkWidget *_keys_new(const GList *keys)
+static struct
+{
+  GtkWidget *place, *note, *reset;
+  guint fill_id;
+} _s;
+
+static void _fill_later(void);
+
+static void _say(const char *problem)
+{
+  const gboolean waits = dt_app_command_changing() != NULL;
+  gtk_label_set_text(GTK_LABEL(_s.note), problem ? problem
+                     : waits ? "Appuie sur la nouvelle touche. Échap pour garder celle-ci."
+                             : "Clique une touche pour la changer.");
+  GtkStyleContext *style = gtk_widget_get_style_context(_s.note);
+  if(problem) gtk_style_context_add_class(style, "app-attention");
+  else gtk_style_context_remove_class(style, "app-attention");
+}
+
+static void _told(const char *problem)
+{
+  _say(problem);
+  if(!problem) _fill_later();
+}
+
+static void _key_clicked(gpointer id)
+{
+  dt_app_command_change(id, _told);
+  _say(NULL);
+  _fill_later();
+}
+
+static void _reset_clicked(gpointer data)
+{
+  dt_app_command_change_end();
+  dt_app_command_reset();
+  _say(NULL);
+  _fill_later();
+}
+
+static GtkWidget *_key_new(const char *text,
+                           const char *id)
+{
+  if(!id)
+  {
+    GtkWidget *key = gtk_label_new(text);
+    dt_gui_add_class(key, "app-key");
+    return key;
+  }
+  const gboolean waits = !g_strcmp0(id, dt_app_command_changing());
+  GtkWidget *key = dt_app_button_new(waits ? "…" : text, _key_clicked, (gpointer)id);
+  gtk_widget_set_tooltip_text(key, "Changer cette touche");
+  dt_gui_remove_class(key, "app-outlined");
+  dt_gui_add_class(key, "app-key");
+  if(waits) dt_gui_add_class(key, "app-key-waits");
+  gchar *name = g_strdelimit(g_strconcat("app-key-", id, NULL), "/", '-');
+  gtk_widget_set_name(key, name);
+  g_free(name);
+  return key;
+}
+
+static GtkWidget *_keys_new(const dt_app_key_row_t *row)
 {
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-  for(const GList *l = keys; l; l = g_list_next(l))
-  {
-    GtkWidget *key = gtk_label_new(l->data);
-    dt_gui_add_class(key, "app-key");
-    dt_gui_box_add(box, key);
-  }
+  for(const GList *l = row->keys, *id = row->ids; l; l = g_list_next(l), id = g_list_next(id))
+    dt_gui_box_add(box, _key_new(l->data, id->data));
   gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
   return box;
 }
 
-static GtkWidget *_build(void)
+static GtkWidget *_grid_new(void)
 {
   GtkWidget *grid = gtk_grid_new();
   gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
@@ -48,11 +104,56 @@ static GtkWidget *_build(void)
     gtk_widget_set_halign(name, GTK_ALIGN_START);
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     dt_gui_add_class(row, "app-key-row");
-    dt_gui_box_add(row, name, _keys_new(r->keys));
+    dt_gui_box_add(row, name, _keys_new(r));
     gtk_grid_attach(GTK_GRID(grid), row, i % 2, i / 2, 1, 1);
   }
   dt_app_command_rows_free(rows);
   return grid;
+}
+
+// out of the handler of a button that is about to go
+static gboolean _fill(gpointer data)
+{
+  _s.fill_id = 0;
+  GtkWidget *old = gtk_bin_get_child(GTK_BIN(_s.place));
+  if(old) gtk_widget_destroy(old);
+  gtk_container_add(GTK_CONTAINER(_s.place), _grid_new());
+  gtk_widget_show_all(_s.place);
+  gtk_widget_set_visible(_s.reset, dt_app_command_any_changed());
+  return G_SOURCE_REMOVE;
+}
+
+static void _fill_later(void)
+{
+  if(!_s.fill_id) _s.fill_id = g_idle_add(_fill, NULL);
+}
+
+static GtkWidget *_build(void)
+{
+  _s.place = gtk_event_box_new();
+  gtk_event_box_set_visible_window(GTK_EVENT_BOX(_s.place), FALSE);
+  _s.note = dt_app_text_new("", DT_APP_TEXT_MUTED);
+  gtk_widget_set_name(_s.note, "app-keys-note");
+  _s.reset = dt_app_button_new("Remettre les touches d’origine", _reset_clicked, NULL);
+  gtk_widget_set_name(_s.reset, "app-keys-reset");
+  gtk_widget_show_all(_s.reset);
+  gtk_widget_set_no_show_all(_s.reset, TRUE);
+  gtk_widget_set_halign(_s.reset, GTK_ALIGN_START);
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  dt_gui_box_add(box, _s.note, _s.place, _s.reset);
+  _fill(NULL);
+  return box;
+}
+
+static void _opened(gpointer data)
+{
+  _say(NULL);
+  _fill_later();
+}
+
+static void _closed(void)
+{
+  dt_app_command_change_end();
 }
 
 static void _open_darktable(gpointer data)
@@ -90,6 +191,8 @@ void dt_app_raccourcis_register(void)
     .wide = TRUE,
     .build = _build,
     .build_footer = _build_footer,
+    .opened = _opened,
+    .closed = _closed,
   };
   dt_app_register_tool(&tool);
   dt_app_register_sheet(&sheet);

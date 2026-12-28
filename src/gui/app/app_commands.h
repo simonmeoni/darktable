@@ -43,10 +43,34 @@ typedef struct dt_app_key_row_t
 {
   const char *label, *group;
   GList *keys; // char *, "Cmd Z"
+  GList *ids;  // const char *, of the command of each one, NULL: not to change
 } dt_app_key_row_t;
 
 GList *dt_app_command_rows(void);
 void dt_app_command_rows_free(GList *rows);
+
+/** the next key that goes down is the new one of that command. told() is called
+ *  each time: with NULL once it is done or given up (Escape), else with the
+ *  reason why it cannot be that key, and another one is waited for */
+void dt_app_command_change(const char *id,
+                           void (*told)(const char *problem));
+
+/** the command that waits for its key, or NULL */
+const char *dt_app_command_changing(void);
+
+/** no key is waited for any more, told() is not called */
+void dt_app_command_change_end(void);
+
+/** is there a key that was changed? */
+gboolean dt_app_command_any_changed(void);
+
+/** all the keys as they were */
+void dt_app_command_reset(void);
+
+/** the tooltip of widget, "Retouche (T)", follows the key of a command. Nothing
+ *  if there is no such command */
+void dt_app_command_tooltip(GtkWidget *widget,
+                            const char *id);
 
 G_END_DECLS
 

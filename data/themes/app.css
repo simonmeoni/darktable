@@ -557,6 +557,24 @@ popover.app-menu .app-menu-line
   padding: 2px 7px;
 }
 
+#app button.app-key
+{
+  min-height: 0;
+  min-width: 0;
+}
+
+#app button.app-key:hover,
+#app .app-key-waits
+{
+  background-color: #dbdbdb;
+}
+
+#app button.app-key:hover label,
+#app .app-key-waits label
+{
+  color: #151515;
+}
+
 /* ---- messages ---- */
 
 #app .app-message

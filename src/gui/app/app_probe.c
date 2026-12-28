@@ -346,6 +346,14 @@ static void _text(const char *argument, GString *answer)
   if(widget) _add_text(widget, answer);
 }
 
+static void _tooltip(const char *argument, GString *answer)
+{
+  GtkWidget *widget = _widget(argument);
+  gchar *text = widget ? gtk_widget_get_tooltip_text(widget) : NULL;
+  g_string_append(answer, text ? text : "");
+  g_free(text);
+}
+
 static void _log(const char *argument, GString *answer)
 {
   GList *lines = dt_control_log_history_get_entries();
@@ -581,6 +589,7 @@ void dt_app_probe_start(void)
     { "press", _press }, { "where", _where }, { "capture", _capture },
     { "cairo", _cairo }, { "font", _font }, { "text", _text }, { "log", _log }, { "toast", _toast },
     { "progress", _progress }, { "error", _error }, { "quit", _quit },
+    { "tooltip", _tooltip },
   };
   for(int i = 0; i < G_N_ELEMENTS(own); i++) dt_app_probe_connect(own[i].name, own[i].run);
   // once the window is up: idles run only then

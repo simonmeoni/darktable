@@ -43,6 +43,7 @@ static GList *_commands = NULL; // those of the frame first
 /* ---- registry ---- */
 
 static void _read_key(_command_t *c);
+static void _update_tooltips(void);
 
 void dt_app_command_register(const dt_app_key_t *keys,
                              const char *tool)
@@ -55,6 +56,7 @@ void dt_app_command_register(const dt_app_key_t *keys,
     if(k->key) _read_key(c);
     _commands = g_list_append(_commands, c);
   }
+  _update_tooltips();
 }
 
 // a key of a tool is for the time it is open
@@ -106,9 +108,17 @@ void dt_app_command_rows_free(GList *rows)
   {
     dt_app_key_row_t *row = l->data;
     g_list_free_full(row->keys, g_free);
+    g_list_free(row->ids);
     g_free(row);
   }
   g_list_free(rows);
+}
+
+// the digits are the notes themselves, and what has a text of its own is done
+// with the mouse
+static gboolean _can_change(const _command_t *c)
+{
+  return c->def->press && c->def->key && !c->def->shown;
 }
 
 static gint _find_row(gconstpointer row,
@@ -129,6 +139,7 @@ GList *dt_app_command_rows(void)
     GList *found = g_list_find_custom(rows, c->def, _find_row);
     dt_app_key_row_t *row = found ? found->data : g_new0(dt_app_key_row_t, 1);
     row->keys = g_list_append(row->keys, _key_text(c));
+    row->ids = g_list_append(row->ids, (gpointer)(_can_change(c) ? c->def->id : NULL));
     if(found) continue;
     row->label = c->def->label;
     row->group = c->def->group;
@@ -143,9 +154,17 @@ GList *dt_app_command_rows(void)
 
 /* ---- keys ---- */
 
+// a tool may have its own way to do what a key of the frame does: it is not in
+// the list, "retouche/reperes" follows "reperes"
+static gchar *_conf_name(const _command_t *c)
+{
+  const char *slash = c->def->label ? NULL : strchr(c->def->id, '/');
+  return g_strconcat("app/keys/", slash ? slash + 1 : c->def->id, NULL);
+}
+
 static void _read_key(_command_t *c)
 {
-  gchar *conf = g_strdup_printf("app/keys/%s", c->def->id);
+  gchar *conf = _conf_name(c);
   const char *key = dt_conf_key_exists(conf) ? dt_conf_get_string_const(conf) : c->def->key;
   g_free(conf);
 
@@ -247,8 +266,197 @@ static gboolean _press(const _command_t *c)
   return done;
 }
 
+/* ---- changing a key ---- */
+
+static struct
+{
+  const _command_t *command;
+  void (*told)(const char *problem);
+  GList *tooltips; // GtkWidget *
+} _change;
+
+static const _command_t *_by_id(const char *id)
+{
+  for(const GList *l = _commands; l; l = g_list_next(l))
+    if(!g_strcmp0(((_command_t *)l->data)->def->id, id)) return l->data;
+  return NULL;
+}
+
+static void _update_tooltips(void)
+{
+  for(const GList *l = _change.tooltips; l; l = g_list_next(l))
+  {
+    GtkWidget *widget = l->data;
+    const _command_t *c = _by_id(g_object_get_data(G_OBJECT(widget), "app-command"));
+    if(!c) continue;
+    gchar *text = gtk_widget_get_tooltip_text(widget);
+    char *end = text ? strrchr(text, '(') : NULL;
+    if(end)
+    {
+      *end = '\0';
+      gchar *key = _key_text(c), *now = g_strdup_printf("%s(%s)", text, key);
+      gtk_widget_set_tooltip_text(widget, now);
+      g_free(now);
+      g_free(key);
+    }
+    g_free(text);
+  }
+}
+
+static void _tooltip_gone(gpointer data,
+                          GObject *widget)
+{
+  _change.tooltips = g_list_remove(_change.tooltips, widget);
+}
+
+void dt_app_command_tooltip(GtkWidget *widget,
+                            const char *id)
+{
+  g_object_set_data(G_OBJECT(widget), "app-command", (gpointer)id);
+  g_object_weak_ref(G_OBJECT(widget), _tooltip_gone, NULL);
+  _change.tooltips = g_list_prepend(_change.tooltips, widget);
+  _update_tooltips();
+}
+
+static void _read_all(void)
+{
+  for(const GList *l = _commands; l; l = g_list_next(l))
+    if(((_command_t *)l->data)->def->key) _read_key(l->data);
+  _update_tooltips();
+}
+
+// a key of the frame is for all the time: a tool with the same one would hide it
+static const _command_t *_with_key(const _command_t *wanted,
+                                   const _command_t *but)
+{
+  gchar *name = _conf_name(but);
+  const _command_t *found = NULL;
+  for(const GList *l = _commands; l && !found; l = g_list_next(l))
+  {
+    const _command_t *c = l->data;
+    if(c == but || !c->def->press || !c->keyval) continue;
+    if(gdk_keyval_to_lower(c->keyval) != wanted->keyval || c->primary != wanted->primary
+       || c->alt != wanted->alt || c->shift != wanted->shift) continue;
+    const gboolean both_listen = !c->tool || !but->tool || c->def->everywhere
+                                 || but->def->everywhere || !strcmp(c->tool, but->tool);
+    gchar *other = _conf_name(c);
+    if(both_listen && strcmp(name, other)) found = c;
+    g_free(other);
+  }
+  g_free(name);
+  return found;
+}
+
+static void _tell_change(const char *problem)
+{
+  void (*told)(const char *problem) = _change.told;
+  if(!problem) dt_app_command_change_end();
+  if(told) told(problem);
+}
+
+static void _take_key(const GdkEventKey *event)
+{
+  if(event->is_modifier) return;
+  if(event->keyval == GDK_KEY_Escape)
+  {
+    _tell_change(NULL);
+    return;
+  }
+  GdkKeymap *keymap = gdk_keymap_get_for_display(gdk_window_get_display(event->window));
+  const GdkModifierType primary =
+    gdk_keymap_get_modifier_mask(keymap, GDK_MODIFIER_INTENT_PRIMARY_ACCELERATOR);
+  _command_t c = { .primary = (event->state & primary) != 0,
+                   .alt = (event->state & GDK_MOD1_MASK) != 0 };
+  // as _matches() reads it
+  const guint digit = _digit_of(event);
+  c.keyval = digit ? digit : gdk_keyval_to_lower(event->keyval);
+  if(c.keyval == GDK_KEY_KP_Enter) c.keyval = GDK_KEY_Return;
+  c.shift = g_unichar_isalpha(gdk_keyval_to_unicode(c.keyval)) && (event->state & GDK_SHIFT_MASK);
+  if((event->state & GDK_CONTROL_MASK) && primary != GDK_CONTROL_MASK)
+  {
+    _tell_change("La touche Control est gardée par le Mac. Choisis une autre touche.");
+    return;
+  }
+  // of the window and of the brushes, that are in no table
+  const gboolean kept = c.keyval == GDK_KEY_Tab || c.keyval == GDK_KEY_ISO_Left_Tab
+    || c.keyval == GDK_KEY_bracketleft || c.keyval == GDK_KEY_bracketright
+    || (c.primary && c.keyval == GDK_KEY_q);
+  const _command_t *used = _with_key(&c, _change.command);
+  if(kept || used)
+  {
+    const dt_app_key_t none = { 0 };
+    c.def = &none;
+    gchar *key = _key_text(&c);
+    const char *label = used ? used->def->label ? used->def->label : digit ? "Note" : NULL : NULL;
+    gchar *text = label ? g_strdup_printf("« %s » sert déjà à « %s ». Choisis une autre touche.", key, label)
+                        : g_strdup_printf("« %s » sert déjà. Choisis une autre touche.", key);
+    _tell_change(text);
+    g_free(text);
+    g_free(key);
+    return;
+  }
+  gchar *name = gtk_accelerator_name(c.keyval, (c.shift ? GDK_SHIFT_MASK : 0)
+                                               | (c.alt ? GDK_MOD1_MASK : 0));
+  gchar *written = g_strconcat(c.primary ? "<Primary>" : "", name, NULL);
+  gchar *conf = _conf_name(_change.command);
+  dt_conf_set_string(conf, written);
+  g_free(conf);
+  g_free(written);
+  g_free(name);
+  _read_all();
+  _tell_change(NULL);
+}
+
+void dt_app_command_change(const char *id,
+                           void (*told)(const char *problem))
+{
+  _change.command = _by_id(id);
+  _change.told = told;
+}
+
+const char *dt_app_command_changing(void)
+{
+  return _change.command ? _change.command->def->id : NULL;
+}
+
+void dt_app_command_change_end(void)
+{
+  _change.command = NULL;
+  _change.told = NULL;
+}
+
+gboolean dt_app_command_any_changed(void)
+{
+  gboolean any = FALSE;
+  for(const GList *l = _commands; l && !any; l = g_list_next(l))
+  {
+    if(!_can_change(l->data)) continue;
+    gchar *conf = _conf_name(l->data);
+    any = dt_conf_key_exists(conf);
+    g_free(conf);
+  }
+  return any;
+}
+
+void dt_app_command_reset(void)
+{
+  for(const GList *l = _commands; l; l = g_list_next(l))
+  {
+    if(!_can_change(l->data)) continue;
+    gchar *conf = _conf_name(l->data);
+    dt_conf_remove_key(conf);
+    g_free(conf);
+  }
+  _read_all();
+}
+
 gboolean dt_app_command_wait(const GdkEvent *event)
 {
+  if(_change.command)
+  {
+    if(event->type == GDK_KEY_PRESS) _take_key(&event->key);
+    return TRUE;
+  }
   if(!_running) return FALSE;
   _later = g_list_prepend(_later, gdk_event_copy(event));
   return TRUE;

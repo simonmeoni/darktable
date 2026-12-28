@@ -22,6 +22,7 @@
 #include "control/control.h"
 #include "control/jobs.h"
 #include "control/jobs/control_jobs.h"
+#include "gui/app/app_commands.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
 #include "gui/app/importer/importer_scan.h"
@@ -269,6 +270,7 @@ static GtkWidget *_build(void)
   _s.paste = dt_app_button_new("Coller les réglages", dt_app_paste_clicked, NULL);
   gtk_widget_set_name(_s.paste, "app-selection-coller");
   gtk_widget_set_tooltip_text(_s.paste, "Coller les réglages (Cmd Maj V)");
+  dt_app_command_tooltip(_s.paste, "versions/coller");
 
   GtkWidget *find = dt_app_button_new("Retrouver…", _find_clicked, NULL);
   gtk_widget_set_name(find, "app-selection-find");

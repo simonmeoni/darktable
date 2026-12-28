@@ -54,6 +54,7 @@ static GtkWidget *_command_button(const char *icon,
                                   const char *name)
 {
   GtkWidget *button = dt_app_icon_button_new(icon, tooltip, _run, (gpointer)command);
+  dt_app_command_tooltip(button, command);
   gtk_widget_set_name(button, name);
   return button;
 }
@@ -223,6 +224,7 @@ static GtkWidget *_word_button(const char *label,
   dt_gui_remove_class(button, "app-outlined");
   dt_gui_add_class(button, "app-word");
   gtk_widget_set_tooltip_text(button, tooltip);
+  dt_app_command_tooltip(button, "detail");
   gtk_widget_set_name(button, name);
   return button;
 }
@@ -249,8 +251,10 @@ GtkWidget *dt_app_bottom_bar_new(void)
   _b.stars = _stars_new();
   _b.keep = dt_app_icon_button_new(DT_APP_ICON_FLAG_KEEP, "Retenir (P)", _keep_clicked, NULL);
   gtk_widget_set_name(_b.keep, "app-keep");
+  dt_app_command_tooltip(_b.keep, "retenir");
   _b.reject = dt_app_icon_button_new(DT_APP_ICON_FLAG_REJECT, "Rejeter (X)", _reject_clicked, NULL);
   gtk_widget_set_name(_b.reject, "app-reject");
+  dt_app_command_tooltip(_b.reject, "rejeter");
   _b.advance = dt_app_icon_button_new(DT_APP_ICON_NEXT, "Avancer après une note",
                                       _advance_clicked, NULL);
   gtk_widget_set_name(_b.advance, "app-advance");
