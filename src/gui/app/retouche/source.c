@@ -1594,7 +1594,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   {
     // the brush is hardly larger than the dust, or smaller: what the dust needs
     const float more =
-      f.blobs[0].most + 1.25f * margin + MAX(0.0f, f.blobs[0].reach - 1.1f * *radius);
+      f.blobs[0].most + 1.15f * margin + MAX(0.0f, f.blobs[0].reach - 1.1f * *radius);
     for(int b = 0; b < f.count; b++)
       if(b && f.blobs[b].side == _IN) f.blobs[b].side = _OUT;
     _measure(&f, points, 1);

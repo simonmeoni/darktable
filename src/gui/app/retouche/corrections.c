@@ -81,6 +81,7 @@ static const char *const _names[] = { "effacer", "corriger", "cloner" };
 
 typedef struct _memory_t
 {
+  gboolean by_hand;
   // the sources the app chose, from its first point. A source is told by its
   // place: after an undo it may again be one chosen by hand
   int chosen;
@@ -147,6 +148,7 @@ static void _remember(const dt_app_correction_t *c)
     const float values[] = { c->radius, c->soft, c->asked_radius, c->asked_soft };
     memcpy(of->area[area], values, sizeof(values));
   }
+  if(c->by_hand) of->by_hand = TRUE;
   if(!c->auto_source) return;
   _memory_t *m = _remembered(c->id);
   int i = _by_app(m, c);
@@ -352,6 +354,7 @@ static dt_app_correction_t *_read(const _found_t *f)
                    && g_str_has_prefix(form->name, _names[c->tool == DT_APP_ERASE ? DT_APP_ERASE : DT_APP_HEAL]));
   const int chosen = _by_app(m, c);
   c->auto_source = chosen >= 0;
+  c->by_hand = chosen < 0 && m->by_hand;
   c->doubt = chosen >= 0 && m->by_app[chosen].doubt;
   const int area = _fitted(m, c);
   c->asked_radius = area < 0 ? c->radius : m->area[area][2];
@@ -1288,7 +1291,8 @@ static void _fit_around(void)
       dt_app_correction_free(fitted);
       continue;
     }
-    if(c->auto_source || (dt_app_correction_on_its_source(fitted) && !dt_app_correction_on_its_source(c)))
+    if(c->auto_source
+       || (!c->by_hand && dt_app_correction_on_its_source(fitted) && !dt_app_correction_on_its_source(c)))
       _choose(fitted, NULL, screen, list, NULL, 0);
     dt_app_correction_change(fitted);
     before = g_list_append(before, c);

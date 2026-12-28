@@ -81,6 +81,10 @@ typedef struct dt_app_correction_t
   /** the source was chosen by the app, not by hand. When adding: TRUE looks
    *  for one, FALSE takes source as given. */
   gboolean auto_source;
+
+  /** the source was placed by hand since the app was started: it stays there,
+   *  whatever becomes of the area */
+  gboolean by_hand;
   /** and nothing good was found: "À vérifier". Known until another photo is
    *  opened. */
   gboolean doubt;

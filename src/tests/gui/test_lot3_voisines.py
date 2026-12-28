@@ -427,6 +427,8 @@ def test_two_after_a_restart(app, check):
     for what in ("move", "remove", "larger"):
         for g in (GROUPS[0], GROUPS[4]):
             _clear(app)
+            # the brush of the start
+            _again(app)
             _click(app, g[0])
             _click(app, g[1])
             both = _made(app)

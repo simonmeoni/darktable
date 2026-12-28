@@ -199,7 +199,7 @@ static void _finish(void)
   // a larger one may now cover its own source. Which ones were chosen here is not
   // known in another session
   const dt_app_correction_t *was = _find(c->id);
-  const gboolean on_it = was && dt_app_correction_on_its_source(c) && !dt_app_correction_on_its_source(was);
+  const gboolean on_it = was && !c->by_hand && dt_app_correction_on_its_source(c) && !dt_app_correction_on_its_source(was);
   if(_r.grown && (c->auto_source || on_it) && c->tool != DT_APP_OTHER)
   {
     dt_app_correction_find_source(c, NULL);
@@ -778,6 +778,7 @@ static gboolean _moved(const dt_app_pointer_t *p)
     {
       for(int k = 0; k < 2; k++) c->source[k] = _r.start[2 + k] + d[k];
       c->auto_source = c->doubt = FALSE;
+      c->by_hand = TRUE;
     }
     _changed();
   }
