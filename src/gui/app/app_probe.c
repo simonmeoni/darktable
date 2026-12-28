@@ -25,6 +25,7 @@
 #include "develop/develop.h"
 #include "develop/masks.h"
 #include "dtgtk/thumbtable.h"
+#include "gui/app/versions/versions_compare.h"
 #include "gui/gtk.h"
 
 #include <errno.h>
@@ -273,6 +274,9 @@ static void _state(const char *argument, GString *answer)
      photo && dev->form_visible && dev->form_visible->points ? "true" : "false",
      photo && dev->gui_module ? dev->gui_module->op : "", photo ? dev->history_end : 0);
   g_list_free(photos);
+  g_string_append_printf(answer, "\"compare\":\"%s\",", dt_app_comparing() ? "original"
+                         : !dt_app_compares_without_retouch() ? ""
+                         : dt_app_versions_compare_ready() ? "retouche" : "calcul");
   g_string_append(answer, "\"zoom\":[");
   dt_app_probe_number(answer, photo ? dev->full.zoom_x : 0.0f);
   g_string_append_c(answer, ',');

@@ -22,6 +22,7 @@
 #include "control/control.h"
 #include "develop/develop.h"
 #include "develop/masks.h"
+#include "gui/app/versions/versions_compare.h"
 #include "gui/gtk.h"
 #include "libs/lib.h"
 
@@ -383,7 +384,7 @@ static gboolean _redo(void)
   return TRUE;
 }
 
-static gboolean _before_after(void)
+static gboolean _original(void)
 {
   dt_lib_module_t *snapshots = darktable.lib->proxy.snapshots.module;
   if(!dt_app_in_darkroom() || !snapshots) return FALSE;
@@ -391,6 +392,15 @@ static gboolean _before_after(void)
   // against the photo before any change; the same call again ends it
   darktable.lib->proxy.snapshots.compare_history(snapshots, 0);
   dt_app_refresh();
+  return TRUE;
+}
+
+static gboolean _before_after(void)
+{
+  if(!dt_app_in_darkroom()) return FALSE;
+  const gboolean plain = dt_app_compares_without_retouch();
+  if(!plain && (dt_app_comparing() || !dt_app_bars_compare_plain())) return _original();
+  dt_app_compare_without_retouch();
   return TRUE;
 }
 

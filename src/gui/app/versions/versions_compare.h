@@ -29,13 +29,19 @@ G_BEGIN_DECLS
 void dt_app_versions_compare(const dt_imgid_t version,
                              const char *name);
 
+/** the photo beside itself without the retouch. Again: ends it */
+void dt_app_compare_without_retouch(void);
+
+/** of the above */
+gboolean dt_app_compares_without_retouch(void);
+
 /** FALSE: it was not on */
 gboolean dt_app_versions_compare_end(void);
 
 /** the version shown, NO_IMGID when none is */
 dt_imgid_t dt_app_versions_compared(void);
 
-/** the version is on screen, not only asked for */
+/** the version, or the photo without the retouch, is on screen, not only asked for */
 gboolean dt_app_versions_compare_ready(void);
 
 G_END_DECLS
