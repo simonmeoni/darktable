@@ -899,6 +899,7 @@ void dt_app_shell_init(void)
 {
   if(dt_gimpmode()) return;
 
+  dt_app_backup_library();
   _s.window = dt_ui_main_window(darktable.gui->ui);
   _s.film = !dt_conf_key_exists("app/film_strip") || dt_conf_get_bool("app/film_strip");
   _s.shown_photo = NO_IMGID;

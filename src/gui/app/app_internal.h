@@ -69,6 +69,10 @@ gboolean dt_app_sheet_tab(const gboolean backwards);
  *  the focus: gives it back to the sheet. Nothing when none is open */
 void dt_app_sheet_keep_focus(void);
 
+/** app_backup.c: a copy of the library, the first time a version of the app opens
+ *  it. The window is not there yet */
+void dt_app_backup_library(void);
+
 /** app_photo.c */
 void dt_app_photo_init(void);
 gboolean dt_app_in_darkroom(void);
