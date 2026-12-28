@@ -198,7 +198,9 @@ void dt_control_sidecar_synch_start()
   {
     return;
   }
-  dt_control_add_job(DT_JOB_QUEUE_SYSTEM_FG, job);
+  // not DT_JOB_QUEUE_SYSTEM_FG: it drops its oldest jobs when it is full, and
+  // no sidecar would be written before the end
+  dt_control_add_job(DT_JOB_QUEUE_USER_FG, job);
   background_running = TRUE;
 }
 
