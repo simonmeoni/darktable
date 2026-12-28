@@ -142,7 +142,8 @@ gboolean dt_app_negative_decode(const dt_app_negative_params_t *p, dt_app_negati
   {
     // floats do not hold the steps of the sliders exactly
     v[k] = _clamp(round(v[k] * 100.0) / 100.0, -_slider_max(k), _slider_max(k));
-    if(!isfinite(v[k])) v[k] = 0.0;
+    // and no -0
+    v[k] = isfinite(v[k]) && v[k] != 0.0 ? v[k] : 0.0;
   }
   const float muted = p->Dmin[3] - 1.0f;
   if(muted > 0.0f && muted < 16.0f && muted == floorf(muted)) n->muted = (int)muted;
@@ -203,6 +204,19 @@ gboolean dt_app_negative_gray(const dt_app_negative_t *n,
   *temperature = _clamp(round(100.0 * t), -100.0, 100.0);
   *tint = _clamp(round(100.0 * i), -100.0, 100.0);
   return TRUE;
+}
+
+gboolean dt_app_negative_same_film(const float a[3], const float b[3])
+{
+  float step[3], mean = 0.0f;
+  for(int c = 0; c < 3; c++)
+  {
+    step[c] = log10f(MAX(a[c], 1e-6f) / MAX(b[c], 1e-6f));
+    mean += step[c] / 3.0f;
+  }
+  for(int c = 0; c < 3; c++)
+    if(fabsf(step[c] - mean) > 0.04f) return FALSE;
+  return fabsf(mean) > 0.02f;
 }
 
 /* ---- looking at the scan ------------------------------------------------- */
@@ -464,47 +478,6 @@ static float _spread(const float v[3])
   return MAX(v[0], MAX(v[1], v[2])) - MIN(v[0], MIN(v[1], v[2]));
 }
 
-/* the light of the scanner seen beside the film or through its holes: it is
-   burnt, or it lacks the orange of the film, or there is another plateau, the
-   film, below it */
-static gboolean _is_light(const float v[3], const float picture[3], const float *next)
-{
-  float above[3];
-  for(int c = 0; c < 3; c++) above[c] = v[c] - picture[c];
-  const float least = MIN(above[0], MIN(above[1], above[2]));
-  const float most = MAX(above[0], MAX(above[1], above[2]));
-  if(above[2] - above[0] > 0.15f && most > 0.12f) return TRUE;
-  if(MIN(v[0], MIN(v[1], v[2])) > -0.0132f && least > 0.05f) return TRUE;
-  if(!next) return FALSE;
-  float step = FLT_MAX;
-  for(int c = 0; c < 3; c++) step = MIN(step, v[c] - next[c]);
-  // a clear film stops a third of the light, the deepest shadow almost none
-  if(_spread(v) < 0.06f && step > 0.15f) return TRUE;
-  return step > 0.05f && (v[2] - next[2]) - (v[0] - next[0]) > 0.1f;
-}
-
-// the light is left out, with the pixels its border bleeds on
-static void _leave_light_out(_scan_t *s, const float light[3], const float film[3])
-{
-  const size_t n = (size_t)s->w * s->h;
-  guint8 *lit = g_malloc0(n);
-  for(size_t k = 0; k < n; k++)
-  {
-    lit[k] = 1;
-    for(int c = 0; c < 3; c++)
-      if(s->d[3 * k + c] <= 0.5f * (light[c] + film[c])) lit[k] = 0;
-  }
-  for(size_t k = 0; k < n; k++)
-    if(lit[k])
-      for(int j = -1; j <= 1; j++)
-        for(int i = -1; i <= 1; i++)
-        {
-          const int x = (int)(k % s->w) + i, y = (int)(k / s->w) + j;
-          if(x >= 0 && y >= 0 && x < s->w && y < s->h) s->outside[(size_t)y * s->w + x] = 1;
-        }
-  g_free(lit);
-}
-
 // on how many sides of the scan the bare film runs along the border
 static int _sides(const _scan_t *s, const float base[3])
 {
@@ -531,6 +504,51 @@ static int _sides(const _scan_t *s, const float base[3])
     sides += found;
   }
   return sides;
+}
+
+/* the light of the scanner seen beside the film or through its holes: it is
+   burnt, or it lacks the orange of the film, or there is another plateau, the
+   film, below it */
+static gboolean _is_light(const _scan_t *s,
+                          const float v[3],
+                          const float picture[3],
+                          const float *next)
+{
+  float above[3];
+  for(int c = 0; c < 3; c++) above[c] = v[c] - picture[c];
+  const float least = MIN(above[0], MIN(above[1], above[2]));
+  const float most = MAX(above[0], MAX(above[1], above[2]));
+  if(above[2] - above[0] > 0.15f && most > 0.12f) return TRUE;
+  if(MIN(v[0], MIN(v[1], v[2])) > -0.0132f && least > 0.05f) return TRUE;
+  if(!next) return FALSE;
+  float step = FLT_MAX;
+  for(int c = 0; c < 3; c++) step = MIN(step, v[c] - next[c]);
+  // a clear film stops a third of the light, the deepest shadow almost none; and
+  // the film goes as far around the picture as the light does, a gray sky not
+  if(_spread(v) < 0.06f && step > 0.15f) return _sides(s, next) >= _sides(s, v);
+  return step > 0.05f && (v[2] - next[2]) - (v[0] - next[0]) > 0.1f;
+}
+
+// the light is left out, with the pixels its border bleeds on
+static void _leave_light_out(_scan_t *s, const float light[3], const float film[3])
+{
+  const size_t n = (size_t)s->w * s->h;
+  guint8 *lit = g_malloc0(n);
+  for(size_t k = 0; k < n; k++)
+  {
+    lit[k] = 1;
+    for(int c = 0; c < 3; c++)
+      if(s->d[3 * k + c] <= 0.5f * (light[c] + film[c])) lit[k] = 0;
+  }
+  for(size_t k = 0; k < n; k++)
+    if(lit[k])
+      for(int j = -1; j <= 1; j++)
+        for(int i = -1; i <= 1; i++)
+        {
+          const int x = (int)(k % s->w) + i, y = (int)(k / s->w) + j;
+          if(x >= 0 && y >= 0 && x < s->w && y < s->h) s->outside[(size_t)y * s->w + x] = 1;
+        }
+  g_free(lit);
 }
 
 /* silver has one density for all channels, up to a factor: whatever the tint
@@ -649,7 +667,7 @@ dt_app_negative_doubt_t dt_app_negative_analyse(const float *rgb,
   const int count = _find_plateaus(&s, picture[0], plateau);
   int first = 0;
   while(first < count
-        && _is_light(plateau[first], picture[0], first + 1 < count ? plateau[first + 1] : NULL))
+        && _is_light(&s, plateau[first], picture[0], first + 1 < count ? plateau[first + 1] : NULL))
     first++;
   gboolean found = first < count;
   if(first) _leave_light_out(&s, plateau[0], found ? plateau[first] : picture[0]);

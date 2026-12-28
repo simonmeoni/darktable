@@ -38,6 +38,7 @@ static struct
   gboolean editing;
   gboolean recorded;
   gboolean preview_held;
+  gboolean negative; // the same for the conversion of a negative
   guint32 written; // parts whose controls in darktable are to be updated
 } _m;
 
@@ -159,6 +160,7 @@ static dt_iop_module_t *_make(const dt_app_part_t part)
   _put_in_order(module, base, part);
 
   g_strlcpy(module->multi_name, info->name, sizeof(module->multi_name));
+  dt_app_negative_order(dev);
   // or darktable would replace the name by the one of a preset
   module->multi_name_hand_edited = TRUE;
 
@@ -226,6 +228,7 @@ static void _read_camera(dt_app_camera_t *camera)
   if(dev->chroma.as_shot[0] > 0.0 && dev->chroma.as_shot[1] > 0.0 && dev->chroma.as_shot[2] > 0.0)
     for(int c = 0; c < 3; c++) shot[c] = dev->chroma.as_shot[c];
   dt_app_camera_init(camera, known ? (const double (*)[3])xyz_to_cam : NULL, shot);
+  dt_app_negative_camera(dev, camera);
 }
 
 /* ---- read ---- */
@@ -311,7 +314,8 @@ static gboolean _done_elsewhere(const dt_app_part_t part,
 {
   const dt_app_part_info_t *info = dt_app_part_info(part);
   if(part == DT_APP_PART_WHITE_BALANCE && _balanced_by_hand()) return TRUE;
-  if(!info->name) return FALSE;
+  // the color calibration of darktable does more than this one: see above
+  if(!info->name || part == DT_APP_PART_WARMTH) return FALSE;
   if(part == DT_APP_PART_CONTRAST && _tone_mapped_by_hand()) return TRUE;
   dt_app_settings_t neutral;
   dt_app_settings_neutral(&neutral, camera);
@@ -395,6 +399,7 @@ gboolean dt_app_photo_settings_read(dt_app_photo_settings_t *p)
   p->imgid = darktable.develop->image_storage.id;
   _read_camera(&p->camera);
   dt_app_settings_neutral(&p->s, &p->camera);
+  dt_app_negative_read(darktable.develop, &p->negative);
 
   gboolean on[DT_APP_GROUPS] = { FALSE }, off_part[DT_APP_PARTS] = { FALSE };
   for(int part = 0; part < DT_APP_PARTS; part++)
@@ -414,7 +419,7 @@ gboolean dt_app_photo_settings_read(dt_app_photo_settings_t *p)
     if(!dt_app_part_from_params(part, module->so, module->params, &p->camera, &p->s))
       p->elsewhere[part] = TRUE;
     double kept[3];
-    if(part == DT_APP_PART_COLOR && _kept_balance(module, kept))
+    if(part == DT_APP_PART_COLOR && !p->camera.positive && _kept_balance(module, kept))
     {
       dt_app_wb_sliders(&p->camera, kept, &p->s.v[DT_APP_SET_TEMPERATURE],
                         &p->s.v[DT_APP_SET_TINT]);
@@ -443,6 +448,8 @@ gboolean dt_app_photo_settings_read(dt_app_photo_settings_t *p)
     else
       p->off[group] = TRUE;
   }
+  // they show on the same two sliders
+  if(p->elsewhere[DT_APP_PART_WARMTH]) p->elsewhere[DT_APP_PART_WHITE_BALANCE] = TRUE;
   return TRUE;
 }
 
@@ -527,15 +534,33 @@ static gboolean _write_part(const dt_app_photo_settings_t *p,
   return changed;
 }
 
+static gboolean _write_negative(const dt_app_photo_settings_t *p)
+{
+  dt_develop_t *dev = darktable.develop;
+  if(!dt_app_negative_differs(dev, &p->negative)) return FALSE;
+  _record();
+  dt_app_negative_write(dev, &p->negative);
+  _m.negative = TRUE;
+  return TRUE;
+}
+
 gboolean dt_app_photo_settings_write(const dt_app_photo_settings_t *p,
-                                     const guint32 parts)
+                                     guint32 parts)
 {
   if(!dt_app_in_darkroom() || p->imgid != darktable.develop->image_storage.id) return FALSE;
   const gboolean alone = !_m.editing;
   if(alone) dt_app_edit_begin();
-  gboolean changed = FALSE;
+  gboolean changed = parts & DT_APP_NEGATIVE_BIT && _write_negative(p);
+  if(parts & DT_APP_PART_BIT(DT_APP_PART_WHITE_BALANCE))
+    parts |= DT_APP_PART_BIT(DT_APP_PART_WARMTH);
   for(int part = 0; part < DT_APP_PARTS; part++)
     if(parts & DT_APP_PART_BIT(part)) changed |= _write_part(p, part);
+  // the photo was converted in darktable: ours were made before that
+  if(changed && !dt_app_negative_in_order(darktable.develop))
+  {
+    _record();
+    dt_app_negative_order(darktable.develop);
+  }
   if(alone) dt_app_edit_end();
   return changed;
 }
@@ -546,6 +571,7 @@ void dt_app_edit_begin(void)
   _m.editing = TRUE;
   _m.recorded = FALSE;
   _m.written = 0;
+  _m.negative = FALSE;
 }
 
 void dt_app_edit_end(void)
@@ -558,6 +584,8 @@ void dt_app_edit_end(void)
       _m.written & DT_APP_PART_BIT(part) ? dt_app_part_module(part) : NULL;
     if(module) dt_iop_gui_update(module);
   }
+  dt_iop_module_t *converter = _m.negative ? dt_app_module("negadoctor") : NULL;
+  if(converter) dt_iop_gui_update(converter);
   _m.editing = FALSE;
   if(_m.recorded) dt_dev_undo_end_record(darktable.develop);
 }

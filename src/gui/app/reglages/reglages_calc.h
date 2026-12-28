@@ -173,6 +173,7 @@ typedef struct dt_app_camera_t
   // worked out by dt_app_camera_init()
   double cam_to_xyz[3][3];
   gboolean raw;
+  gboolean positive;   // see dt_app_camera_positive()
   double tint_stops;   // at the end of the slider
   double kelvin, tint; // of as_shot
   double shown;        // the same in the steps and in the limits of the slider
@@ -182,6 +183,11 @@ typedef struct dt_app_camera_t
 void dt_app_camera_init(dt_app_camera_t *camera,
                         const double (*xyz_to_cam)[3],
                         const double as_shot[3]);
+
+/** for a negative that is turned into a positive: the colors of the sensor say
+ *  nothing of the light any more, and temperature and tint go to a part that
+ *  works on the positive, DT_APP_PART_WARMTH */
+void dt_app_camera_positive(dt_app_camera_t *camera);
 
 /** the settings of an untouched photo; lens and fringes off */
 void dt_app_settings_neutral(dt_app_settings_t *s,
@@ -209,6 +215,7 @@ typedef enum dt_app_part_t
   DT_APP_PART_CURVE,
   DT_APP_PART_CURVES_RGB,
   DT_APP_PART_WHITE_BALANCE,
+  DT_APP_PART_WARMTH, // the same two sliders, see dt_app_camera_positive()
   DT_APP_PART_COLOR,
   DT_APP_PART_MIXER,
   DT_APP_PART_GRADING,
@@ -234,7 +241,8 @@ typedef struct dt_app_part_info_t
 
 const dt_app_part_info_t *dt_app_part_info(const dt_app_part_t part);
 
-/** the part a setting goes to */
+/** the part a setting goes to. Temperature and tint: the white balance; write
+ *  the warmth with it, only one of them does something */
 dt_app_part_t dt_app_setting_part(const dt_app_setting_t setting);
 
 dt_app_part_t dt_app_curve_part(const dt_app_channel_t channel);
@@ -288,6 +296,11 @@ void dt_app_wb_sliders(const dt_app_camera_t *camera,
  *  too dark or burnt to tell */
 gboolean dt_app_wb_from_gray(const double rgb[3],
                              double multipliers[3]);
+
+/** the same for a positive: XYZ is what that place looks like, for the white of
+ *  a D50 light */
+gboolean dt_app_warmth_from_gray(const double XYZ[3],
+                                 double multipliers[3]);
 
 /* ---- Auto ---- */
 

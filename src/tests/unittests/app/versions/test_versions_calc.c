@@ -226,6 +226,7 @@ static void _test_labels(void **state)
   SAYS(m.retouch = 3; m.spots = 1, "Tache corrigée");
   SAYS(m.retouch = 3, "Correction modifiée");
   SAYS(m.others = 3, "Réglé dans darktable");
+  SAYS(m.negative = 3; m.others = 3; m.s.v[DT_APP_SET_TINT] = 7.0, "Négatif");
   // not a thing in it that the app can name
   SAYS(, "Réglé dans darktable");
 #undef SAYS

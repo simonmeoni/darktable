@@ -203,6 +203,14 @@ static void _end(void)
 
 /* ---- write ---- */
 
+// temperature and tint are in two parts, by turns
+static guint32 _parts_of(const dt_app_translation_t *t)
+{
+  const guint32 parts = dt_app_translation_parts(t);
+  return parts & DT_APP_PART_BIT(DT_APP_PART_WHITE_BALANCE)
+    ? parts | DT_APP_PART_BIT(DT_APP_PART_WARMTH) : parts;
+}
+
 static _before_t *_save(const guint32 parts)
 {
   _before_t *before = g_new0(_before_t, 1);
@@ -271,7 +279,7 @@ static void _write(const _applied_t *applied,
   dt_app_photo_settings_t p;
   if(!dt_app_photo_settings_read(&p)) return;
   const dt_app_translation_t *t = applied->preset->t;
-  guint32 parts = dt_app_translation_parts(t);
+  guint32 parts = _parts_of(t);
   // at 0 the modules are put back as they were, those of a section that the
   // preset had to show again too
   guint32 back = 0;
@@ -328,7 +336,7 @@ gboolean dt_app_photo_preset_apply(dt_app_preset_t *preset)
     _write(old, 0.0);
     dt_app_photo_settings_read(&p);
   }
-  guint32 parts = dt_app_translation_parts(preset->t);
+  guint32 parts = _parts_of(preset->t);
   for(int g = 0; g < DT_APP_GROUPS; g++)
   {
     const guint32 all = dt_app_group_parts(g);

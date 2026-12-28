@@ -25,6 +25,8 @@
 #include "gui/accelerators.h"
 #include "gui/app/app_module.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/masques/masques.h"
+#include "gui/app/reglages/negatif_modules.h"
 #include "gui/app/reglages/reglages_modules.h"
 
 #include <math.h>
@@ -32,7 +34,7 @@
 
 #define ZONE "masque de l'app"     // name of the group that has the zone
 #define SKIN "peau de l'app"        // the same for the skin
-#define PREFIX "Masque · "         // name of the instances, for darktable's panel
+#define PREFIX DT_APP_MASK_PREFIX   // name of the instances, for darktable's panel
 
 typedef enum _part_t
 {
@@ -431,6 +433,7 @@ static dt_iop_module_t *_make(dt_develop_t *dev,
   if(!module) return NULL;
   dt_ioppr_move_iop_after(dev, module, last);
   _set_name(module, name, part);
+  dt_app_negative_order(dev);
 
   dt_iop_gui_init(module);
   dt_iop_gui_set_expander(module);

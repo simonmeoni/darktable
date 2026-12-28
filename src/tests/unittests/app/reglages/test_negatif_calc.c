@@ -63,6 +63,7 @@ typedef struct _scan_t
   gboolean rebate; // bare film around the picture
   gboolean dust;
   gboolean gray;
+  gboolean sky;    // even, as far as the border
 } _scan_t;
 
 static float *_negative(const _scan_t *s)
@@ -77,6 +78,7 @@ static float *_negative(const _scan_t *s)
       const int rebate = holder + (s->rebate ? REBATE : 0);
       double p[3];
       _scene(x, y, s->gray, p);
+      if(s->sky && y < H / 2) p[0] = p[1] = p[2] = 0.3;
       for(int c = 0; c < 3; c++)
       {
         const double grain = 1.0 + 0.004 * (rand() / (double)RAND_MAX - 0.5);
@@ -126,6 +128,23 @@ static void _test_base(void **state)
         assert_int_equal(film.color, color);
         for(int c = 0; c < 3; c++) assert_float_equal(film.base[c] / s.base[c], 1.0, 0.04);
       }
+}
+
+// an even sky is not the film, nor its bare edge the light of the scanner
+static void _test_even_sky(void **state)
+{
+  for(int color = 0; color < 2; color++)
+  {
+    const _scan_t s = { .base = color ? _orange : _clear,
+                        .gamma = color ? _color_gamma : _gray_gamma,
+                        .holder = 0.0005f,
+                        .rebate = TRUE,
+                        .gray = !color,
+                        .sky = TRUE };
+    dt_app_negative_film_t film;
+    assert_int_equal(_look(&s, NULL, &film), DT_APP_NEGATIVE_SURE);
+    for(int c = 0; c < 3; c++) assert_float_equal(film.base[c] / s.base[c], 1.0, 0.04);
+  }
 }
 
 // without any bare film the brightest of the picture is close to the base
@@ -366,6 +385,7 @@ int main(int argc, char *argv[])
   const struct CMUnitTest tests[] = {
     cmocka_unit_test(_test_base),
     cmocka_unit_test(_test_base_guessed),
+    cmocka_unit_test(_test_even_sky),
     cmocka_unit_test(_test_positive_comes_back),
     cmocka_unit_test(_test_tinted_gray_film),
     cmocka_unit_test(_test_ask),

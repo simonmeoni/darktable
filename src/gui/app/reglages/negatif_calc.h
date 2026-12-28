@@ -101,6 +101,9 @@ dt_app_negative_doubt_t dt_app_negative_analyse(const float *rgb,
                                                 const dt_app_negative_ask_t *ask,
                                                 dt_app_negative_film_t *film);
 
+/** the same bare film scanned lighter or darker, enough to matter */
+gboolean dt_app_negative_same_film(const float a[3], const float b[3]);
+
 void dt_app_negative_encode(const dt_app_negative_t *n, dt_app_negative_params_t *p);
 
 /* FALSE when the parameters say something the sliders can not: they were set

@@ -31,7 +31,8 @@ typedef struct dt_app_copied_t
 {
   dt_app_settings_t s;
   dt_app_camera_t camera;
-  guint32 parts; // DT_APP_PART_BIT() of those to put
+  guint32 parts; // DT_APP_PART_BIT() of those to put, and DT_APP_NEGATIVE_BIT
+  dt_app_negative_state_t negative;
 } dt_app_copied_t;
 
 /** as dt_app_photo_settings_read(), but elsewhere is only what our own modules

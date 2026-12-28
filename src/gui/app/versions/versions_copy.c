@@ -33,6 +33,8 @@ static struct
   guint32 masked;
   GtkWidget *checks[DT_APP_GROUPS], *skipped, *copy;
   gboolean chosen[DT_APP_GROUPS];
+  GtkWidget *negative_check;
+  gboolean negative;
   guint reading;    // the message, 0 when no photo is being read
   // what was copied
   dt_app_copied_t copied;
@@ -59,7 +61,7 @@ static guint32 _group_parts(const dt_app_group_t group)
 
 static void _follow(void)
 {
-  gboolean any = FALSE;
+  gboolean any = _c.negative;
   for(int g = 0; g < DT_APP_GROUPS; g++) any |= _c.chosen[g];
   gtk_widget_set_sensitive(_c.copy, any);
 }
@@ -68,6 +70,13 @@ static void _toggled(const int index,
                      gpointer data)
 {
   _c.chosen[GPOINTER_TO_INT(data)] = index;
+  _follow();
+}
+
+static void _toggled_negative(const int index,
+                              gpointer data)
+{
+  _c.negative = index;
   _follow();
 }
 
@@ -80,6 +89,10 @@ static GtkWidget *_build(void)
   // the sheet is as high as its text would be on the narrowest line
   gtk_label_set_width_chars(GTK_LABEL(never), 52);
   dt_gui_box_add(pad, never);
+  _c.negative_check = dt_app_check_new("Négatif", FALSE, _toggled_negative, NULL);
+  gtk_widget_set_name(_c.negative_check, "app-copier-negatif");
+  gtk_widget_set_no_show_all(_c.negative_check, TRUE);
+  dt_gui_box_add(pad, _c.negative_check);
   for(int g = 0; g < DT_APP_GROUPS; g++)
   {
     _c.checks[g] = dt_app_check_new(dt_app_copy_group_title(g), FALSE, _toggled,
@@ -109,6 +122,8 @@ static void _copy_now(gpointer data)
   _c.copied.parts = 0;
   for(int g = 0; g < DT_APP_GROUPS; g++)
     if(_c.chosen[g]) _c.copied.parts |= _group_parts(g);
+  _c.copied.negative = _c.from.negative;
+  if(_c.negative) _c.copied.parts |= DT_APP_NEGATIVE_BIT;
   _c.any = TRUE;
   dt_app_sheet_close();
   dt_app_toast("Réglages copiés, sans cadre, retouche ni masques");
@@ -153,9 +168,15 @@ static void _opened(gpointer data)
     dt_app_check_set(_c.checks[g], _c.chosen[g]);
     gtk_widget_set_sensitive(_c.checks[g], can);
   }
+  _c.negative = _c.from.negative.converted;
+  dt_app_check_set(_c.negative_check, _c.negative);
+  gtk_widget_set_visible(_c.negative_check, _c.negative);
   GString *text = g_string_new(NULL);
   _add_names(text, "Sous un masque, non copié : ", _c.masked);
   _add_names(text, "La part réglée dans darktable n’est pas copiée : ", elsewhere & ~_c.masked);
+  if(_c.from.negative.elsewhere)
+    g_string_append(text, text->len ? "\nNégatif : ce qui est réglé dans darktable est copié au plus près."
+                                    : "Négatif : ce qui est réglé dans darktable est copié au plus près.");
   gtk_label_set_text(GTK_LABEL(_c.skipped), text->str);
   gtk_widget_set_visible(_c.skipped, text->len > 0);
   g_string_free(text, TRUE);
@@ -260,19 +281,49 @@ void dt_app_copy(void)
 
 /* ---- paste ---- */
 
-static void _paste_open(void)
+// seen: what the scan is, for a copy that has a negative in it
+static void _paste_now(const dt_app_negative_seen_t *seen,
+                       gpointer data)
 {
+  const guint message = GPOINTER_TO_UINT(data);
+  if(message) dt_app_progress_end(message);
+  if(data && !seen) return;
   dt_app_reglages_end();
   dt_app_photo_settings_t p;
   if(!dt_app_photo_settings_read(&p)) return;
+  dt_undo_start_group(darktable.undo, DT_UNDO_HISTORY);
+  if(seen)
+  {
+    p.negative.converted = TRUE;
+    p.negative.off = _c.copied.negative.off;
+    p.negative.n = dt_app_negative_for_roll(&_c.copied.negative, seen);
+    dt_app_photo_settings_write(&p, DT_APP_NEGATIVE_BIT);
+    // temperature and tint are not the same sliders any more
+    dt_app_photo_settings_read(&p);
+  }
   dt_app_copy_onto(&_c.copied.s, &_c.copied.camera, _c.copied.parts, &p.camera, &p.s);
   dt_app_session_label("Réglages collés");
-  // without a group, what was done half a second before is undone with it
-  dt_undo_start_group(darktable.undo, DT_UNDO_HISTORY);
   dt_app_photo_settings_write(&p, _c.copied.parts);
   dt_undo_end_group(darktable.undo);
   dt_app_photo_changed();
   dt_app_toast("Réglages collés sur 1 photo");
+}
+
+static void _paste_open(void)
+{
+  // without a group, what was done half a second before is undone with it
+  if(!(_c.copied.parts & DT_APP_NEGATIVE_BIT))
+  {
+    _paste_now(NULL, NULL);
+    return;
+  }
+  if(dt_app_negative_looking()) return;
+  dt_app_reglages_end();
+  const guint message = dt_app_progress_start("Lecture du négatif…", NULL, NULL);
+  dt_app_progress_set(message, -1.0);
+  const dt_app_negative_look_t look = dt_app_negative_roll(&_c.copied.negative);
+  if(!dt_app_negative_look_start(&look, _paste_now, GUINT_TO_POINTER(message)))
+    dt_app_progress_end(message);
 }
 
 void dt_app_paste(void)
@@ -314,6 +365,11 @@ void dt_app_copy_describe(GString *json)
   g_string_append_printf(json, "\"can_paste\":%s,\"pasting\":%s,\"copy_chosen\":[",
                          _c.any ? "true" : "false", dt_app_paste_running() ? "true" : "false");
   const char *sep = "";
+  if(_c.negative)
+  {
+    dt_app_probe_string(json, "Négatif");
+    sep = ",";
+  }
   for(int g = 0; g < DT_APP_GROUPS; g++)
     if(_c.chosen[g])
     {

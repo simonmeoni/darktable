@@ -88,17 +88,9 @@ static gboolean _sample(const float u,
   return burnt * 50 < count[0] + count[1] + count[2];
 }
 
-static gboolean _pressed(const dt_app_pointer_t *p)
+static void _balance(dt_app_photo_settings_t *s,
+                     const double m[3])
 {
-  if(p->button != GDK_BUTTON_PRIMARY || !p->on_photo) return FALSE;
-  dt_app_photo_settings_t *s = dt_app_reglages_state();
-  if(!s) return FALSE;
-  double rgb[3], m[3];
-  if(!_sample(p->u, p->v, rgb) || !dt_app_wb_from_gray(rgb, m))
-  {
-    dt_app_toast("Trop sombre ou trop clair ici : clique ailleurs");
-    return TRUE;
-  }
   double value[2];
   dt_app_wb_sliders(&s->camera, m, &value[0], &value[1]);
   for(int i = 0; i < 2; i++)
@@ -110,6 +102,43 @@ static gboolean _pressed(const dt_app_pointer_t *p)
   dt_app_reglages_write(DT_APP_PART_BIT(DT_APP_PART_WHITE_BALANCE));
   dt_app_reglages_end();
   dt_app_reglages_pick(FALSE);
+}
+
+#define NOT_HERE "Trop sombre ou trop clair ici : clique ailleurs"
+
+// the positive at that place, before any balance
+static void _seen(const dt_app_negative_seen_t *seen,
+                  gpointer data)
+{
+  dt_app_photo_settings_t *s = dt_app_reglages_state();
+  if(!seen || !s || !s->camera.positive) return;
+  double m[3];
+  if(seen->sampled && seen->XYZ[1] < 0.95 && dt_app_warmth_from_gray(seen->XYZ, m))
+    _balance(s, m);
+  else
+    dt_app_toast(NOT_HERE);
+}
+
+static gboolean _pressed(const dt_app_pointer_t *p)
+{
+  if(p->button != GDK_BUTTON_PRIMARY || !p->on_photo) return FALSE;
+  dt_app_photo_settings_t *s = dt_app_reglages_state();
+  if(!s) return FALSE;
+  if(s->camera.positive)
+  {
+    // what the scanner read there is the negative
+    dt_app_reglages_end();
+    const dt_app_negative_look_t look = { .sample = TRUE, .at = { p->u, p->v } };
+    dt_app_negative_look_start(&look, _seen, NULL);
+    return TRUE;
+  }
+  double rgb[3], m[3];
+  if(!_sample(p->u, p->v, rgb) || !dt_app_wb_from_gray(rgb, m))
+  {
+    dt_app_toast(NOT_HERE);
+    return TRUE;
+  }
+  _balance(s, m);
   return TRUE;
 }
 

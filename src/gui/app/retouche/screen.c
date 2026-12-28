@@ -20,6 +20,7 @@
 #include "common/imagebuf.h"
 #include "common/opencl.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/reglages/negatif_modules.h"
 #include "develop/develop.h"
 #include "develop/frame.h"
 #include "develop/blend.h"
@@ -336,6 +337,8 @@ typedef struct _sampler_t
   _layer_t layers[2];       // the screen, the preview
   int count[2];             // the same, as the module received them
   _received_t *received[2][RECEIVED];
+  gboolean negative;        // it is turned after the module, that way
+  dt_app_negative_params_t turn;
 } _sampler_t;
 
 static void _layer_open(_layer_t *l,
@@ -430,6 +433,42 @@ static void _sample_screen(const _sampler_t *s,
                            float *rgb,
                            uint8_t *state);
 
+/* the module receives a negative and the screen shows a print: each value is
+   printed as negadoctor will, under the light that gives the middle of the
+   screen. in: three for each point, out: skipped */
+static void _print(const _sampler_t *s,
+                   float *in,
+                   const uint8_t *out,
+                   const size_t count,
+                   const float there[3],
+                   const float here[3])
+{
+  float least[3], most[3], light[3], turned[3];
+  for(int c = 0; c < 3; c++)
+  {
+    least[c] = -4.0f;
+    most[c] = 4.0f;
+  }
+  // more light through the film is less on the print
+  for(int i = 0; i < 24; i++)
+  {
+    for(int c = 0; c < 3; c++)
+      light[c] = there[c] * powf(10.0f, 0.5f * (least[c] + most[c]));
+    dt_app_negative_print(&s->turn, light, turned);
+    for(int c = 0; c < 3; c++)
+      *(turned[c] > here[c] ? &least[c] : &most[c]) = 0.5f * (least[c] + most[c]);
+  }
+  float gain[3];
+  for(int c = 0; c < 3; c++) gain[c] = powf(10.0f, 0.5f * (least[c] + most[c]));
+  for(size_t i = 0; i < count; i++)
+  {
+    for(int c = 0; c < 3; c++) light[c] = gain[c] * in[3 * i + c];
+    dt_app_negative_print(&s->turn, light, turned);
+    for(int c = 0; c < 3; c++)
+      in[3 * i + c] = out[i] ? 0.0f : powf(CLAMP(turned[c], 0.0f, 1.0f), 1.0f / 2.2f);
+  }
+}
+
 // the photo without any correction, about as light as it is on screen: most of
 // the settings come after the module
 static void _sample(gpointer data,
@@ -469,10 +508,17 @@ static void _sample(gpointer data,
       size_t seen = 0;
       for(size_t i = 0; i < count; i++) seen += !state[i];
       if(known < 0.9f * seen) continue;
+      float middle[2][3];
       for(int c = 0; c < 3; c++)
       {
-        const float there = _middle(in, out, state, count, c, work);
-        const float here = powf(_middle(rgb, out, state, count, c, work), 2.2f);
+        middle[0][c] = _middle(in, out, state, count, c, work);
+        middle[1][c] = powf(_middle(rgb, out, state, count, c, work), 2.2f);
+      }
+      if(s->negative && middle[0][0] > 1e-6f && middle[0][1] > 1e-6f && middle[0][2] > 1e-6f)
+        _print(s, in, out, count, middle[0], middle[1]);
+      else for(int c = 0; c < 3; c++)
+      {
+        const float there = middle[0][c], here = middle[1][c];
         const float gain = there > 1e-6f && here > 1e-6f ? CLAMP(here / there, 0.01f, 100.0f) : 1.0f;
         for(size_t i = 0; i < count; i++)
           in[3 * i + c] = out[i] ? 0.0f : powf(MIN(1.0f, gain * in[3 * i + c]), 1.0f / 2.2f);
@@ -544,6 +590,7 @@ dt_app_sampler_t *dt_app_screen_sampler_new(void)
   if(_is_corrected(v.dev))
     for(int k = 0; k < 2; k++)
       s->count[k] = _received(v.dev, s->layers[k].pipe, k, s->received[k]);
+  s->negative = dt_app_negative_params(v.dev, &s->turn);
   const float side = MIN(v.pipe->iwidth, v.pipe->iheight);
   s->sampler.detail = 1.0f / (side * CLAMP(s->layers[0].surface
                                            ? dt_frame_geometry(s->layers[0].frame)->scale
