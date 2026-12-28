@@ -198,3 +198,22 @@ def test_a_change_of_mind(app, check):
     idle(app)
     app.key("shift+n", "BackSpace")
     check.equal("corrected, then refused", _over(app), "Revue terminée : 0 corrigée, 1 refusée")
+
+
+def test_an_arrow_ends_it(app, check):
+    app.key("n", "n", "n", "n", "Return")
+    idle(app)
+    settle(app)
+    check("close", app.state()["detail"])
+    made = corrections(app)
+    app.key("Right")
+    check.equal("it says so", _said(app), "Revue terminée : 1 corrigée, 0 refusée")
+    state = app.wait(lambda s: s["photo"] != app.scan)
+    settle(app)
+    check.equal("the next photo is whole", (state["photo"] != app.scan, app.state()["detail"], revue(app)["reviewing"]),
+                (True, False, 0))
+    app.key("Left")
+    app.wait(lambda s: s["photo"] == app.scan)
+    settle(app)
+    check("and this one too", not app.state()["detail"])
+    check.equal("with its correction", corrections(app), made)

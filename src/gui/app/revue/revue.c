@@ -882,6 +882,20 @@ static void _changed(gpointer instance,
   _soon();
 }
 
+// told before the next photo takes the zoom of this one
+static void _photo_leaves(gpointer instance,
+                          gpointer data)
+{
+  const GSList *active = darktable.view_manager->active_images;
+  if(!_v.reviewing || dt_app_view() != DT_APP_PHOTO || !active || GPOINTER_TO_INT(active->data) == _v.imgid)
+    return;
+  // those whose source is still looked for will not be made
+  for(int i = 0; i < _v.count; i++)
+    if(_v.said[i] == _ACCEPTED && !_v.proposals->list[_v.walk[i]].done) _v.said[i] = 0;
+  _review_end(TRUE);
+  dt_dev_snapshot_zoom_pos(&darktable.develop->full);
+}
+
 static void _photo_changed(gpointer instance,
                            gpointer data)
 {
@@ -1102,6 +1116,7 @@ void dt_app_revue_register(void)
   _v.waiting = g_array_new(FALSE, FALSE, sizeof(int));
   dt_app_retouche_add_section(_build);
   dt_app_command_register(keys, "retouche");
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_ACTIVE_IMAGES_CHANGE, _photo_leaves, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_IMAGE_CHANGED, _photo_changed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_INITIALIZE, _photo_changed, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_HISTORY_CHANGE, _changed, NULL);
