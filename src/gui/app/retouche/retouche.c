@@ -64,6 +64,7 @@ static struct
   dt_app_correction_tool_t tool;
   dt_imgid_t imgid;
   GList *corrections; // as they are in the history
+  int loads;          // how many times they were read
   dt_mask_id_t chosen;
   gboolean marks_hidden, without;
   gboolean is_off;          // turned off in darktable: nothing is corrected
@@ -114,8 +115,8 @@ static void _show_panel(void)
   const dt_app_correction_t *c = _chosen();
   if(_r.gesture != _SLIDER)
   {
-    dt_app_slider_set(_r.size, c ? dt_app_brush_size(c->radius) : _r.brush[0]);
-    dt_app_slider_set(_r.soft, c ? 100.0f * c->soft : _r.brush[1]);
+    dt_app_slider_set(_r.size, c ? dt_app_brush_size(c->asked_radius) : _r.brush[0]);
+    dt_app_slider_set(_r.soft, c ? 100.0f * c->asked_soft : _r.brush[1]);
     dt_app_slider_set(_r.opacity, c ? 100.0f * c->opacity : _r.brush[2]);
   }
   const dt_app_correction_tool_t tool = c ? c->tool : _r.tool;
@@ -144,6 +145,7 @@ static void _show_panel(void)
 
 static void _reload(void)
 {
+  _r.loads++;
   dt_app_corrections_free(_r.corrections);
   _r.corrections = dt_app_corrections_list();
   _r.is_off = dt_app_corrections_off();
@@ -186,8 +188,19 @@ static void _finish(void)
   _r.timer = 0;
   if(!_r.live) return;
   dt_app_correction_t *c = _r.live;
-  // a larger one may now cover its own source
-  if(_r.grown && c->auto_source && c->tool != DT_APP_OTHER)
+  // the same rule as for a click: no dust stays on the edge
+  if(_r.gesture == _MOVE && _r.moving)
+  {
+    const float radius = c->radius;
+    dt_app_correction_fit(c, NULL);
+    _r.grown = _r.grown || c->radius > radius;
+    _r.pending = TRUE;
+  }
+  // a larger one may now cover its own source. Which ones were chosen here is not
+  // known in another session
+  const dt_app_correction_t *was = _find(c->id);
+  const gboolean on_it = was && !c->by_hand && dt_app_correction_on_its_source(c) && !dt_app_correction_on_its_source(was);
+  if(_r.grown && (c->auto_source || on_it) && c->tool != DT_APP_OTHER)
   {
     dt_app_correction_find_source(c, NULL);
     _r.pending = TRUE;
@@ -262,6 +275,7 @@ static void _tool_chosen(const int index,
   {
     dt_app_correction_t *changed = dt_app_correction_copy(c);
     changed->tool = _r.tool;
+    dt_app_correction_fit(changed, NULL);
     dt_app_correction_change(changed);
     dt_app_correction_free(changed);
     _reload();
@@ -287,12 +301,14 @@ static void _slid(GtkWidget *slider,
   if(slider == _r.opacity)
     c->opacity = value / 100.0f;
   else if(slider == _r.soft)
-    c->soft = value / 100.0f;
+    c->asked_soft = value / 100.0f;
   else
+    c->asked_radius = dt_app_brush_radius(value);
+  if(slider != _r.opacity)
   {
-    const float radius = dt_app_brush_radius(value);
-    _r.grown = _r.grown || radius > c->radius;
-    c->radius = radius;
+    const float radius = c->radius;
+    dt_app_correction_fit(c, NULL);
+    _r.grown = _r.grown || c->radius > radius;
   }
   _changed();
 }
@@ -540,6 +556,33 @@ static float _from_chosen(const dt_app_pointer_t *p)
   return best;
 }
 
+// how far a hand is from it, or FLT_MAX when it is not on it. A click has its own
+// place: the rest of its area is only its own where no other one is
+static float _under_hand(const dt_app_correction_t *c,
+                         const float *points,
+                         const float radius,
+                         const dt_app_pointer_t *p)
+{
+  const float d = _distance(points, c->clicked ? 1 : c->count, p->x, p->y);
+  if(d <= radius) return d;
+  return c->clicked && _distance(points, c->count, p->x, p->y) <= radius ? 1e6f + d : FLT_MAX;
+}
+
+// a dust is there that is still to be removed. The pointer asks for each frame
+static gboolean _on_a_dust(const dt_app_pointer_t *p)
+{
+  static float at[2];
+  static dt_hash_t hash;
+  static gboolean found;
+  const float place[2] = { p->u, p->v };
+  const dt_hash_t now = dt_hash(DT_INITHASH, &_r.loads, sizeof(_r.loads));
+  if(now == hash && !memcmp(at, place, sizeof(at))) return found;
+  memcpy(at, place, sizeof(at));
+  hash = now;
+  found = dt_app_corrections_leave_a_dust(place[0], place[1]);
+  return found;
+}
+
 // what a press at that place takes; id is the correction. Only what a correction
 // really covers is its own, not all of its ring: another dust may be under it
 static _part_t _part_at(const dt_app_pointer_t *p,
@@ -570,9 +613,9 @@ static _part_t _part_at(const dt_app_pointer_t *p,
     for(const GList *l = _r.corrections; l; l = g_list_next(l))
     {
       const dt_app_correction_t *c = l->data;
-      const float d = _distance(next, c->count, p->x, p->y);
+      const float d = _under_hand(c, next, MAX(TOUCH, unit * c->radius), p);
       next += 2 * c->count;
-      if(d > MAX(TOUCH, unit * c->radius) || d >= best) continue;
+      if(d >= best) continue;
       best = d;
       *id = c->id;
       part = _ON_CORRECTION;
@@ -582,13 +625,17 @@ static _part_t _part_at(const dt_app_pointer_t *p,
   float *source = chosen ? _on_screen(chosen, TRUE) : NULL;
   if(source)
   {
-    const float d = _distance(source, chosen->count, p->x, p->y);
-    if(d <= MAX(TOUCH, unit * chosen->radius) && d < best)
+    if(_under_hand(chosen, source, MAX(TOUCH, unit * chosen->radius), p) < best)
     {
       *id = chosen->id;
       part = _ON_SOURCE;
     }
     g_free(source);
+  }
+  if(part && !p->alt && _on_a_dust(p))
+  {
+    *id = NO_MASKID;
+    return _NOTHING;
   }
   return part;
 }
@@ -731,6 +778,7 @@ static gboolean _moved(const dt_app_pointer_t *p)
     {
       for(int k = 0; k < 2; k++) c->source[k] = _r.start[2 + k] + d[k];
       c->auto_source = c->doubt = FALSE;
+      c->by_hand = TRUE;
     }
     _changed();
   }
@@ -1423,7 +1471,7 @@ static void _describe(GString *json)
   GList *list = dt_app_corrections_list();
   // enough for the tests; there may be hundreds
   int shown = 0;
-  for(const GList *l = list; l && shown < 12; l = g_list_next(l), shown++)
+  for(const GList *l = list; l && shown < 40; l = g_list_next(l), shown++)
   {
     const dt_app_correction_t *c = l->data;
     if(shown) g_string_append_c(json, ',');
@@ -1551,6 +1599,7 @@ void dt_app_retouche_register(void)
     .keys = keys,
     .canvas = &canvas,
   };
+  dt_app_screen_init();
   _r.stroke = g_array_new(FALSE, FALSE, sizeof(float));
   _r.early = g_array_new(FALSE, FALSE, sizeof(float));
   _r.seen = g_array_new(FALSE, FALSE, sizeof(_seen_t));

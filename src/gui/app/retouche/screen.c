@@ -17,9 +17,14 @@
 */
 
 #include "gui/app/retouche/screen.h"
+#include "common/imagebuf.h"
+#include "common/opencl.h"
 #include "gui/app/app_shell.h"
 #include "develop/develop.h"
 #include "develop/frame.h"
+#include "develop/blend.h"
+#include "develop/imageop.h"
+#include "develop/imageop_math.h"
 #include "develop/pixelpipe_hb.h"
 
 typedef struct _view_t
@@ -124,6 +129,196 @@ gboolean dt_app_photo_size(int *width,
   return TRUE;
 }
 
+/* ---- what the retouch module receives ----
+
+   Nothing in darktable keeps it once the pipe has run. The functions of the
+   module are copied from its shared part when a photo is loaded
+   (dt_iop_load_module_by_so() of develop/imageop.c): ours are put there, that
+   copy the input and call them. */
+
+typedef struct _received_t
+{
+  gint count;
+  dt_imgid_t imgid;
+  dt_hash_t hash; // of all that is before the module
+  int iop_order;
+  dt_iop_roi_t roi;
+  float *rgb;     // 4 per pixel, linear
+} _received_t;
+
+// the last ones: the pipe does not run the module again for a zoom that it still
+// has in its cache
+#define RECEIVED 3
+
+static struct
+{
+  GMutex lock;
+  _received_t *of[2][RECEIVED]; // of the full pipe, of the preview
+  void (*process)(dt_iop_module_t *,
+                  dt_dev_pixelpipe_iop_t *,
+                  const void *const,
+                  void *const,
+                  const dt_iop_roi_t *const,
+                  const dt_iop_roi_t *const);
+#ifdef HAVE_OPENCL
+  int (*process_cl)(dt_iop_module_t *,
+                    dt_dev_pixelpipe_iop_t *,
+                    cl_mem,
+                    cl_mem,
+                    const dt_iop_roi_t *const,
+                    const dt_iop_roi_t *const);
+#endif
+} _in;
+
+static void _received_unref(_received_t *r)
+{
+  if(!r || !g_atomic_int_dec_and_test(&r->count)) return;
+  g_free(r->rgb);
+  g_free(r);
+}
+
+// 0 or 1, or -1 when it is not for us: an export, a mask, the second window, a
+// tile, or a pass that is not the first
+static int _pipe_of(const dt_iop_module_t *module,
+                    const dt_dev_pixelpipe_iop_t *piece,
+                    const dt_iop_roi_t *roi)
+{
+  const dt_develop_t *dev = darktable.develop;
+  if(!dev || module->dev != dev || piece->colors != 4
+     || roi->width != piece->processed_roi_in.width
+     || roi->height != piece->processed_roi_in.height)
+    return -1;
+  for(const GList *l = piece->pipe->nodes; l; l = g_list_next(l))
+  {
+    const dt_dev_pixelpipe_iop_t *other = l->data;
+    if(!other->enabled || other->module->so != module->so) continue;
+    if(other != piece) return -1;
+    break;
+  }
+  return piece->pipe == dev->full.pipe ? 0 : piece->pipe == dev->preview_pipe ? 1 : -1;
+}
+
+static _received_t *_received_new(const dt_iop_roi_t *roi)
+{
+  _received_t *r = g_new0(_received_t, 1);
+  r->count = 1;
+  r->roi = *roi;
+  r->rgb = g_try_malloc_n((size_t)roi->width * roi->height, 4 * sizeof(float));
+  if(r->rgb) return r;
+  _received_unref(r);
+  return NULL;
+}
+
+static void _keep(const int k,
+                  _received_t *r,
+                  const dt_iop_module_t *module,
+                  dt_dev_pixelpipe_t *pipe)
+{
+  r->imgid = pipe->image.id;
+  r->iop_order = module->iop_order;
+  r->hash = dt_dev_hash_plus(module->dev, pipe, r->iop_order, DT_DEV_TRANSFORM_DIR_BACK_EXCL);
+  g_mutex_lock(&_in.lock);
+  _received_unref(_in.of[k][RECEIVED - 1]);
+  memmove(_in.of[k] + 1, _in.of[k], sizeof(_in.of[k][0]) * (RECEIVED - 1));
+  _in.of[k][0] = r;
+  g_mutex_unlock(&_in.lock);
+}
+
+static void _process(dt_iop_module_t *self,
+                     dt_dev_pixelpipe_iop_t *piece,
+                     const void *const in,
+                     void *const out,
+                     const dt_iop_roi_t *const roi_in,
+                     const dt_iop_roi_t *const roi_out)
+{
+  const int k = _pipe_of(self, piece, roi_in);
+  _received_t *r = k < 0 ? NULL : _received_new(roi_in);
+  if(r)
+  {
+    dt_iop_image_copy_by_size(r->rgb, in, roi_in->width, roi_in->height, 4);
+    _keep(k, r, self, piece->pipe);
+  }
+  _in.process(self, piece, in, out, roi_in, roi_out);
+}
+
+#ifdef HAVE_OPENCL
+static int _process_cl(dt_iop_module_t *self,
+                       dt_dev_pixelpipe_iop_t *piece,
+                       cl_mem in,
+                       cl_mem out,
+                       const dt_iop_roi_t *const roi_in,
+                       const dt_iop_roi_t *const roi_out)
+{
+  const int k = _pipe_of(self, piece, roi_in);
+  _received_t *r = k < 0 ? NULL : _received_new(roi_in);
+  if(r && dt_opencl_copy_image_to_host(piece->pipe->devid, r->rgb, in, roi_in->width,
+                                       roi_in->height, 4 * sizeof(float)) == CL_SUCCESS)
+    _keep(k, r, self, piece->pipe);
+  else
+    _received_unref(r);
+  return _in.process_cl(self, piece, in, out, roi_in, roi_out);
+}
+#endif
+
+void dt_app_screen_init(void)
+{
+  for(GList *l = darktable.iop; l && !_in.process; l = g_list_next(l))
+  {
+    dt_iop_module_so_t *so = l->data;
+    if(strcmp(so->op, "retouch") || !so->process_plain) continue;
+    _in.process = so->process_plain;
+    so->process_plain = _process;
+#ifdef HAVE_OPENCL
+    _in.process_cl = so->process_cl;
+    if(so->process_cl) so->process_cl = _process_cl;
+#endif
+  }
+}
+
+// some correction is in what is on screen
+static gboolean _is_corrected(const dt_develop_t *dev)
+{
+  for(const GList *l = dev->iop; l; l = g_list_next(l))
+  {
+    const dt_iop_module_t *m = l->data;
+    if(!strcmp(m->op, "retouch") && m->enabled && m->iop_order != INT_MAX && m->blend_params
+       && dt_is_valid_maskid(m->blend_params->mask_id))
+      return TRUE;
+  }
+  return FALSE;
+}
+
+// those of the photo as it is now, the finest first
+static int _received(dt_develop_t *dev,
+                     dt_dev_pixelpipe_t *pipe,
+                     const int k,
+                     _received_t **found)
+{
+  _received_t *all[RECEIVED];
+  g_mutex_lock(&_in.lock);
+  for(int i = 0; i < RECEIVED; i++)
+  {
+    all[i] = _in.of[k][i];
+    if(all[i]) g_atomic_int_inc(&all[i]->count);
+  }
+  g_mutex_unlock(&_in.lock);
+  int count = 0;
+  for(int i = 0; i < RECEIVED; i++)
+  {
+    _received_t *r = all[i];
+    if(!r || !pipe || r->imgid != dev->image_storage.id
+       || r->hash != dt_dev_hash_plus(dev, pipe, r->iop_order, DT_DEV_TRANSFORM_DIR_BACK_EXCL))
+    {
+      _received_unref(r);
+      continue;
+    }
+    int at = count++;
+    for(; at && found[at - 1]->roi.scale < r->roi.scale; at--) found[at] = found[at - 1];
+    found[at] = r;
+  }
+  return count;
+}
+
 /* ---- colors ---- */
 
 typedef struct _layer_t
@@ -139,6 +334,8 @@ typedef struct _sampler_t
   dt_app_sampler_t sampler; // first
   dt_develop_t *dev;
   _layer_t layers[2];       // the screen, the preview
+  int count[2];             // the same, as the module received them
+  _received_t *received[2][RECEIVED];
 } _sampler_t;
 
 static void _layer_open(_layer_t *l,
@@ -184,6 +381,57 @@ static gboolean _layer_read(const _layer_t *l,
   return TRUE;
 }
 
+static gboolean _received_read(const _received_t *r,
+                               const float x,
+                               const float y,
+                               float *rgb)
+{
+  const float px = x * r->roi.scale - r->roi.x, py = y * r->roi.scale - r->roi.y;
+  if(!(px >= 0.0f && py >= 0.0f && px <= r->roi.width - 1 && py <= r->roi.height - 1))
+    return FALSE;
+  const int i = MIN((int)px, r->roi.width - 2), j = MIN((int)py, r->roi.height - 2);
+  const float fx = px - i, fy = py - j;
+  const size_t stride = 4 * (size_t)r->roi.width;
+  const float *p = r->rgb + j * stride + 4 * i;
+  for(int c = 0; c < 3; c++)
+  {
+    const float up = p[c] + fx * (p[c + 4] - p[c]);
+    const float down = p[c + stride] + fx * (p[c + stride + 4] - p[c + stride]);
+    rgb[c] = MAX(0.0f, up + fy * (down - up));
+  }
+  return TRUE;
+}
+
+static int _by_value(const void *a,
+                     const void *b)
+{
+  const float x = *(const float *)a, y = *(const float *)b;
+  return (x > y) - (x < y);
+}
+
+static float _middle(const float *rgb,
+                     const uint8_t *state,
+                     const uint8_t *other,
+                     const size_t count,
+                     const int c,
+                     float *work)
+{
+  size_t n = 0;
+  for(size_t i = 0; i < count; i++)
+    if(!state[i] && !other[i]) work[n++] = rgb[3 * i + c];
+  if(!n) return 0.0f;
+  qsort(work, n, sizeof(float), _by_value);
+  return work[n / 2];
+}
+
+static void _sample_screen(const _sampler_t *s,
+                           const float *points,
+                           const size_t count,
+                           float *rgb,
+                           uint8_t *state);
+
+// the photo without any correction, about as light as it is on screen: most of
+// the settings come after the module
 static void _sample(gpointer data,
                     const float *points,
                     const size_t count,
@@ -191,6 +439,61 @@ static void _sample(gpointer data,
                     uint8_t *state)
 {
   const _sampler_t *s = data;
+  _sample_screen(s, points, count, rgb, state);
+  if(!s->count[0] && !s->count[1]) return;
+  float *at = malloc(sizeof(float) * 2 * count), *in = malloc(sizeof(float) * 3 * count);
+  float *work = malloc(sizeof(float) * count);
+  uint8_t *out = malloc(count);
+  gboolean done = !at || !in || !work || !out;
+  for(int k = 0; k < 2 && !done; k++)
+    for(int n = 0; n < s->count[k] && !done; n++)
+    {
+      const _received_t *r = s->received[k][n];
+      dt_dev_pixelpipe_t *pipe = s->layers[k].pipe;
+      if(r->roi.width < 2 || r->roi.height < 2) continue;
+      for(size_t i = 0; i < count; i++)
+      {
+        at[2 * i] = points[2 * i] * pipe->iwidth;
+        at[2 * i + 1] = points[2 * i + 1] * pipe->iheight;
+      }
+      dt_dev_distort_transform_plus(s->dev, pipe, r->iop_order, DT_DEV_TRANSFORM_DIR_BACK_EXCL, at,
+                                    count);
+      size_t known = 0;
+      for(size_t i = 0; i < count; i++)
+      {
+        out[i] = points[2 * i] < 0.0f || points[2 * i] > 1.0f || points[2 * i + 1] < 0.0f
+                 || points[2 * i + 1] > 1.0f
+                 || !_received_read(r, at[2 * i], at[2 * i + 1], in + 3 * i);
+        known += !out[i];
+      }
+      size_t seen = 0;
+      for(size_t i = 0; i < count; i++) seen += !state[i];
+      if(known < 0.9f * seen) continue;
+      for(int c = 0; c < 3; c++)
+      {
+        const float there = _middle(in, out, state, count, c, work);
+        const float here = powf(_middle(rgb, out, state, count, c, work), 2.2f);
+        const float gain = there > 1e-6f && here > 1e-6f ? CLAMP(here / there, 0.01f, 100.0f) : 1.0f;
+        for(size_t i = 0; i < count; i++)
+          in[3 * i + c] = out[i] ? 0.0f : powf(MIN(1.0f, gain * in[3 * i + c]), 1.0f / 2.2f);
+      }
+      // what the crop cuts stays unknown: no source is looked for there
+      for(size_t i = 0; i < count; i++) state[i] |= out[i];
+      memcpy(rgb, in, sizeof(float) * 3 * count);
+      done = TRUE;
+    }
+  free(at);
+  free(in);
+  free(work);
+  free(out);
+}
+
+static void _sample_screen(const _sampler_t *s,
+                           const float *points,
+                           const size_t count,
+                           float *rgb,
+                           uint8_t *state)
+{
   memset(state, 1, count);
   memset(rgb, 0, sizeof(float) * 3 * count);
   float *at = malloc(sizeof(float) * 2 * count);
@@ -238,6 +541,9 @@ dt_app_sampler_t *dt_app_screen_sampler_new(void)
     dt_app_screen_sampler_free(&s->sampler);
     return NULL;
   }
+  if(_is_corrected(v.dev))
+    for(int k = 0; k < 2; k++)
+      s->count[k] = _received(v.dev, s->layers[k].pipe, k, s->received[k]);
   const float side = MIN(v.pipe->iwidth, v.pipe->iheight);
   s->sampler.detail = 1.0f / (side * CLAMP(s->layers[0].surface
                                            ? dt_frame_geometry(s->layers[0].frame)->scale
@@ -271,7 +577,11 @@ void dt_app_screen_sampler_free(dt_app_sampler_t *sampler)
 {
   if(!sampler) return;
   _sampler_t *s = (_sampler_t *)sampler;
-  for(int k = 0; k < 2; k++) dt_frame_unref(s->layers[k].frame);
+  for(int k = 0; k < 2; k++)
+  {
+    dt_frame_unref(s->layers[k].frame);
+    for(int n = 0; n < s->count[k]; n++) _received_unref(s->received[k][n]);
+  }
   free(s);
 }
 

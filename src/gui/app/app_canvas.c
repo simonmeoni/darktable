@@ -228,6 +228,20 @@ static void _update_cursor(void)
     _user;                                                                      \
   })
 
+/* the size the photo is laid out for must be that of the widget, or it is drawn
+   beside the place of the clicks. When a photo is opened before the main loop
+   runs, dt_gui_gtk_run() (gui/gtk.c) then sets a size 16 pixels too small, and
+   no configure event comes after it. */
+static void _follow_size(dt_view_t *view)
+{
+  GtkWidget *center = dt_ui_center(darktable.gui->ui);
+  const int width = gtk_widget_get_allocated_width(center);
+  const int height = gtk_widget_get_allocated_height(center);
+  const dt_dev_viewport_t *port = &darktable.develop->full;
+  if(port->orig_width != width || port->orig_height != height)
+    view->configure(view, width, height);
+}
+
 static void _mouse_enter(dt_view_t *view)
 {
   _darkroom.mouse_enter(view);
@@ -260,6 +274,7 @@ static void _mouse_moved(dt_view_t *view,
                          double pressure,
                          int which)
 {
+  _follow_size(view);
   // the event that says it came in is not always sent
   _inside = TRUE;
   if(!_listening() && !_grab)
@@ -297,6 +312,7 @@ static int _button_pressed(dt_view_t *view,
                            uint32_t state)
 {
   _presses++;
+  _follow_size(view);
   // a second button during a gesture belongs to nobody
   if(_grab) return 1;
   if(_listening())
@@ -376,6 +392,7 @@ static void _expose(dt_view_t *view,
                     int32_t x,
                     int32_t y)
 {
+  _follow_size(view);
   cairo_save(cr);
   _darkroom.expose(view, cr, width, height, x, y);
   cairo_restore(cr);

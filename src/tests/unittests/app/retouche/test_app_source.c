@@ -373,6 +373,41 @@ static void _test_not_below_black(void **state)
   assert_true(below <= 60);
 }
 
+static float _line[2 * 32];
+static int _length;
+
+static gboolean _fit(const float x, const float y, const float margin, const float *done,
+                     const int count, float *radius, float *soft)
+{
+  _length = 1;
+  _line[0] = x;
+  _line[1] = y;
+  const gboolean better =
+    dt_app_source_fit(&_map, _line, &_length, 32, margin, done, count, radius, soft);
+  assert_true(_line[0] == x && _line[1] == y);
+  return better;
+}
+
+static float _from_line(const float x, const float y)
+{
+  float least = hypotf(x - _line[0], y - _line[1]);
+  for(int i = 1; i < _length; i++)
+    for(float t = 0.0f; t <= 1.0f; t += 0.02f)
+      least = fminf(least, hypotf(x - _line[2 * i - 2] - t * (_line[2 * i] - _line[2 * i - 2]),
+                                  y - _line[2 * i - 1] - t * (_line[2 * i + 1] - _line[2 * i - 1])));
+  return least;
+}
+
+static gboolean _is_in(const float x, const float y, const float r, const float radius)
+{
+  return _from_line(x, y) + r <= radius;
+}
+
+static gboolean _is_out(const float x, const float y, const float r, const float edge)
+{
+  return _from_line(x, y) - r >= edge;
+}
+
 // what the heal copies from must not be on a spot: wholly in, or wholly out
 static void _fits(const float gap, const float light, const float dust)
 {
@@ -380,10 +415,10 @@ static void _fits(const float gap, const float light, const float dust)
   _spot(100, 80, 7, dust);
   _spot(100 + gap, 80, 7, dust);
   float radius = 22.5f, soft = 0.35f;
-  dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft);
+  _fit(100, 80, 4.0f, NULL, 0, &radius, &soft);
   const float edge = radius * (1.0f + soft);
-  assert_true(radius >= 7.0f && edge < 60.0f);
-  assert_true(edge <= gap - 7.0f || radius >= gap + 7.0f);
+  assert_true(radius >= 7.0f && radius <= 1.31f * 22.5f);
+  assert_true(_is_out(100 + gap, 80, 7, edge) || _is_in(100 + gap, 80, 7, radius));
 }
 
 static void _test_close_dusts(void **state)
@@ -396,12 +431,178 @@ static void _test_close_dusts(void **state)
   }
 }
 
+// on clean ground, a dust that would be under the edge
+static void _test_a_dust_on_the_edge(void **state)
+{
+  for(int dark = 0; dark < 2; dark++)
+    for(float gap = 14.0f; gap < 60.0f; gap += 1.0f)
+    {
+      _plain(dark ? 0.5f : 0.08f, 0.01f);
+      _spot(100 + gap, 80, 7, dark ? -0.45f : 0.8f);
+      float radius = 22.5f, soft = 0.35f;
+      _fit(100, 80, 4.0f, NULL, 0, &radius, &soft);
+      const float edge = radius * (1.0f + soft);
+      assert_true(radius >= 7.0f && radius <= 1.36f * 22.5f);
+      assert_true(_is_out(100 + gap, 80, 7, edge) || _is_in(100 + gap, 80, 7, radius));
+    }
+}
+
+// a white one and a black one
+static void _test_a_pair_of_both_kinds(void **state)
+{
+  for(int dark = 0; dark < 2; dark++)
+    for(float gap = 18.0f; gap < 60.0f; gap += 1.0f)
+    {
+      _plain(0.5f, 0.01f);
+      _spot(100, 80, 7, dark ? -0.45f : 0.45f);
+      _spot(100 + gap, 80, 7, dark ? 0.45f : -0.45f);
+      float radius = 22.5f, soft = 0.35f;
+      _fit(100, 80, 4.0f, NULL, 0, &radius, &soft);
+      const float edge = radius * (1.0f + soft);
+      assert_true(_is_out(100 + gap, 80, 7, edge) || _is_in(100 + gap, 80, 7, radius));
+    }
+}
+
+// the ground between two dusts may be the strongest spot near the click
+static void _test_not_the_ground_between(void **state)
+{
+  for(float gap = 15.0f; gap < 24.0f; gap += 1.0f)
+    for(int side = -1; side < 2; side += 2)
+    {
+      _plain(0.5f, 0.02f);
+      _spot(100, 80, 5, 0.94f);
+      _spot(100 + side * gap, 80, 5, 1.0f);
+      float radius = 11.5f, soft = 0.35f;
+      _fit(100 + side, 80, 3.0f, NULL, 0, &radius, &soft);
+      assert_true(_is_in(100, 80, 5, radius));
+      const float x = 100 + side * gap;
+      assert_true(_is_out(x, 80, 4, radius * (1.0f + soft)) || (gap < 17.5f && _is_in(x, 80, 5, radius)));
+    }
+}
+
+// too near for a clean ground between them: along a line to the other one, but
+// only if that one is corrected
+static void _test_around_a_corrected_one(void **state)
+{
+  for(float gap = 15.0f; gap < 20.0f; gap += 1.0f)
+  {
+    _plain(0.08f, 0.01f);
+    _spot(100, 80, 5, 1.0f);
+    _spot(100 + gap, 80, 5, 1.0f);
+    const float done[3] = { 100 + gap, 80, 9.0f };
+    float radius = 15.0f, soft = 0.35f;
+    _fit(100, 80, 5.0f, done, 1, &radius, &soft);
+    assert_true(_length == 2 && _line[2] == done[0] && _line[3] == done[1]);
+    assert_true(radius >= 9.0f && radius <= 1.31f * 15.0f && radius * (1.0f + soft) <= 1.36f * 15.0f);
+    // a third one, that nobody clicked
+    _spot(100, 80 + 30, 5, 1.0f);
+    radius = 15.0f;
+    soft = 0.35f;
+    _fit(100, 80, 5.0f, done, 1, &radius, &soft);
+    assert_true(_is_out(100, 110, 5, radius * (1.0f + soft)));
+  }
+}
+
+// the correction of the other one was removed: that dust is wanted again
+static void _test_a_dust_that_must_stay(void **state)
+{
+  for(float gap = 17.0f; gap < 34.0f; gap += 1.0f)
+  {
+    _plain(0.08f, 0.01f);
+    _spot(100, 80, 4, 0.8f);
+    _spot(100 + gap, 80, 4, 0.8f);
+    const float left[3] = { 100 + gap, 80, -12.0f };
+    float radius = 18.0f, soft = 0.35f;
+    _fit(100, 80, 2.0f, left, 1, &radius, &soft);
+    assert_int_equal(_length, 1);
+    assert_true(radius >= 4.0f && _is_out(100 + gap, 80, 4, radius * (1.0f + soft)));
+  }
+}
+
+// hardly apart on a small photo, and under the ring: both go
+static void _test_a_dust_under_the_ring(void **state)
+{
+  for(int kind = 0; kind < 2; kind++)
+    for(float gap = 15.0f; gap < 22.0f; gap += 1.0f)
+      for(float a = 0.0f; a < 6.0f; a += 1.0f)
+      {
+        const float x = 100 + gap * cosf(a), y = 80 + gap * sinf(a);
+        _plain(kind ? 0.6f : 0.08f, 0.01f);
+        _spot(100, 80, 7, kind ? -0.5f : 1.0f);
+        _spot(x, y, 7, kind ? -0.5f : 1.0f);
+        float radius = 18.0f, soft = 0.35f;
+        _fit(100, 80, 6.0f, NULL, 0, &radius, &soft);
+        assert_true(_is_in(100, 80, 7, radius));
+        assert_true(_is_in(x, y, 7, radius)
+                    || (gap > 18.5f && _is_out(x, y, 7, radius * (1.0f + soft))));
+        assert_true(radius * (1.0f + soft) <= 1.36f * 18.0f);
+      }
+}
+
+// a dust that a stroke touches goes with it, at its end or beside it. The others
+// are left
+static void _test_a_dust_beside_a_stroke(void **state)
+{
+  for(int end = 0; end < 2; end++)
+    for(float away = 14.0f; away < 45.0f; away += 1.0f)
+    {
+      const float x = end ? 130 + away : 95, y = end ? 80 : 80 - away;
+      _plain(0.08f, 0.01f);
+      for(int i = 50; i < 131; i++)
+        for(int j = 78; j < 83; j++) _set(i, j, 0.9f);
+      _spot(x, y, 7, 0.9f);
+      float line[2 * 64], radius = 12.0f, soft = 0.35f;
+      int count = 9;
+      for(int i = 0; i < count; i++)
+      {
+        line[2 * i] = 50 + 10 * i;
+        line[2 * i + 1] = 80;
+      }
+      dt_app_source_fit(&_map, line, &count, 64, 3.0f, NULL, 0, &radius, &soft);
+      memcpy(_line, line, sizeof(float) * 2 * count);
+      _length = count;
+      assert_true(radius >= 9.0f && radius * (1.0f + soft) <= 1.36f * 12.0f);
+      if(away < 18.0f)
+        assert_true(_is_in(x, y, 7, radius));
+      else if(away > 20.0f)
+        assert_true(_is_out(x, y, 7, radius * (1.0f + soft)));
+    }
+}
+
+static void _test_the_spot_near_a_place(void **state)
+{
+  float at[2];
+  _plain(0.5f, 0.02f);
+  assert_false(dt_app_source_spot(&_map, 100, 80, 12.0f, 3.0f, at));
+  _spot(100, 80, 4, 0.4f);
+  assert_true(dt_app_source_spot(&_map, 102, 81, 12.0f, 3.0f, at));
+  assert_true(hypotf(at[0] - 100, at[1] - 80) <= 4.0f);
+  assert_false(dt_app_source_spot(&_map, 112, 80, 12.0f, 3.0f, at));
+}
+
+// a click never takes a dust that is out of the ring it shows
+static void _test_leaves_the_others(void **state)
+{
+  for(int kind = 0; kind < 3; kind++)
+    for(float gap = 23.0f; gap < 60.0f; gap += 1.0f)
+    {
+      const float light = kind ? 0.5f : 0.08f;
+      _plain(light, 0.01f);
+      if(kind < 2) _spot(100, 80, 7, 1.0f);
+      _spot(100 + gap, 80, 7, 1.0f);
+      float radius = 22.5f, soft = 0.35f;
+      _fit(100, 80, 4.0f, NULL, 0, &radius, &soft);
+      assert_true(radius <= 1.31f * 22.5f);
+      assert_true(radius * (1.0f + soft) <= MAX(22.5f, gap));
+    }
+}
+
 static void _test_a_dust_larger_than_the_brush(void **state)
 {
   _plain(0.1f, 0.01f);
   _spot(100, 80, 24, 1.0f);
   float radius = 22.5f, soft = 0.35f;
-  assert_true(dt_app_source_fit(&_map, 100, 80, 3.0f, &radius, &soft));
+  assert_true(_fit(100, 80, 3.0f, NULL, 0, &radius, &soft));
   assert_true(radius >= 24.0f && radius < 40.0f);
 }
 
@@ -410,15 +611,15 @@ static void _test_as_asked(void **state)
 {
   float radius = 22.5f, soft = 0.35f;
   _plain(0.1f, 0.02f);
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(_fit(100, 80, 4.0f, NULL, 0, &radius, &soft));
   _spot(100, 80, 7, 1.0f);
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(_fit(100, 80, 4.0f, NULL, 0, &radius, &soft));
   _plain(0.1f, 0.01f);
   for(int y = 80; y < H; y++)
     for(int x = 0; x < W; x++) _set(x, y, 0.7f);
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(_fit(100, 80, 4.0f, NULL, 0, &radius, &soft));
   for(int k = 0; k < W * H; k++) _state[k] = DT_APP_SOURCE_OUTSIDE;
-  assert_false(dt_app_source_fit(&_map, 100, 80, 4.0f, &radius, &soft));
+  assert_false(_fit(100, 80, 4.0f, NULL, 0, &radius, &soft));
   assert_true(radius == 22.5f && soft == 0.35f);
 }
 
@@ -455,6 +656,15 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_a_cheek_is_no_doubt),
     cmocka_unit_test(_test_not_below_black),
     cmocka_unit_test(_test_close_dusts),
+    cmocka_unit_test(_test_a_dust_on_the_edge),
+    cmocka_unit_test(_test_a_pair_of_both_kinds),
+    cmocka_unit_test(_test_not_the_ground_between),
+    cmocka_unit_test(_test_around_a_corrected_one),
+    cmocka_unit_test(_test_a_dust_under_the_ring),
+    cmocka_unit_test(_test_a_dust_that_must_stay),
+    cmocka_unit_test(_test_a_dust_beside_a_stroke),
+    cmocka_unit_test(_test_the_spot_near_a_place),
+    cmocka_unit_test(_test_leaves_the_others),
     cmocka_unit_test(_test_a_dust_larger_than_the_brush),
     cmocka_unit_test(_test_as_asked),
     cmocka_unit_test(_test_nothing),

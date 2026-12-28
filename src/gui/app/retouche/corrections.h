@@ -62,9 +62,17 @@ typedef struct dt_app_correction_t
    *  or its corners. */
   int count;
   float *points;
+  /** made by a click: only the first point is a place that was asked for. When
+   *  another dust is too near for a clean edge between them, its area goes
+   *  along a line to that one: see dt_app_correction_fit(). */
+  gboolean clicked;
   float radius;     // of the full part: what is inside is all replaced
   float soft;       // how far the edge fades beyond it, as a part of radius, 0
                     // to DT_APP_CORRECTION_SOFT_MAX (more if made in darktable)
+  /** the area asked for. radius and soft are those of the photo, that
+   *  dt_app_correction_fit() set near them. The same until another photo is
+   *  opened: they are not in the sidecar. */
+  float asked_radius, asked_soft;
   float opacity;    // 0 to 1
   float source[2];  // where the first point is copied from
   gboolean disabled;// kept, without effect
@@ -73,6 +81,10 @@ typedef struct dt_app_correction_t
   /** the source was chosen by the app, not by hand. When adding: TRUE looks
    *  for one, FALSE takes source as given. */
   gboolean auto_source;
+
+  /** the source was placed by hand since the app was started: it stays there,
+   *  whatever becomes of the area */
+  gboolean by_hand;
   /** and nothing good was found: "À vérifier". Known until another photo is
    *  opened. */
   gboolean doubt;
@@ -125,8 +137,9 @@ void dt_app_corrections_turn_on(void);
 
 /** adds them all, in one step, over the ones already there. id, pass, source
  *  and doubt are written in the list. A source never falls on another defect
- *  of the list nor on a correction. sampler NULL: the photo as it is on
- *  screen, less precise than the photo itself unless it is shown at 100 %.
+ *  of the list nor on a correction. The areas are fitted, as by
+ *  dt_app_correction_fit() from radius and soft, where auto_source. sampler
+ *  NULL: the photo as it is on screen, less precise than the photo itself unless it is shown at 100 %.
  *  Returns how many were added: all, or 0. */
 int dt_app_corrections_add(dt_app_correction_t *corrections,
                            const int count,
@@ -148,6 +161,18 @@ int dt_app_corrections_enable(const dt_mask_id_t *ids,
                               const int count,
                               const gboolean enabled);
 
+/** sets radius and soft near asked_radius and asked_soft, so that no dust is on
+ *  the edge: it would be spread all over the area. A dust that a stroke touches
+ *  is inside. Exactly as asked for a clone, or where nothing is better.
+ *  A click too near to another dust for that goes along a line around both, if
+ *  that one is corrected before it or is under the ring; it is fitted again, in
+ *  the same step, when that one changes. */
+void dt_app_correction_fit(dt_app_correction_t *c,
+                           const dt_app_sampler_t *sampler);
+
+/** it reads what it is to remove */
+gboolean dt_app_correction_on_its_source(const dt_app_correction_t *c);
+
 /** looks again for the best source of c, that is not changed in the photo
  *  until dt_app_correction_change() */
 void dt_app_correction_find_source(dt_app_correction_t *c,
@@ -157,6 +182,10 @@ void dt_app_correction_find_source(dt_app_correction_t *c,
  *  FALSE: there is no other. */
 gboolean dt_app_correction_other_source(const dt_mask_id_t id,
                                         const dt_app_sampler_t *sampler);
+
+/** a dust is under that place, or almost, that no correction covers */
+gboolean dt_app_corrections_leave_a_dust(const float u,
+                                         const float v);
 
 /** shows the photo without that correction, and changes nothing else: no
  *  history, no undo step. NO_MASKID: with all of them again. */
