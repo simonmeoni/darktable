@@ -126,10 +126,22 @@ class App:
             raise RuntimeError("the app did not open its probe in 60 s")
         os.set_blocking(self.probe.fileno(), True)
         self.send("ready")
-        self.window = self.xdotool("search", "--onlyvisible", "--class", "darktable").split()[-1]
+        self.window = self._main_window()
         self.xdotool("windowfocus", self.window)
         # away from everything
         self.move(self.size()[0] // 2, 3)
+
+    def _main_window(self):
+        # the window of the start may still be there: it is small, and closes
+        def area(window):
+            try:
+                g = self.xdotool("getwindowgeometry", "--shell", window)
+            except subprocess.CalledProcessError:
+                return 0
+            g = dict(l.split("=") for l in g.split())
+            return int(g["WIDTH"]) * int(g["HEIGHT"])
+        return max(self.xdotool("search", "--onlyvisible", "--class", "darktable").split(),
+                   key=area)
 
     def _read(self, process, answers):
         # not self.answers: the end of a run must not be read as that of the next
@@ -146,13 +158,28 @@ class App:
         self.probe.flush()
         name = line.split(" ")[0]
         while True:
-            answer = self.answers.get(timeout=timeout)
+            try:
+                answer = self.answers.get(timeout=timeout)
+            except queue.Empty:
+                raise RuntimeError("no answer to '%s' in %d s, see %s"
+                                   % (line, timeout, self._stacks())) from None
             if answer is None:
                 raise RuntimeError("the app stopped at '%s', see %s" % (line, self.log.name))
             if answer.split(" ")[0] == name:
                 return answer.partition(" ")[2]
             # said by itself, not in answer to this line
             self.events.append(answer)
+
+    def _stacks(self):
+        """where every thread of a frozen app is; a hang seldom comes twice"""
+        path = os.path.join(self.out, "%s-frozen-%d.txt" % (self.name, self.process.pid))
+        if not shutil.which("gdb"):
+            return self.log.name
+        with open(path, "wb") as f:
+            subprocess.run(["gdb", "-p", str(self.process.pid), "-batch", "-ex",
+                            "thread apply all bt 30"], stdout=f, stderr=subprocess.STDOUT,
+                           timeout=180)
+        return path
 
     def state(self):
         return json.loads(self.send("state"))
@@ -260,7 +287,7 @@ class App:
         self.xdotool("key", "Return")
         time.sleep(0.5)
         # a folder is opened first, then chosen
-        if dialog in self.xdotool("search", "--onlyvisible", "--class", "darktable").split():
+        if os.path.isdir(path) and dialog in self.xdotool("search", "--onlyvisible", "--class", "darktable").split():
             self.xdotool("key", "Return")
             time.sleep(0.5)
         self.xdotool("windowfocus", self.window)
