@@ -127,6 +127,8 @@ static dt_hash_t _corrections_hash(void)
 static void _forget(void)
 {
   if(_v.reviewing) _review_end(FALSE);
+  // it draws from the picture
+  if(_v.patches && !g_strcmp0(dt_app_sheet_current(), "planche")) dt_app_sheet_close();
   dt_app_proposals_free(_v.proposals);
   _v.proposals = NULL;
   dt_app_picture_free(_v.picture);

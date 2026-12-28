@@ -217,3 +217,18 @@ def test_an_arrow_ends_it(app, check):
     settle(app)
     check("and this one too", not app.state()["detail"])
     check.equal("with its correction", corrections(app), made)
+
+
+def test_another_photo_under_the_sheet(app, check):
+    _search(app)
+    bottom(app)
+    app.click_on("app-revue-planche")
+    idle(app)
+    settle(app)
+    check.equal("the sheet", app.state()["sheet"], "planche")
+    app.send("revue open 2")
+    state = app.wait(lambda s: s["photo"] == 2)
+    settle(app)
+    app.capture("planche-quittee")
+    check.equal("it is closed with its photo", (state["photo"], app.state()["sheet"]), (2, ""))
+    check.equal("nothing is left of it", _sheet(app)["count"], 0)
