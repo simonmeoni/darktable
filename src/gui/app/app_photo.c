@@ -345,7 +345,10 @@ void dt_app_flag(const dt_app_flag_t flag)
 
 static uint32_t _undo_filter(void)
 {
-  return dt_app_view() == DT_APP_PHOTO ? DT_UNDO_DEVELOP : DT_UNDO_LIGHTTABLE;
+  if(dt_app_view() != DT_APP_PHOTO) return DT_UNDO_LIGHTTABLE;
+  // the photo on screen is being left: its own steps are not those of the next one
+  return _asked_photo() == dt_app_photo()
+    ? DT_UNDO_DEVELOP : DT_UNDO_RATINGS | DT_UNDO_COLORLABELS | DT_UNDO_APP_SETTINGS;
 }
 
 // a note or a flag may belong to another photo than the one shown: say which
