@@ -19,9 +19,11 @@
 #include "gui/app/prereglages/prereglages_resume.h"
 
 #include "common/database.h"
+#include "common/datetime.h"
 #include "common/debug.h"
 #include "common/film.h"
 #include "common/image_cache.h"
+#include "common/mipmap_cache.h"
 #include "common/tags.h"
 #include "develop/lightroom.h"
 #include "gui/app/importer/importer_names.h"
@@ -256,6 +258,36 @@ static char *_fingerprint(const dt_imgid_t imgid)
 
 /* ---- waiting for darktable ---- */
 
+// put instead of the date with settings whose .xmp is still to come. NULL
+// would not do: it is also that of a photo we have never written. Later than
+// any file: control/crawler.c shows a window for a .xmp that is newer
+#define AWAITED (G_GINT64_CONSTANT(1) << 40)
+// in seconds, of a file against the library; that of control/crawler.c
+#define SKEW 2
+
+// a kill came between the settings and their .xmp, and the file is the one from
+// before. Not if it was changed since: that is the work of someone
+static gboolean _is_awaited(const dt_imgid_t imgid,
+                            const time_t modified)
+{
+  sqlite3_stmt *stmt;
+  DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
+                              "SELECT 1 FROM main.images WHERE id = ?1 AND write_timestamp = ?2",
+                              -1, &stmt, NULL);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  DT_DEBUG_SQLITE3_BIND_INT64(stmt, 2, AWAITED);
+  const gboolean awaited = sqlite3_step(stmt) == SQLITE_ROW;
+  sqlite3_finalize(stmt);
+  if(!awaited) return FALSE;
+  const dt_image_t *image = dt_image_cache_get(imgid, 'r');
+  if(!image) return FALSE;
+  GDateTime *changed = dt_datetime_gtimespan_to_gdatetime(image->change_timestamp);
+  dt_image_cache_read_release(image);
+  const gboolean older = changed && modified <= g_date_time_to_unix(changed) + SKEW;
+  if(changed) g_date_time_unref(changed);
+  return older;
+}
+
 // darktable dates each .xmp it has written, and only those
 static gboolean _is_written(const dt_imgid_t imgid)
 {
@@ -264,7 +296,12 @@ static gboolean _is_written(const dt_imgid_t imgid)
                               "SELECT write_timestamp FROM main.images WHERE id = ?1",
                               -1, &stmt, NULL);
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
-  const gboolean written = sqlite3_step(stmt) != SQLITE_ROW || sqlite3_column_int64(stmt, 0) > 0;
+  gboolean written = sqlite3_step(stmt) != SQLITE_ROW;
+  if(!written)
+  {
+    const gint64 date = sqlite3_column_int64(stmt, 0);
+    written = date > 0 && date != AWAITED;
+  }
   sqlite3_finalize(stmt);
   return written;
 }
@@ -273,9 +310,10 @@ static void _set_unwritten(const dt_imgid_t imgid)
 {
   sqlite3_stmt *stmt;
   DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
-                              "UPDATE main.images SET write_timestamp = NULL WHERE id = ?1",
+                              "UPDATE main.images SET write_timestamp = ?2 WHERE id = ?1",
                               -1, &stmt, NULL);
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  DT_DEBUG_SQLITE3_BIND_INT64(stmt, 2, AWAITED);
   sqlite3_step(stmt);
   sqlite3_finalize(stmt);
 }
@@ -585,20 +623,44 @@ static gboolean _put(const dt_imgid_t imgid,
   const _settings_t *settings = data;
   dt_develop_t *dev = dt_app_develop_open(imgid);
   if(!dev) return FALSE;
-  // the .xmp written from here on is the one with the settings
-  _set_unwritten(imgid);
   const gboolean off = dt_app_lr_is_off(settings->file, "EnableRetouch");
   gboolean spots = FALSE;
+  // the spots are rows of their own: with a kill before the settings the photo
+  // would be kept with nothing else. What needs a while comes before
+  dt_mipmap_buffer_t buf = { 0 };
+  dt_develop_t *again = NULL;
   if(settings->beside)
   {
+    // held, so that it is not decoded again
+    dt_mipmap_cache_get(&buf, imgid, DT_MIPMAP_FULL, DT_MIPMAP_BLOCKING, 'r');
+    if(!buf.buf || !buf.width || !buf.height)
+    {
+      dt_mipmap_cache_release(&buf);
+      dt_app_develop_close(dev);
+      return FALSE;
+    }
+    again = dt_app_develop_prepare(imgid);
+  }
+  // a thumbnail of the photo has it while it waits for the others to be read:
+  // not to wait for that in the transaction
+  dt_lock_image(imgid);
+  if(again)
+  {
+    dt_database_start_transaction(darktable.db);
     spots = _read_spots(imgid, dev, off);
     dt_app_develop_close(dev);
-    dev = dt_app_develop_open(imgid);
-    if(!dev) return TRUE;
+    dev = again;
+    dt_app_develop_read(dev);
   }
   const gboolean framed = _put_frame(dev, settings->file);
   dt_app_translation_put(dev, settings->t, 100.0);
-  dt_app_develop_write(dev);
+  if(!again) dt_database_start_transaction(darktable.db);
+  dt_app_develop_write_rows(dev);
+  // the .xmp written from here on is the one with the settings
+  _set_unwritten(imgid);
+  dt_database_release_transaction(darktable.db);
+  dt_unlock_image(imgid);
+  if(again) dt_mipmap_cache_release(&buf);
   dt_app_develop_close(dev);
 
   const dt_app_lr_entry_t *entry = dt_app_lr_entry(settings->file, "HasCrop");
@@ -686,9 +748,17 @@ static gboolean _has_own_settings(const dt_imgid_t imgid)
   return some;
 }
 
+static void _keep_not(GPtrArray *own,
+                      const char *path)
+{
+  for(guint i = own ? own->len : 0; i-- > 0;)
+    if(!g_strcmp0(((_kept_t *)g_ptr_array_index(own, i))->path, path)) g_ptr_array_remove_index(own, i);
+}
+
 // a kill may come between the settings in the library and their .xmp. TRUE if
-// one is asked for
-static gboolean _repair(const dt_imgid_t imgid)
+// one is asked for: it is not in own any more, which is put back
+static gboolean _repair(const dt_imgid_t imgid,
+                        GPtrArray *own)
 {
   if(dt_image_get_xmp_mode() == DT_WRITE_XMP_NEVER) return FALSE;
   gboolean asked = FALSE;
@@ -701,13 +771,36 @@ static gboolean _repair(const dt_imgid_t imgid)
     dt_image_path_append_version(id, path, sizeof(path));
     g_strlcat(path, ".xmp", sizeof(path));
     GStatBuf info;
-    if((!g_stat(path, &info) && info.st_size) || !_has_history(id)) continue;
+    const gboolean there = !g_stat(path, &info) && info.st_size;
+    if((there && !_is_awaited(id, info.st_mtime)) || !_has_history(id)) continue;
+    _keep_not(own, path);
     _set_unwritten(id);
     dt_image_synch_xmp(id);
     asked = TRUE;
   }
   g_list_free(ids);
   return asked;
+}
+
+// the import reads the photo and its .xmp between its rows. With their bytes in
+// the memory of the system, a slow disk does not hold the transaction. The raw
+// is read whole for its thumbnail in any case
+static void _read_ahead(const char *path)
+{
+  const char *dot = strrchr(path, '.');
+  char *beside = g_strdup_printf("%.*s.xmp", dot ? (int)(dot - path) : (int)strlen(path), path);
+  const char *const files[] = { path, beside };
+  const size_t size = 1 << 20;
+  char *bytes = g_malloc(size);
+  for(int i = 0; i < G_N_ELEMENTS(files); i++)
+  {
+    FILE *file = g_fopen(files[i], "rb");
+    if(!file) continue;
+    while(fread(bytes, 1, size, file) == size);
+    fclose(file);
+  }
+  g_free(bytes);
+  g_free(beside);
 }
 
 // not dt_app_import_add(), that has the .xmp written again in any case
@@ -723,7 +816,14 @@ static dt_imgid_t _add(const char *path,
     const dt_filmid_t filmid = dt_film_new(&film, folder);
     dt_film_cleanup(&film);
     g_free(folder);
-    if(dt_is_valid_filmid(filmid)) imgid = dt_image_import(filmid, path, TRUE, FALSE);
+    if(dt_is_valid_filmid(filmid))
+    {
+      _read_ahead(path);
+      // cut in the middle it would stay without its camera and its lens
+      dt_database_start_transaction(darktable.db);
+      imgid = dt_image_import(filmid, path, TRUE, FALSE);
+      dt_database_release_transaction(darktable.db);
+    }
   }
   if(!dt_is_valid_imgid(imgid) || !album) return imgid;
   char *tag = g_strconcat("albums|", album, NULL);
@@ -781,6 +881,7 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
     resumed->status = altered ? DT_APP_RESUME_KNOWN : DT_APP_RESUME_NO_SETTINGS_READ;
     resumed->why = altered ? "déjà réglée ici, ses réglages sont gardés"
       : "les réglages de son fichier .xmp d’ici n’ont pas pu être lus ; il est laissé tel quel";
+    resumed->rewritten = altered && _repair(imgid, own);
     if(own && own->len)
     {
       resumed->kept = own;
@@ -788,7 +889,6 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
     }
     else if(own)
       g_ptr_array_unref(own);
-    resumed->rewritten = altered && _repair(imgid);
     return resumed;
   }
   if(own) g_ptr_array_unref(own);
