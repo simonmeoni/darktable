@@ -114,7 +114,7 @@ def test_right_icons(app, check):
         check("%s opens %s" % (key.upper(), tool), app.state()["tools"][tool]["shown"])
 
 
-def test_retouch_module(app, check):
+def test_retouche(app, check):
     _photo(app)
     app.send("tool reglages")
     app.send("sleep 0.2")
@@ -123,27 +123,23 @@ def test_retouch_module(app, check):
     check.equal("no dot before", state["tools"]["retouche"]["used"], False)
     history = state["history"]
     app.key("t")
-    check.equal("darktable's retouch is active",
-                app.wait(lambda s: s["module"] == "retouch")["module"], "retouch")
-    place = app.where("app-module-retouch")
-    check("its controls are in the panel", place and place[2] > 200 and place[3] > 100, place)
-    # the circle, first of its shapes
-    app.click(place[0] + place[2] - 94, place[1] + 32)
+    app.wait(lambda s: s["tools"]["retouche"]["shown"])
+    check("its controls are in the panel", app.where("app-retouche-tiles"))
+    check.equal("not darktable's", app.state()["module"], "")
     x, y, width, height = _zones(app)["photo"]
     app.click(x + width // 3, y + height // 3)
     app.send("ready")
     state = app.wait(lambda s: s["tools"]["retouche"]["used"])
     check("a spot is corrected, the icon has its dot", state["tools"]["retouche"]["used"])
-    marks = app.state()["marks"]
     app.key("h")
-    check("H hides or shows its marks", app.state()["marks"] != marks, marks)
+    check("H hides its marks", app.state()["tools"]["retouche"]["marks_hidden"])
     app.key("h")
-    check.equal("H again", app.state()["marks"], marks)
+    check("H again", not app.state()["tools"]["retouche"]["marks_hidden"])
     app.key("Right")
     app.send("ready")
-    state = app.wait(lambda s: s["module"] == "retouch")
+    state = app.wait(lambda s: s["tools"]["retouche"]["shown"])
     check("the next photo has the tool, not the dot",
-          state["module"] == "retouch" and not state["tools"]["retouche"]["used"], state["module"])
+          state["tools"]["retouche"]["shown"] and not state["tools"]["retouche"]["used"])
     app.key("Left")
     app.send("ready")
     check("the first one has it", app.wait(lambda s: s["tools"]["retouche"]["used"])
@@ -151,10 +147,9 @@ def test_retouch_module(app, check):
     app.key("Escape")
     app.wait(lambda s: s["view"] == "grid")
     _photo(app)
-    check.equal("still there after the grid",
-                app.wait(lambda s: s["module"] == "retouch")["module"], "retouch")
+    check("still there after the grid",
+          app.wait(lambda s: s["tools"]["retouche"]["shown"])["tools"]["retouche"]["shown"])
     # darktable forgets the undo steps of a photo that is left
-    app.click(place[0] + place[2] - 94, place[1] + 32)
     app.click(x + width // 2, y + height // 2)
     app.send("ready")
     after = app.wait(lambda s: s["undo"])

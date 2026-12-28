@@ -35,6 +35,7 @@ typedef struct dt_app_canvas_view_t
   int (*button_released)(dt_view_t *, double, double, int, uint32_t);
   void (*scrolled)(dt_view_t *, double, double, int, int);
   gboolean (*gesture_pan)(dt_view_t *, double, double, double, double, int);
+  void (*leave)(dt_view_t *);
 } dt_app_canvas_view_t;
 
 static dt_app_canvas_view_t _darkroom;
@@ -52,10 +53,10 @@ static dt_app_pointer_t _pointer = { .pressure = 1.0 };
 typedef struct _place_t
 {
   dt_develop_t *dev;
-  float width, height;   // of the original, in the preview pipe
-  float shown_w, shown_h; // of the photo once developed, there too
+  float width, height;   // of the original
+  float shown_w, shown_h; // of the photo once developed
   float cx, cy, vx, vy;  // the same point there, and in the view
-  float sx, sy;          // from a pixel of the view to one of the preview
+  float sx, sy;          // from a pixel of the view to one of the photo
 } _place_t;
 
 // what views/darkroom.c does for the points of the masks, in one step
@@ -64,17 +65,16 @@ static gboolean _place(_place_t *p)
   if(!dt_app_in_darkroom()) return FALSE;
   dt_develop_t *dev = darktable.develop;
   dt_dev_viewport_t *port = &dev->full;
-  if(!port->pipe || !dev->preview_pipe || port->pipe->loading) return FALSE;
-
-  int full_w = 0, full_h = 0;
-  if(!dt_dev_get_preview_size(dev, &p->shown_w, &p->shown_h)
-     || !dt_dev_get_processed_size(port, &full_w, &full_h) || full_w < 1 || full_h < 1
-     || port->pipe->iwidth < 1 || port->pipe->iheight < 1
-     || dev->preview_pipe->iwidth < 1 || dev->preview_pipe->iheight < 1)
+  // with the pipe that draws the photo: the sizes of the preview are rounded
+  dt_dev_pixelpipe_t *pipe = port->pipe;
+  if(!pipe || pipe->loading || pipe->iwidth < 1 || pipe->iheight < 1
+     || pipe->processed_width < 1 || pipe->processed_height < 1)
     return FALSE;
   p->dev = dev;
-  p->width = dev->preview_pipe->iwidth;
-  p->height = dev->preview_pipe->iheight;
+  p->width = pipe->iwidth;
+  p->height = pipe->iheight;
+  p->shown_w = pipe->processed_width;
+  p->shown_h = pipe->processed_height;
 
   dt_dev_zoom_t zoom;
   int closeup = 0;
@@ -82,16 +82,14 @@ static gboolean _place(_place_t *p)
   const float scale = dt_dev_get_zoom_scale(port, zoom, 1 << closeup, FALSE);
   if(!(scale > 0.0f)) return FALSE;
 
-  float center[2] = { port->zoom_x * p->width / port->pipe->iwidth,
-                      port->zoom_y * p->height / port->pipe->iheight };
-  dt_dev_distort_transform_plus(dev, dev->preview_pipe, 0, DT_DEV_TRANSFORM_DIR_ALL_GEOMETRY,
+  float center[2] = { port->zoom_x, port->zoom_y };
+  dt_dev_distort_transform_plus(dev, pipe, 0, DT_DEV_TRANSFORM_DIR_ALL_GEOMETRY,
                                 center, 1);
   p->cx = center[0];
   p->cy = center[1];
   p->vx = port->border_size + 0.5f * port->width;
   p->vy = port->border_size + 0.5f * port->height;
-  p->sx = p->shown_w / (full_w * scale);
-  p->sy = p->shown_h / (full_h * scale);
+  p->sx = p->sy = 1.0f / scale;
   return TRUE;
 }
 
@@ -105,7 +103,8 @@ gboolean dt_app_view_to_photo(float *points,
     points[2 * i] = p.cx + (points[2 * i] - p.vx) * p.sx;
     points[2 * i + 1] = p.cy + (points[2 * i + 1] - p.vy) * p.sy;
   }
-  dt_dev_distort_backtransform(p.dev, points, count);
+  dt_dev_distort_backtransform_plus(p.dev, p.dev->full.pipe, 0, DT_DEV_TRANSFORM_DIR_ALL_GEOMETRY,
+                                    points, count);
   for(size_t i = 0; i < count; i++)
   {
     points[2 * i] /= p.width;
@@ -124,7 +123,8 @@ gboolean dt_app_photo_to_view(float *points,
     points[2 * i] *= p.width;
     points[2 * i + 1] *= p.height;
   }
-  dt_dev_distort_transform(p.dev, points, count);
+  dt_dev_distort_transform_plus(p.dev, p.dev->full.pipe, 0, DT_DEV_TRANSFORM_DIR_ALL_GEOMETRY,
+                                points, count);
   for(size_t i = 0; i < count; i++)
   {
     points[2 * i] = p.vx + (points[2 * i] - p.cx) / p.sx;
@@ -228,6 +228,20 @@ static void _update_cursor(void)
     _user;                                                                      \
   })
 
+/* the size the photo is laid out for must be that of the widget, or it is drawn
+   beside the place of the clicks. When a photo is opened before the main loop
+   runs, dt_gui_gtk_run() (gui/gtk.c) then sets a size 16 pixels too small, and
+   no configure event comes after it. */
+static void _follow_size(dt_view_t *view)
+{
+  GtkWidget *center = dt_ui_center(darktable.gui->ui);
+  const int width = gtk_widget_get_allocated_width(center);
+  const int height = gtk_widget_get_allocated_height(center);
+  const dt_dev_viewport_t *port = &darktable.develop->full;
+  if(port->orig_width != width || port->orig_height != height)
+    view->configure(view, width, height);
+}
+
 static void _mouse_enter(dt_view_t *view)
 {
   _darkroom.mouse_enter(view);
@@ -260,6 +274,7 @@ static void _mouse_moved(dt_view_t *view,
                          double pressure,
                          int which)
 {
+  _follow_size(view);
   // the event that says it came in is not always sent
   _inside = TRUE;
   if(!_listening() && !_grab)
@@ -281,6 +296,13 @@ static void _mouse_moved(dt_view_t *view,
   _update_cursor();
 }
 
+static int _presses = 0;
+
+int dt_app_canvas_presses(void)
+{
+  return _presses;
+}
+
 static int _button_pressed(dt_view_t *view,
                            double x,
                            double y,
@@ -289,6 +311,8 @@ static int _button_pressed(dt_view_t *view,
                            int type,
                            uint32_t state)
 {
+  _presses++;
+  _follow_size(view);
   // a second button during a gesture belongs to nobody
   if(_grab) return 1;
   if(_listening())
@@ -368,6 +392,7 @@ static void _expose(dt_view_t *view,
                     int32_t x,
                     int32_t y)
 {
+  _follow_size(view);
   cairo_save(cr);
   _darkroom.expose(view, cr, width, height, x, y);
   cairo_restore(cr);
@@ -455,6 +480,24 @@ void dt_app_canvas_set_tool(const dt_app_canvas_t *c)
   dt_app_canvas_redraw();
 }
 
+void dt_app_canvas_settle(void)
+{
+  GSList *all = g_slist_copy(_stack);
+  for(const GSList *l = all; l; l = g_slist_next(l))
+  {
+    const dt_app_canvas_t *c = l->data;
+    if(g_slist_find(_stack, c) && c->settle) c->settle();
+  }
+  g_slist_free(all);
+}
+
+// also when the app quits: the history is written there
+static void _leave(dt_view_t *view)
+{
+  dt_app_canvas_settle();
+  _darkroom.leave(view);
+}
+
 void dt_app_canvas_redraw(void)
 {
   _update_cursor();
@@ -478,6 +521,7 @@ void dt_app_canvas_init(void)
     WRAP(button_released);
     WRAP(scrolled);
     WRAP(gesture_pan);
+    WRAP(leave);
 #undef WRAP
   }
 }

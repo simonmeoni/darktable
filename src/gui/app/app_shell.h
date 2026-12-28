@@ -162,6 +162,9 @@ typedef struct dt_app_canvas_t
   /** a CSS cursor name ("crosshair"), "none" for a cursor that draw() makes,
    *  NULL to leave the choice to the handler under this one */
   const char *(*cursor)(const dt_app_pointer_t *p);
+  /** ends at once a gesture that is still open and records it: called before an
+   *  undo, a redo, a sheet, and when the photo view is left. May be NULL. */
+  void (*settle)(void);
 } dt_app_canvas_t;
 
 /** puts a handler above the one of the open tool, for a mode of it such as a

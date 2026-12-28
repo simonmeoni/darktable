@@ -55,6 +55,10 @@ ready
 sleep 1
 font app-title-retouche
 capture $out/photo-retouche.png
+press 0.85 0.2
+ready
+sleep 1
+capture $out/photo-corrigee.png
 cairo off
 sleep 1
 ready
@@ -73,8 +77,9 @@ screencapture -x "$out/ecran.png" || true
 kill -0 "$pid"
 grep 'startup took' "$out/app.log" || { kill -9 "$pid"; exit 1; }
 if ! grep '^\[app\] state' "$out/app.log" | tee "$out/etat.json" \
-     | grep -q '"view":"photo".*"module":"retouch"' \
-   || ! test -s "$out/grille.png" || ! test -s "$out/photo-retouche.png"; then
+     | grep -q '"view":"photo".*"retouche":{"open":true[^}]*"count":1' \
+   || ! test -s "$out/grille.png" || ! test -s "$out/photo-retouche.png" \
+   || ! test -s "$out/photo-corrigee.png"; then
   kill -9 "$pid"
   exit 1
 fi

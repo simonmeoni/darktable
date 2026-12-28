@@ -272,7 +272,10 @@ static void _undo_do_undo_redo(dt_undo_t *self,
           if(l) item = (dt_undo_item_t *)l->data;
         } while(l
                 && (item->type & filter)
-                && (in_group || (fabs(item->ts - first_item_ts) < MAX_TIME_PERIOD)));
+                // in the app one action is one step, however fast they come:
+                // what an action records several times is in a group
+                && (in_group || (!dt_app_shell_active()
+                                 && fabs(item->ts - first_item_ts) < MAX_TIME_PERIOD)));
       }
 
       break;

@@ -164,6 +164,14 @@ static void _photo_activated(gpointer instance,
   dt_app_grid_remember();
 }
 
+// raised before the history of the photo that is left is written, whatever the
+// way to the other one (_dev_change_image() of views/darkroom.c)
+static void _photo_is_left(gpointer instance,
+                           gpointer data)
+{
+  dt_app_canvas_settle();
+}
+
 void dt_app_open_photo(const dt_imgid_t imgid)
 {
   if(!dt_is_valid_imgid(imgid)) return;
@@ -213,11 +221,27 @@ void dt_app_step_photo(const int step)
   dt_thumbtable_ensure_imgid_visibility(dt_ui_thumbtable(darktable.gui->ui), next);
 }
 
+// where the pointer is in the view, FALSE when it is not over the photo
+static gboolean _pointer_on_photo(int *x,
+                                  int *y)
+{
+  GdkRectangle shown;
+  GdkWindow *view = gtk_widget_get_window(dt_ui_center(darktable.gui->ui));
+  GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+  return view && seat && dt_app_photo_shown(&shown)
+         && gdk_device_get_window_at_position(gdk_seat_get_pointer(seat), x, y) == view
+         && *x >= shown.x && *y >= shown.y
+         && *x < shown.x + shown.width && *y < shown.y + shown.height;
+}
+
+// what is under the pointer stays there. From a button, the center does
 void dt_app_set_detail(const gboolean detail)
 {
   if(!dt_app_in_darkroom()) return;
+  int x = -1, y = -1;
+  if(!detail || !_pointer_on_photo(&x, &y)) x = y = -1;
   dt_dev_zoom_move(&darktable.develop->full, detail ? DT_ZOOM_1 : DT_ZOOM_FIT,
-                   0.0f, 0, -1.0f, -1.0f, TRUE);
+                   0.0f, 0, x, y, TRUE);
   dt_app_refresh();
 }
 
@@ -322,32 +346,6 @@ static uint32_t _undo_filter(void)
   return dt_app_view() == DT_APP_PHOTO ? DT_UNDO_DEVELOP : DT_UNDO_LIGHTTABLE;
 }
 
-// darktable switches the retouch module on as soon as a shape is chosen, one
-// step before the correction itself. That step changes nothing in the photo:
-// it goes with the one that follows it.
-static gboolean _only_switched_on(const dt_undo_action_t action)
-{
-  if(dt_undo_next_type(darktable.undo, _undo_filter(), action) != DT_UNDO_HISTORY
-     || !dt_app_in_darkroom())
-    return FALSE;
-  const dt_develop_t *dev = darktable.develop;
-  const dt_dev_history_item_t *last =
-    dev->history_end > 0 ? g_list_nth_data(dev->history, dev->history_end - 1) : NULL;
-  if(!last || !last->enabled
-     || (strcmp(last->op_name, "retouch") && strcmp(last->op_name, "spots"))
-     || dt_app_module_shapes(last->op_name))
-    return FALSE;
-  // without shapes too when the last correction was deleted: a real step
-  gboolean was_on = FALSE;
-  int i = 0;
-  for(const GList *l = dev->history; l && i < dev->history_end - 1; l = g_list_next(l), i++)
-  {
-    const dt_dev_history_item_t *item = l->data;
-    if(item->module == last->module) was_on = item->enabled;
-  }
-  return !was_on;
-}
-
 // a note or a flag may belong to another photo than the one shown: say which
 static void _say(const char *done,
                  const dt_undo_type_t type)
@@ -368,30 +366,23 @@ static void _say(const char *done,
 
 static void _undo(void)
 {
+  dt_app_canvas_settle();
   dt_app_shape_cancel();
   if(!dt_app_can_undo()) return;
-  if(_only_switched_on(DT_ACTION_UNDO))
-    dt_undo_do_undo(darktable.undo, DT_UNDO_HISTORY);
   const dt_undo_type_t type =
     dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_UNDO);
-  if(type != DT_UNDO_NONE)
-  {
-    dt_undo_do_undo(darktable.undo, _undo_filter());
-    if(_only_switched_on(DT_ACTION_UNDO))
-      dt_undo_do_undo(darktable.undo, DT_UNDO_HISTORY);
-  }
+  dt_undo_do_undo(darktable.undo, _undo_filter());
   _say("Annulé", type);
   dt_app_photo_changed();
 }
 
 static void _redo(void)
 {
+  dt_app_canvas_settle();
   const dt_undo_type_t type =
     dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_REDO);
   if(type == DT_UNDO_NONE) return;
   dt_undo_do_redo(darktable.undo, _undo_filter());
-  if(_only_switched_on(DT_ACTION_REDO))
-    dt_undo_do_redo(darktable.undo, DT_UNDO_HISTORY);
   _say("Rétabli", type);
   dt_app_photo_changed();
 }
@@ -585,6 +576,7 @@ static void _center_allocated(GtkWidget *widget,
 
 void dt_app_photo_init(void)
 {
+  DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_ACTIVE_IMAGES_CHANGE, _photo_is_left, NULL);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_VIEWMANAGER_THUMBTABLE_ACTIVATE, _photo_activated, NULL);
   g_signal_connect(dt_ui_center_base(darktable.gui->ui), "size-allocate",
                    G_CALLBACK(_center_allocated), NULL);
