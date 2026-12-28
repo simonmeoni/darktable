@@ -186,3 +186,15 @@ def test_what_the_end_says(app, check):
     app.key("n", "n", "n", "Return", "Return", "BackSpace", "BackSpace")
     idle(app)
     check.equal("two of each", _over(app), "Revue terminée : 2 corrigées, 2 refusées")
+
+
+def test_a_change_of_mind(app, check):
+    _open(app, 2)
+    _search(app)
+    app.key("n", "BackSpace", "shift+n", "Return")
+    idle(app)
+    check.equal("refused, then corrected", _over(app), "Revue terminée : 1 corrigée, 0 refusée")
+    app.key("n", "n", "Return")
+    idle(app)
+    app.key("shift+n", "BackSpace")
+    check.equal("corrected, then refused", _over(app), "Revue terminée : 0 corrigée, 1 refusée")

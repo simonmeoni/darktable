@@ -67,13 +67,16 @@ static struct
 
   // the review: where each one is, and what was done
   gboolean reviewing;
-  int *walk, at, count, accepted, refused;
+  int *walk, at, count;
+  char *said; // of each, the last word: 0, _ACCEPTED or _REFUSED
   dt_dev_zoom_t zoom;
   int closeup;
   float zoom_x, zoom_y, zoom_scale;
 } _v = { .imgid = NO_IMGID };
 
 static void _sync(void);
+enum { _ACCEPTED = 1, _REFUSED };
+
 static void _review_end(const gboolean told);
 
 /* ---- what is proposed ---- */
@@ -467,8 +470,16 @@ static void _review_show(void)
 static void _review_end(const gboolean told)
 {
   _v.reviewing = FALSE;
+  int accepted = 0, refused = 0;
+  for(int i = 0; i < _v.count; i++)
+  {
+    accepted += _v.said[i] == _ACCEPTED;
+    refused += _v.said[i] == _REFUSED;
+  }
   g_free(_v.walk);
   _v.walk = NULL;
+  g_free(_v.said);
+  _v.said = NULL;
   dt_dev_viewport_t *port = &darktable.develop->full;
   if(dt_app_view() == DT_APP_PHOTO && dt_app_photo() == _v.imgid)
   {
@@ -478,8 +489,8 @@ static void _review_end(const gboolean told)
     dt_app_refresh();
   }
   if(!told) return;
-  gchar *text = g_strdup_printf("Revue terminée : %d corrigée%s, %d refusée%s", _v.accepted,
-                                _v.accepted > 1 ? "s" : "", _v.refused, _v.refused > 1 ? "s" : "");
+  gchar *text = g_strdup_printf("Revue terminée : %d corrigée%s, %d refusée%s", accepted,
+                                accepted > 1 ? "s" : "", refused, refused > 1 ? "s" : "");
   dt_app_toast(text);
   g_free(text);
 }
@@ -515,7 +526,8 @@ static gboolean _review_next(void)
   dt_dev_get_viewport_params(port, &_v.zoom, &_v.closeup, &_v.zoom_x, &_v.zoom_y);
   _v.zoom_scale = port->zoom_scale;
   _v.walk = dt_app_proposals_walk(_v.proposals, &_v.count);
-  _v.at = _v.accepted = _v.refused = 0;
+  _v.said = g_new0(char, _v.count + 1);
+  _v.at = 0;
   _v.reviewing = TRUE;
   _v.hidden = FALSE;
   dt_app_section_set_open(_v.section, TRUE);
@@ -545,7 +557,7 @@ static gboolean _review_accept(void)
   {
     _v.proposals->list[index].refused = FALSE;
     g_array_append_val(_v.waiting, index);
-    _v.accepted++;
+    _v.said[_v.at] = _ACCEPTED;
     _next_waiting();
   }
   _review_step(1);
@@ -557,10 +569,10 @@ static gboolean _review_refuse(void)
   if(!_v.reviewing) return FALSE;
   const int index = _v.walk[_v.at];
   const dt_mask_id_t made = _made(index);
-  if(dt_is_valid_maskid(made) && dt_app_corrections_remove(&made, 1)) _v.accepted--;
+  if(dt_is_valid_maskid(made)) dt_app_corrections_remove(&made, 1);
   for(guint i = 0; i < _v.waiting->len; i++)
     if(g_array_index(_v.waiting, int, i) == index) g_array_remove_index(_v.waiting, i--);
-  if(!_v.proposals->list[index].refused) _v.refused++;
+  _v.said[_v.at] = _REFUSED;
   _v.proposals->list[index].refused = TRUE;
   _update(TRUE);
   _review_step(1);
@@ -879,9 +891,6 @@ static void _photo_changed(gpointer instance,
     if(_v.work) dt_app_work_leave(_v.work);
     _v.work = NULL;
     _v.searching = FALSE;
-    _v.reviewing = FALSE;
-    g_free(_v.walk);
-    _v.walk = NULL;
     _forget();
     _v.imgid = imgid;
     _v.kind = dt_is_valid_imgid(imgid) ? dt_app_search_kind_for(imgid) : DT_APP_SEARCH_SCAN;
