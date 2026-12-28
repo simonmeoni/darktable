@@ -203,7 +203,10 @@ void dt_app_version_write_xmp(const dt_imgid_t version)
   g_free(xmp);
   g_free(row.filename);
   if(taken) dt_app_version_renumber(version);
+  // or a thumbnail read meanwhile leaves it a part of the history
+  dt_lock_image(version);
   dt_image_write_sidecar_file(version);
+  dt_unlock_image(version);
 }
 
 void dt_app_version_remove_file(const dt_imgid_t version,

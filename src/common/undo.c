@@ -346,9 +346,10 @@ void dt_undo_clear(dt_undo_t *self, uint32_t filter)
 {
   if(!self) return;
 
-  // in the app, notes and flags can be undone from any photo and any view
+  // in the app, notes, flags and what was done to several photos can be undone
+  // from any photo and any view
   const gboolean keep = dt_app_shell_active();
-  if(keep) filter &= ~(DT_UNDO_RATINGS | DT_UNDO_COLORLABELS);
+  if(keep) filter &= ~(DT_UNDO_RATINGS | DT_UNDO_COLORLABELS | DT_UNDO_APP_SETTINGS);
 
   LOCK;
   _undo_clear_list(&self->undo_list, filter);
@@ -370,11 +371,19 @@ dt_undo_type_t dt_undo_next_type(dt_undo_t *self,
   dt_undo_type_t type = DT_UNDO_NONE;
   LOCK;
   for(const GList *l = action == DT_ACTION_UNDO ? self->undo_list : self->redo_list;
-      l && !type;
+      l;
       l = g_list_next(l))
   {
     const dt_undo_item_t *item = l->data;
-    if(item->type & filter) type = item->type;
+    if(!(item->type & filter)) continue;
+    type = item->type;
+    if(!item->is_group) break;
+    // the marker only says what the group was opened for
+    dt_undo_type_t inside = DT_UNDO_NONE;
+    for(l = g_list_next(l); l && !((dt_undo_item_t *)l->data)->is_group; l = g_list_next(l))
+      inside |= ((dt_undo_item_t *)l->data)->type;
+    if(inside) type = inside;
+    break;
   }
   UNLOCK;
   return type;

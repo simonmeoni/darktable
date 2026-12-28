@@ -38,8 +38,17 @@ void dt_app_translation_put(dt_develop_t *dev,
  *  thread. */
 dt_develop_t *dt_app_develop_open(const dt_imgid_t imgid);
 
-/** writes the history in the library, says that the photo was changed */
+/** the same in two steps, for a transaction of the caller: only the second one
+ *  belongs in it, the first one may read the file. The raw has to be read */
+dt_develop_t *dt_app_develop_prepare(const dt_imgid_t imgid);
+void dt_app_develop_read(dt_develop_t *dev);
+
+/** writes the history in the library, says that the photo was changed. All of
+ *  it or nothing, if the app is killed */
 void dt_app_develop_write(dt_develop_t *dev);
+
+/** the same in a transaction of the caller */
+void dt_app_develop_write_rows(dt_develop_t *dev);
 
 void dt_app_develop_close(dt_develop_t *dev);
 

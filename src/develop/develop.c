@@ -2530,6 +2530,11 @@ void dt_dev_read_history_ext(dt_develop_t *dev,
 
   dt_ioppr_set_default_iop_order(dev, imgid);
 
+  // the history is written each time a photo is read, a thumbnail included, and
+  // the modules that every photo gets the first time: a crash between two rows
+  // would leave it with a part of them
+  dt_database_start_transaction(darktable.db);
+
   if(!no_image)
   {
     // cleanup
@@ -3003,6 +3008,7 @@ void dt_dev_read_history_ext(dt_develop_t *dev,
   }
 
   end_rh:
+  dt_database_release_transaction(darktable.db);
   dt_unlock_image(imgid);
 }
 

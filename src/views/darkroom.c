@@ -1401,6 +1401,7 @@ static void _fire_darkroom_image_loaded_event(const bool clean,
 #endif
 
 static gboolean _dev_load_requested_image(gpointer user_data);
+static guint _load_id = 0;
 
 static void _dev_change_image(dt_develop_t *dev,
                               const dt_imgid_t imgid)
@@ -1508,7 +1509,9 @@ static void _dev_change_image(dt_develop_t *dev,
   darktable.develop->autosaving = (double)dt_conf_get_int("autosave_interval") > 1.0;
   darktable.develop->autosave_time = dt_get_wtime() + 10.0;
 
-  g_idle_add(_dev_load_requested_image, dev);
+  // one for all the changes that wait: each would read the last photo asked for
+  // again, and drop what was done to it since
+  if(!_load_id) _load_id = g_idle_add(_dev_load_requested_image, dev);
 }
 
 static gboolean _dev_load_requested_image(gpointer user_data)
@@ -1517,7 +1520,11 @@ static gboolean _dev_load_requested_image(gpointer user_data)
   const dt_imgid_t imgid = dev->requested_id;
 
   if(dev->image_storage.id == NO_IMGID
-     && dev->image_storage.id == imgid) return G_SOURCE_REMOVE;
+     && dev->image_storage.id == imgid)
+  {
+    _load_id = 0;
+    return G_SOURCE_REMOVE;
+  }
 
   // make sure we can destroy and re-setup the pixel pipes.
   // we acquire the pipe locks, which will block the processing threads
@@ -1541,6 +1548,7 @@ static gboolean _dev_load_requested_image(gpointer user_data)
     return G_SOURCE_CONTINUE;
   }
 
+  _load_id = 0;
   const dt_imgid_t old_imgid = dev->image_storage.id;
 
   dt_overlay_add_from_history(old_imgid);
@@ -1720,6 +1728,8 @@ static gboolean _dev_load_requested_image(gpointer user_data)
     }
   }
   _expand_focused_instance(dev);
+
+  dt_app_shell_photo_read();
 
   // Signal develop initialize
   DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_IMAGE_CHANGED);
@@ -4021,6 +4031,8 @@ void enter(dt_view_t *self)
       dt_iop_reload_defaults(module);
     }
   }
+
+  dt_app_shell_photo_read();
 
   /* signal that darktable.develop is initialized and ready to be used */
   DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_INITIALIZE);

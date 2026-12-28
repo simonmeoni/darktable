@@ -28,7 +28,7 @@ typedef struct _sheet_t
 
 static GList *_sheets = NULL;
 static _sheet_t *_open = NULL;
-static GtkWidget *_layer = NULL, *_place = NULL;
+static GtkWidget *_layer = NULL, *_place = NULL, *_front = NULL;
 
 static _sheet_t *_sheet(const char *id)
 {
@@ -121,6 +121,7 @@ void dt_app_sheet_open(const char *id,
   _open = s;
   gtk_widget_show(s->box);
   gtk_widget_show(_layer);
+  dt_app_message_sheet_changed(TRUE);
   dt_app_release_focus();
   _remember_focus(s, NULL);
   if(s->def.opened) s->def.opened(data);
@@ -133,6 +134,7 @@ void dt_app_sheet_close(void)
   if(!_open) return;
   _sheet_t *s = _open;
   _open = NULL;
+  dt_app_message_sheet_changed(FALSE);
   gtk_widget_hide(_layer);
   gtk_widget_hide(s->box);
   dt_app_release_focus();
@@ -168,6 +170,16 @@ gboolean dt_app_sheet_tab(const gboolean backwards)
   return TRUE;
 }
 
+static gboolean _is_inside(GtkWidget *widget,
+                           const double x,
+                           const double y)
+{
+  int wx = 0, wy = 0;
+  gtk_widget_translate_coordinates(_layer, widget, x, y, &wx, &wy);
+  return wx >= 0 && wy >= 0 && wx < gtk_widget_get_allocated_width(widget)
+         && wy < gtk_widget_get_allocated_height(widget);
+}
+
 static void _layer_pressed(GtkGestureSingle *gesture,
                            const int n_press,
                            const double x,
@@ -176,12 +188,7 @@ static void _layer_pressed(GtkGestureSingle *gesture,
 {
   // claimed, inside or outside: nothing behind may hear it
   dt_gui_claim(gesture);
-  if(!_open) return;
-  int sx = 0, sy = 0;
-  gtk_widget_translate_coordinates(_layer, _open->box, x, y, &sx, &sy);
-  if(sx < 0 || sy < 0 || sx >= gtk_widget_get_allocated_width(_open->box)
-     || sy >= gtk_widget_get_allocated_height(_open->box))
-    dt_app_sheet_close();
+  if(_open && !_is_inside(_open->box, x, y) && !_is_inside(_front, x, y)) dt_app_sheet_close();
 }
 
 static gboolean _swallow_scroll(GtkWidget *widget,
@@ -197,13 +204,18 @@ GtkWidget *dt_app_sheet_layer_new(void)
   gtk_widget_set_halign(_place, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(_place, GTK_ALIGN_CENTER);
   gtk_widget_show(_place);
+  _front = dt_app_message_front_new();
+  GtkWidget *over = gtk_overlay_new();
+  gtk_container_add(GTK_CONTAINER(over), _place);
+  gtk_overlay_add_overlay(GTK_OVERLAY(over), _front);
+  gtk_widget_show(over);
 
   // its own window, for nothing behind the sheet to be clicked or scrolled
   _layer = gtk_event_box_new();
   gtk_widget_set_name(_layer, "app-sheet-layer");
   gtk_widget_add_events(_layer, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK
                                 | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
-  gtk_container_add(GTK_CONTAINER(_layer), _place);
+  gtk_container_add(GTK_CONTAINER(_layer), over);
   dt_gui_connect_click(_layer, _layer_pressed, NULL, NULL);
   g_signal_connect(_layer, "scroll-event", G_CALLBACK(_swallow_scroll), NULL);
   gtk_widget_set_no_show_all(_layer, TRUE);

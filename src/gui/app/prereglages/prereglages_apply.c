@@ -19,6 +19,7 @@
 #include "gui/app/prereglages/prereglages_apply.h"
 
 #include "common/colorspaces.h"
+#include "common/database.h"
 #include "common/image.h"
 #include "common/image_cache.h"
 #include "common/iop_order.h"
@@ -235,6 +236,24 @@ void dt_app_translation_put(dt_develop_t *dev,
 
 /* ---- photos of the library ---- */
 
+dt_develop_t *dt_app_develop_prepare(const dt_imgid_t imgid)
+{
+  dt_develop_t *dev = malloc(sizeof(dt_develop_t));
+  dt_dev_init(dev, FALSE);
+  const dt_image_t *image = dt_image_cache_get(imgid, 'r');
+  dev->image_storage = *image;
+  dt_image_cache_read_release(image);
+  dev->requested_id = imgid;
+  dev->iop = dt_iop_load_modules(dev);
+  return dev;
+}
+
+void dt_app_develop_read(dt_develop_t *dev)
+{
+  dt_dev_read_history_ext(dev, dev->image_storage.id, FALSE);
+  dt_dev_pop_history_items_ext(dev, dev->history_end);
+}
+
 dt_develop_t *dt_app_develop_open(const dt_imgid_t imgid)
 {
   // the camera's white balance is only known once the raw is read
@@ -251,13 +270,20 @@ dt_develop_t *dt_app_develop_open(const dt_imgid_t imgid)
   return dev;
 }
 
-void dt_app_develop_write(dt_develop_t *dev)
+void dt_app_develop_write_rows(dt_develop_t *dev)
 {
   const dt_imgid_t imgid = dev->image_storage.id;
   dt_dev_write_history_ext(dev, imgid);
   guint tag = 0;
   if(dt_tag_new("darktable|changed", &tag)) dt_tag_attach(tag, imgid, FALSE, FALSE);
   dt_image_cache_set_change_timestamp(imgid);
+}
+
+void dt_app_develop_write(dt_develop_t *dev)
+{
+  dt_database_start_transaction(darktable.db);
+  dt_app_develop_write_rows(dev);
+  dt_database_release_transaction(darktable.db);
 }
 
 void dt_app_develop_close(dt_develop_t *dev)

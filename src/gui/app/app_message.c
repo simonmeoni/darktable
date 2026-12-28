@@ -31,6 +31,7 @@ typedef struct _progress_t
 } _progress_t;
 
 static GtkWidget *_layer = NULL;
+static GtkWidget *_front = NULL; // the same in the layer of the sheets, for a question
 static GtkWidget *_toast = NULL;
 static guint _toast_id = 0;
 static GList *_running = NULL; // _progress_t, GUI thread only
@@ -57,6 +58,7 @@ typedef struct _order_t
   _kind_t kind;
   char *text, *detail, *button;
   gboolean attention;
+  gboolean front;
   dt_app_action_t action;
   gpointer data;
   guint id;
@@ -72,7 +74,8 @@ static void _order_free(gpointer data)
   g_free(o);
 }
 
-static GtkWidget *_pill_new(const char *text,
+static GtkWidget *_pill_new(GtkWidget *layer,
+                            const char *text,
                             const gboolean attention)
 {
   GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
@@ -83,8 +86,8 @@ static GtkWidget *_pill_new(const char *text,
   gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
   if(attention) dt_gui_add_class(label, "app-attention");
   dt_gui_box_add(row, label);
-  gtk_box_pack_end(GTK_BOX(_layer), row, FALSE, FALSE, 0);
-  gtk_box_reorder_child(GTK_BOX(_layer), row, 0);
+  gtk_box_pack_end(GTK_BOX(layer), row, FALSE, FALSE, 0);
+  gtk_box_reorder_child(GTK_BOX(layer), row, 0);
   return row;
 }
 
@@ -151,8 +154,10 @@ static void _copy_detail(gpointer data)
 static void _show_message(_order_t *o)
 {
   _forget_toast();
-  GtkWidget *pill = _pill_new(o->text, o->attention);
+  GtkWidget *pill = _pill_new(o->front && dt_app_sheet_current() ? _front : _layer, o->text,
+                              o->attention);
   g_object_set_data(G_OBJECT(pill), "app-message-id", GUINT_TO_POINTER(o->id));
+  g_object_set_data(G_OBJECT(pill), "app-front", GINT_TO_POINTER(o->front));
   g_mutex_lock(&_messages_mutex);
   g_hash_table_insert(_messages, GUINT_TO_POINTER(o->id), pill);
   g_mutex_unlock(&_messages_mutex);
@@ -190,7 +195,7 @@ static void _start(const _order_t *o)
   _forget_toast();
   _progress_t *p = g_new0(_progress_t, 1);
   p->id = o->id;
-  p->pill = _pill_new(o->text, FALSE);
+  p->pill = _pill_new(_layer, o->text, FALSE);
   p->bar = gtk_progress_bar_new();
   gtk_widget_set_valign(p->bar, GTK_ALIGN_CENTER);
   gtk_widget_set_size_request(p->bar, 120, -1);
@@ -217,7 +222,7 @@ static gboolean _run(gpointer data)
     case _TOAST:
       _forget_toast();
       _toast_number = o->id;
-      _toast = _pill_new(o->text, FALSE);
+      _toast = _pill_new(_layer, o->text, FALSE);
       gtk_widget_show_all(_toast);
       _toast_id = g_timeout_add(TOAST_MS, _toast_over, NULL);
       break;
@@ -298,20 +303,39 @@ guint dt_app_toast(const char *text)
   return _send_message(o);
 }
 
+static guint _message(const char *text,
+                      const gboolean attention,
+                      const gboolean front,
+                      const char *button,
+                      dt_app_action_t action,
+                      gpointer data)
+{
+  _order_t *o = g_new0(_order_t, 1);
+  o->kind = _MESSAGE;
+  o->text = g_strdup(text);
+  o->attention = attention;
+  o->front = front;
+  o->button = g_strdup(button);
+  o->action = action;
+  o->data = data;
+  return _send_message(o);
+}
+
 guint dt_app_message(const char *text,
                      const gboolean attention,
                      const char *button,
                      dt_app_action_t action,
                      gpointer data)
 {
-  _order_t *o = g_new0(_order_t, 1);
-  o->kind = _MESSAGE;
-  o->text = g_strdup(text);
-  o->attention = attention;
-  o->button = g_strdup(button);
-  o->action = action;
-  o->data = data;
-  return _send_message(o);
+  return _message(text, attention, FALSE, button, action, data);
+}
+
+guint dt_app_question(const char *text,
+                      const char *button,
+                      dt_app_action_t action,
+                      gpointer data)
+{
+  return _message(text, TRUE, TRUE, button, action, data);
 }
 
 guint dt_app_error(const char *text,
@@ -370,6 +394,45 @@ GtkWidget *dt_app_message_layer_new(void)
   gtk_widget_set_halign(_layer, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(_layer, GTK_ALIGN_END);
   return _layer;
+}
+
+static void _move_question(GtkWidget *pill,
+                           gpointer data)
+{
+  GtkWidget *to = data;
+  if(!g_object_get_data(G_OBJECT(pill), "app-front")) return;
+  g_object_ref(pill);
+  gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(pill)), pill);
+  gtk_box_pack_end(GTK_BOX(to), pill, FALSE, FALSE, 0);
+  gtk_box_reorder_child(GTK_BOX(to), pill, 0);
+  g_object_unref(pill);
+}
+
+void dt_app_message_sheet_changed(const gboolean open)
+{
+  if(_layer && _front)
+    gtk_container_foreach(GTK_CONTAINER(open ? _layer : _front), _move_question,
+                          open ? _front : _layer);
+}
+
+// the fields and buttons of a sheet that was just shown would be clicked first
+static void _front_allocated(GtkWidget *widget,
+                             GdkRectangle *allocation,
+                             gpointer data)
+{
+  if(gtk_widget_get_realized(widget)) gdk_window_raise(gtk_widget_get_window(widget));
+}
+
+GtkWidget *dt_app_message_front_new(void)
+{
+  _front = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_set_name(_front, "app-messages-front");
+  gtk_widget_set_halign(_front, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign(_front, GTK_ALIGN_END);
+  gtk_widget_set_margin_bottom(_front, 12);
+  gtk_widget_show(_front);
+  g_signal_connect(_front, "size-allocate", G_CALLBACK(_front_allocated), NULL);
+  return _front;
 }
 
 // clang-format off

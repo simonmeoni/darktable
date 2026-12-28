@@ -379,6 +379,12 @@ guint dt_app_message(const char *text,
                      dt_app_action_t action,
                      gpointer data);
 
+/** the same in coral, in front of the sheet if one is open */
+guint dt_app_question(const char *text,
+                      const char *button,
+                      dt_app_action_t action,
+                      gpointer data);
+
 /** takes a message back. Nothing if it was closed since, or id is 0. From any
  *  thread. */
 void dt_app_message_end(const guint id);
@@ -423,6 +429,10 @@ gchar *dt_app_font_css(void);
 
 /** wraps the main window, once darktable's widgets are all made */
 void dt_app_shell_init(void);
+
+/** the photo view has just read a photo, the same one again included: to call
+ *  before anybody is told, and before any key can come */
+void dt_app_shell_photo_read(void);
 
 /** which of darktable's panels may show inside the frame */
 gboolean dt_app_shell_allows_panel(const int panel);

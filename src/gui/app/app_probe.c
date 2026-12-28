@@ -20,6 +20,7 @@
 #include "gui/app/app_commands.h"
 #include "gui/app/app_internal.h"
 #include "common/collection.h"
+#include "common/database.h"
 #include "control/conf.h"
 #include "control/control.h"
 #include "develop/develop.h"
@@ -30,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glib/gstdio.h>
+#include <signal.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -487,6 +489,35 @@ static gboolean _slept(gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+#ifndef _WIN32
+static dt_atomic_int _rows_left;
+
+// between two rows of the same statement or of two: nothing else is as exact
+static void _row_written(void *data,
+                         int what,
+                         const char *base,
+                         const char *table,
+                         sqlite3_int64 rowid)
+{
+  if(g_strcmp0(base, "main")) return;
+  if(dt_atomic_sub_int(&_rows_left, 1) != 1) return;
+  // not stdout: nobody reads it before the end
+  fprintf(stderr, "[app] killed-at %s\n", table);
+  kill(getpid(), SIGKILL);
+}
+
+// the app is killed at the nth row written in the library from now on. 0:
+// not any more; the answer is how many are left
+static void _kill_at_row(const char *argument,
+                         GString *answer)
+{
+  g_string_append_printf(answer, "%d", dt_atomic_get_int(&_rows_left));
+  const int n = atoi(argument);
+  dt_atomic_set_int(&_rows_left, n);
+  sqlite3_update_hook(dt_database_get(darktable.db), n > 0 ? _row_written : NULL, NULL);
+}
+#endif
+
 static gboolean _run_line(gpointer data)
 {
   gchar **words = g_strsplit(data, " ", 2);
@@ -577,6 +608,9 @@ void dt_app_probe_start(void)
     { "press", _press }, { "where", _where }, { "capture", _capture },
     { "cairo", _cairo }, { "font", _font }, { "text", _text }, { "log", _log }, { "toast", _toast },
     { "progress", _progress }, { "error", _error }, { "quit", _quit },
+#ifndef _WIN32
+    { "kill-at-row", _kill_at_row },
+#endif
   };
   for(int i = 0; i < G_N_ELEMENTS(own); i++) dt_app_probe_connect(own[i].name, own[i].run);
   // once the window is up: idles run only then

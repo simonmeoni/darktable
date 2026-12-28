@@ -763,7 +763,8 @@ static void _pop_undo(gpointer user_data,
     hist->iop_order_list = dev->iop_order_list;
 
     dev->history = history_temp;
-    dev->history_end = history_end_temp;
+    // a snapshot taken while a photo is read has the end of the one before
+    dev->history_end = MIN(history_end_temp, (int)g_list_length(history_temp));
     dev->iop_order_list = iop_order_list_temp;
 
     g_list_free(dev->iop);

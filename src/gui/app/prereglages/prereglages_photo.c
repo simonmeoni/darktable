@@ -490,6 +490,43 @@ static dt_iop_module_t *_twin(const dt_develop_t *dev,
   return NULL;
 }
 
+// the look has no preview pipe to take the light of the haze from: that module
+// then says so on screen, for a pipe of this type only. Nothing else in it
+// reads the type
+static dt_dev_pixelpipe_type_t _begin_quiet(dt_dev_pixelpipe_iop_t *piece)
+{
+  const dt_dev_pixelpipe_type_t type = piece->pipe->type;
+  piece->pipe->type &= ~DT_DEV_PIXELPIPE_IMAGE;
+  return type;
+}
+
+static void _process_quiet(dt_iop_module_t *self,
+                           dt_dev_pixelpipe_iop_t *piece,
+                           const void *const in,
+                           void *const out,
+                           const dt_iop_roi_t *const roi_in,
+                           const dt_iop_roi_t *const roi_out)
+{
+  const dt_dev_pixelpipe_type_t type = _begin_quiet(piece);
+  self->so->process(self, piece, in, out, roi_in, roi_out);
+  piece->pipe->type = type;
+}
+
+#ifdef HAVE_OPENCL
+static int _process_cl_quiet(dt_iop_module_t *self,
+                             dt_dev_pixelpipe_iop_t *piece,
+                             cl_mem in,
+                             cl_mem out,
+                             const dt_iop_roi_t *const roi_in,
+                             const dt_iop_roi_t *const roi_out)
+{
+  const dt_dev_pixelpipe_type_t type = _begin_quiet(piece);
+  const int error = self->so->process_cl(self, piece, in, out, roi_in, roi_out);
+  piece->pipe->type = type;
+  return error;
+}
+#endif
+
 // as develop.c does for a pinned photo
 static dt_develop_t *_copy_develop(void)
 {
@@ -510,6 +547,13 @@ static dt_develop_t *_copy_develop(void)
     {
       free(copy);
       continue;
+    }
+    if(dt_iop_module_is(copy, "hazeremoval"))
+    {
+      copy->process = _process_quiet;
+#ifdef HAVE_OPENCL
+      if(copy->process_cl) copy->process_cl = _process_cl_quiet;
+#endif
     }
     copy->instance = module->instance;
     copy->enabled = module->enabled;

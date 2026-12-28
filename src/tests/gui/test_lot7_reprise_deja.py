@@ -252,7 +252,9 @@ def test_killed(app, check):
             open(path, "w").close()
         elif os.path.exists(path):
             os.unlink(path)
-    bare = [n for n in left if not os.path.exists(os.path.join(top, n + ".xmp"))
+    # the .xmp from before the settings is there, theirs was still to come
+    old = [r[0] for r in rows(app, "select filename from images where write_timestamp = 1099511627776")]
+    bare = [n for n in left if n in old or not os.path.exists(os.path.join(top, n + ".xmp"))
             or not os.path.getsize(os.path.join(top, n + ".xmp"))]
     app.empty = True
     app.start()
@@ -262,7 +264,7 @@ def test_killed(app, check):
     texts = [open(os.path.join(top, n + ".xmp")).read() for n in left[:2]
              if os.path.exists(os.path.join(top, n + ".xmp"))]
     check("the lost .xmp are written again", len(texts) == 2 and all("Lumière" in x for x in texts))
-    check("and it is said", "%d photos réglées ici n’avaient plus" % len(bare) in said["said"],
+    check("and it is said", "%d photos réglées ici n’avaient pas de fichier .xmp à jour" % len(bare) in said["said"],
           (len(bare), said["said"]))
     check("killed on the way", 4 < before < 24, before)
     lost = [n for n in status(said) if not os.path.getsize(os.path.join(top, n + ".xmp"))]

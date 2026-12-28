@@ -19,6 +19,7 @@
 
 #include "gui/app/importer/importer_preset.h"
 #include "gui/app/prereglages/prereglages.h"
+#include "common/database.h"
 #include "common/debug.h"
 #include "common/history.h"
 #include "common/history_snapshot.h"
@@ -235,6 +236,8 @@ static void _apply(const char *style,
   dev.iop = dt_iop_load_modules_ext(&dev, TRUE);
   dev.image_storage.id = imgid;
 
+  // a photo that a kill leaves with a part of the style would be kept so
+  dt_database_start_transaction(darktable.db);
   GList *order = dt_styles_module_order_list(style);
   if(order)
   {
@@ -265,7 +268,6 @@ static void _apply(const char *style,
   g_list_free_full(items, dt_style_item_free);
   g_list_free(used);
   dt_dev_write_history_ext(&dev, imgid);
-  dt_dev_cleanup(&dev);
 
   guint tag = 0;
   char *name = dt_util_localize_segmented_name(style, FALSE);
@@ -275,6 +277,8 @@ static void _apply(const char *style,
   g_free(name);
   if(dt_tag_new("darktable|changed", &tag)) dt_tag_attach(tag, imgid, FALSE, FALSE);
   dt_image_cache_set_change_timestamp(imgid);
+  dt_database_release_transaction(darktable.db);
+  dt_dev_cleanup(&dev);
 }
 
 static gboolean _put_style(const dt_imgid_t imgid,

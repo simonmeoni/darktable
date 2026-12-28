@@ -61,6 +61,9 @@ void dt_app_header_update(void);
 /** app_sheet.c, app_message.c: layers of the window's overlay */
 GtkWidget *dt_app_sheet_layer_new(void);
 GtkWidget *dt_app_message_layer_new(void);
+GtkWidget *dt_app_message_front_new(void);
+/** a question goes in front of the sheet, and back */
+void dt_app_message_sheet_changed(const gboolean open);
 /** Tab stays inside the open sheet */
 gboolean dt_app_sheet_tab(const gboolean backwards);
 /** a click made while the sheet opens still reaches what is behind, that takes
