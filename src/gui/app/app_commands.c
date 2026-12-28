@@ -85,7 +85,8 @@ static gchar *_key_text(const _command_t *c)
   static const struct { guint keyval; const char *text; } names[] =
     { { GDK_KEY_Left, "←" }, { GDK_KEY_Right, "→" }, { GDK_KEY_Up, "↑" }, { GDK_KEY_Down, "↓" },
       { GDK_KEY_Return, "Entrée" }, { GDK_KEY_BackSpace, "Retour arrière" },
-      { GDK_KEY_Delete, "Suppr" }, { GDK_KEY_space, "Espace" }, { GDK_KEY_Escape, "Échap" } };
+      { GDK_KEY_Delete, "Suppr" }, { GDK_KEY_space, "Espace" }, { GDK_KEY_Escape, "Échap" },
+      { GDK_KEY_Tab, "Tabulation" }, { GDK_KEY_ISO_Left_Tab, "Maj Tabulation" } };
   gchar *key = NULL;
   for(int i = 0; i < G_N_ELEMENTS(names) && !key; i++)
     if(names[i].keyval == c->keyval) key = g_strdup(names[i].text);

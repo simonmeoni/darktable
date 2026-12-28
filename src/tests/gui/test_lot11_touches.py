@@ -39,6 +39,10 @@ def test_change(app, check):
     change(app, "reglages", "t")
     check("a key in use is refused, and by what", "« Retouche »" in text(app, "app-keys-note"),
           text(app, "app-keys-note"))
+    app.key("Tab")
+    app.send("sleep 0.2")
+    check("Tab too, by its name", "« Tabulation »" in text(app, "app-keys-note"),
+          text(app, "app-keys-note"))
     app.key("k")
     app.send("sleep 0.2")
     check.equal("another one is taken at once", keys(app, "Réglages"), ["K"])
