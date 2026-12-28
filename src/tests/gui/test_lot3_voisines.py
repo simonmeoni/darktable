@@ -411,3 +411,38 @@ def test_grown_over_a_dust(app, check):
         _settle(app)
     _zoom(app, False)
     _look(app, check, "] 8 times", [g])
+
+
+def _again(app):
+    app.quit()
+    app.start()
+    app.send("show photo")
+    app.send("ready")
+    app.key("t")
+    _settle(app)
+
+
+def test_two_after_a_restart(app, check):
+    """what goes around two is known as such in another session"""
+    for what in ("move", "remove"):
+        for g in (GROUPS[0], GROUPS[4]):
+            _clear(app)
+            _click(app, g[0])
+            _click(app, g[1])
+            both = _made(app)
+            _again(app)
+            name = "restart, %s, %s" % (what, g)
+            check.equal("%s: the same two" % name, _made(app), both)
+            if what == "move":
+                _drag(app, g[1][:2], (g[1][0] + 90, g[1][1] + 60))
+                _settle(app)
+                left = _centers(app)
+                check("%s: it has its own size" % name, len(left) == 2 and left[1][2] <= 1.31 * ASKED
+                      and not _covered(left[1:], g[0]) and _covered(left[:1], g[0]), left)
+                check("%s: one circle" % name, len(_r(app)["corrections"][1]["points"]) == 2, left)
+            else:
+                app.send("retouche remove %d" % both[0][0])
+                _settle(app)
+                left = _centers(app)
+                check("%s: the other has its own area" % name, len(left) == 1 and _covered(left, g[1])
+                      and not _covered(left, g[0]) and left[0][2] <= 1.31 * ASKED, left)
