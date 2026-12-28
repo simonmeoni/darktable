@@ -946,6 +946,7 @@ typedef struct _blob_t
 {
   _side_t side;
   gboolean painted;   // a part of what a stroke is made for
+  gboolean left;      // it must stay
   int from, count;    // its pixels
   float middle[2];
   float reach;        // from its middle to its farthest pixel
@@ -1426,8 +1427,17 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
       // what the ring shows goes with the click
       blob->side = blob->reach > dust ? _EITHER : _IN;
     for(int i = 0; i < done_count && click && blob->side != _EITHER; i++)
-      if(hypotf(done[3 * i] - blob->middle[0], done[3 * i + 1] - blob->middle[1]) <= done[3 * i + 2])
+    {
+      const float d = hypotf(done[3 * i] - blob->middle[0], done[3 * i + 1] - blob->middle[1]);
+      if(d <= done[3 * i + 2])
+      {
         blob->side = _EITHER;
+        blob->left = FALSE;
+      }
+      else if(d <= -done[3 * i + 2])
+        blob->left = TRUE;
+    }
+    if(blob->left && blob->side == _IN) blob->side = _OUT;
   }
   if(!click)
   {
@@ -1489,6 +1499,19 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   int length = *count;
   memcpy(line, points, sizeof(float) * 2 * length);
   _found_t best = _search(&f, smallest, largest, edge);
+  if(best.room < 0.0f)
+  {
+    // it cannot stay
+    gboolean again = FALSE;
+    for(int b = 0; b < f.count; b++)
+      if(f.blobs[b].left)
+      {
+        f.blobs[b].left = FALSE;
+        f.blobs[b].side = f.blobs[b].middle_away <= *radius ? _IN : _OUT;
+        again = TRUE;
+      }
+    if(again) best = _search(&f, smallest, largest, edge);
+  }
   if(click && under && best.room >= ROOM_LITTLE && best.full > *radius)
   {
     // the dust needs more than was asked: a larger brush must still be seen to
@@ -1507,6 +1530,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
      ground is changed. Only to a dust that is corrected before this one, or that
      the ring touches. */
   const float skirt = click ? 0.35f * margin : 0.0f;
+  gboolean alone = TRUE; // it goes to no other one
   for(int turn = 0; turn < 8 && best.room < ROOM_GOOD; turn++)
   {
     float to[2];
@@ -1517,7 +1541,7 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
     for(int b = 0; b < f.count; b++)
     {
       const _blob_t *blob = f.blobs + b;
-      if(blob->painted || blob->most <= full - 0.675f * margin - 0.3f * margin) continue;
+      if(blob->painted || blob->left || blob->most <= full - 0.675f * margin - 0.3f * margin) continue;
       int by = -1;
       float away = FLT_MAX;
       for(int i = 0; i < done_count; i++)
@@ -1562,18 +1586,24 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
     }
     if(found.room < best.room + (corrected ? 0.05f : 0.15f)) continue;
     best = found;
+    alone = alone && chosen == 0;
     *count = length;
     memcpy(points, line, sizeof(float) * 2 * length);
   }
-  if(click && best.room < ROOM_GOOD && *count == 1 && under
-     && f.blobs[0].reach + margin > *radius)
+  if(click && best.room < ROOM_GOOD && alone && under && f.blobs[0].reach + margin > *radius)
   {
-    // a dust that is larger than the brush
+    // the brush is hardly larger than the dust, or smaller: what the dust needs
+    const float more =
+      f.blobs[0].most + 1.25f * margin + MAX(0.0f, f.blobs[0].reach - 1.1f * *radius);
     for(int b = 0; b < f.count; b++)
       if(b && f.blobs[b].side == _IN) f.blobs[b].side = _OUT;
     _measure(&f, points, 1);
-    const _found_t found = _search(&f, 0.0f, MAX(largest, f.blobs[0].most + 1.25f * margin), edge);
-    if(found.room >= best.room + 0.15f || best.cost == FLT_MAX) best = found;
+    const _found_t found = _search(&f, 0.0f, MAX(largest, more), edge);
+    if(found.room >= best.room + 0.15f || best.cost == FLT_MAX)
+    {
+      best = found;
+      *count = 1;
+    }
   }
   if(best.cost < FLT_MAX && (click || best.room >= 0.0f))
   {

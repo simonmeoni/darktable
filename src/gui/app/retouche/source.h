@@ -82,7 +82,7 @@ int dt_app_source_find(const dt_app_source_map_t *map,
  *  Where there is no room between two defects, points are added: the area goes
  *  along a line, from one to the other. max: the room in points.
  *  done: x, y and radius of the areas that are corrected before this one. Such a
- *  point is then exactly x and y.
+ *  point is then exactly x and y. A radius under 0: what is there must stay.
  *  FALSE when they are fine as they are, or when no other one is better. */
 gboolean dt_app_source_fit(const dt_app_source_map_t *map,
                            float *points,

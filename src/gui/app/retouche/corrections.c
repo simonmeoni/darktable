@@ -81,7 +81,6 @@ static const char *const _names[] = { "effacer", "corriger", "cloner" };
 
 typedef struct _memory_t
 {
-  gboolean clicked;
   // the sources the app chose, from its first point. A source is told by its
   // place: after an undo it may again be one chosen by hand
   int chosen;
@@ -141,7 +140,6 @@ static int _fitted(const _memory_t *m,
 static void _remember(const dt_app_correction_t *c)
 {
   _memory_t *of = _remembered(c->id);
-  of->clicked = c->clicked;
   int area = _fitted(of, c);
   if(area >= 0 || c->radius != c->asked_radius || c->soft != c->asked_soft)
   {
@@ -348,7 +346,10 @@ static dt_app_correction_t *_read(const _found_t *f)
   c->disabled = f->shape->scale == SCALE_OFF;
   c->pass = f->pass;
   const _memory_t *m = _remembered(c->id);
-  c->clicked = c->count == 1 || m->clicked;
+  const dt_masks_point_brush_t *first = form->points->data;
+  c->clicked = c->count == 1
+               || ((form->type & DT_MASKS_BRUSH) && first->state == DT_MASKS_POINT_STATE_USER
+                   && g_str_has_prefix(form->name, _names[c->tool == DT_APP_ERASE ? DT_APP_ERASE : DT_APP_HEAL]));
   const int chosen = _by_app(m, c);
   c->auto_source = chosen >= 0;
   c->doubt = chosen >= 0 && m->by_app[chosen].doubt;
@@ -401,7 +402,9 @@ static void _write_points(dt_masks_form_t *form,
     }
     p->density = 1.0f;
     p->hardness = 1.0f / (1.0f + soft);
-    p->state = DT_MASKS_POINT_STATE_NORMAL;
+    // how an area around two dusts is told from a stroke in another session. It
+    // only says that these control points are kept, and they are the same ones
+    p->state = !i && c->clicked ? DT_MASKS_POINT_STATE_USER : DT_MASKS_POINT_STATE_NORMAL;
     form->points = g_list_prepend(form->points, p);
   }
   form->points = g_list_reverse(form->points);
@@ -746,15 +749,29 @@ static float _apart(const dt_app_correction_t *a,
   return least / MIN(width, height);
 }
 
+gboolean dt_app_correction_on_its_source(const dt_app_correction_t *c)
+{
+  dt_app_correction_t *source = dt_app_correction_copy(c);
+  for(int i = 0; i < c->count; i++)
+    for(int k = 0; k < 2; k++) source->points[2 * i + k] += c->source[k] - c->points[k];
+  // they may touch
+  const gboolean on = _apart(c, source) < 1.9f * dt_app_correction_edge(c);
+  dt_app_correction_free(source);
+  return on;
+}
+
 /* The area may go to those that are applied before it: the ones of others up to
    c, all of them when it is new, then the first ones of pending. So it only
    depends on what was asked for and on them, whatever was done in between.
+   left_alone: those that were there before, or NULL. A dust that one of them had is
+   wanted again: the area does not take it.
    c->points must be its own: there may be more of them after. */
 static void _fit(dt_app_correction_t *c,
                  const dt_app_sampler_t *sampler,
                  const GList *others,
                  const dt_app_correction_t *pending,
-                 const int pending_count)
+                 const int pending_count,
+                 const GList *left_alone)
 {
   int width, height;
   c->radius = c->asked_radius;
@@ -830,6 +847,16 @@ static void _fit(dt_app_correction_t *c,
         g_array_append_val(done, area);
         g_array_append_vals(places, o->points + 2 * i, 1);
       }
+    }
+    for(const GList *l = left_alone; l; l = g_list_next(l))
+    {
+      const dt_app_correction_t *o = l->data;
+      if(o->id == c->id || !_heals_a_spot(o) || !o->clicked || o->disabled) continue;
+      const float area[3] = { left + (o->points[0] * width - x0) / pixel,
+                              left + (o->points[1] * height - y0) / pixel, -o->radius * side / pixel };
+      if(hypotf(area[0] - first[0], area[1] - first[1]) + area[2] > left) continue;
+      g_array_append_val(done, area);
+      g_array_append_vals(places, o->points, 1);
     }
     if(dt_app_source_fit(&map, line, &count, max, margin, (const float *)done->data, done->len,
                          &radius, &c->soft))
@@ -928,16 +955,6 @@ static gboolean _goes_to(const dt_app_correction_t *c,
   return FALSE;
 }
 
-#define DETOURED 16
-
-static void _find_clicked(dt_app_correction_t *c,
-                          const GList *list)
-{
-  if(c->clicked || c->count > DETOURED || (c->tool != DT_APP_HEAL && c->tool != DT_APP_ERASE)) return;
-  for(const GList *l = list; l && !c->clicked; l = g_list_next(l))
-    if(l->data != c) c->clicked = _goes_to(c, l->data);
-}
-
 GList *dt_app_corrections_list(void)
 {
   dt_develop_t *dev = _dev();
@@ -970,7 +987,6 @@ GList *dt_app_corrections_list(void)
   _unlock(dev);
   g_list_free(passes);
   g_hash_table_destroy(forms);
-  for(const GList *l = list; l; l = g_list_next(l)) _find_clicked(l->data, list);
   return g_list_reverse(list);
 }
 
@@ -992,12 +1008,6 @@ dt_app_correction_t *dt_app_correction_get(const dt_mask_id_t id)
   _lock(dev);
   dt_app_correction_t *c = _find(dev, id, &f) ? _read(&f) : NULL;
   _unlock(dev);
-  if(c && !c->clicked && c->count <= DETOURED)
-  {
-    GList *list = dt_app_corrections_list();
-    _find_clicked(c, list);
-    dt_app_corrections_free(list);
-  }
   return c;
 }
 
@@ -1168,7 +1178,7 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
   {
     if(corrections[i].auto_source)
     {
-      _fit(corrections + i, sampler ? sampler : screen, others, corrections, i);
+      _fit(corrections + i, sampler ? sampler : screen, others, corrections, i, NULL);
       _choose(corrections + i, NULL, sampler ? sampler : screen, others, corrections, count);
     }
     else
@@ -1263,7 +1273,7 @@ static void _fit_around(void)
     {
       const dt_app_correction_t *old = k->data;
       if(old->id == c->id || !_heals_a_spot(old)) continue;
-      if(c->count <= DETOURED && _goes_to(c, old)) again = c->clicked = TRUE;
+      if(c->clicked && _goes_to(c, old)) again = TRUE;
       const dt_app_correction_t *now = _in(list, old->id);
       if(now && !now->disabled && c->clicked && g_list_index(list, now) < g_list_index(list, c)
          && _apart(c, now) < dt_app_correction_edge(c) + dt_app_correction_edge(now))
@@ -1272,13 +1282,14 @@ static void _fit_around(void)
     if(!again || !_heals_a_spot(c) || c->disabled) continue;
     dt_app_correction_t *fitted = dt_app_correction_copy(c);
     if(!screen) screen = dt_app_screen_sampler_new();
-    _fit(fitted, screen, list, NULL, 0);
+    _fit(fitted, screen, list, NULL, 0, before);
     if(_same_area(fitted, c))
     {
       dt_app_correction_free(fitted);
       continue;
     }
-    if(c->auto_source) _choose(fitted, NULL, screen, list, NULL, 0);
+    if(c->auto_source || (dt_app_correction_on_its_source(fitted) && !dt_app_correction_on_its_source(c)))
+      _choose(fitted, NULL, screen, list, NULL, 0);
     dt_app_correction_change(fitted);
     before = g_list_append(before, c);
     l->data = fitted;
@@ -1418,7 +1429,7 @@ void dt_app_correction_fit(dt_app_correction_t *c,
   if(!_dev()) return;
   dt_app_sampler_t *screen = sampler ? NULL : dt_app_screen_sampler_new();
   GList *others = dt_app_corrections_list();
-  _fit(c, sampler ? sampler : screen, others, NULL, 0);
+  _fit(c, sampler ? sampler : screen, others, NULL, 0, NULL);
   dt_app_corrections_free(others);
   dt_app_screen_sampler_free(screen);
 }

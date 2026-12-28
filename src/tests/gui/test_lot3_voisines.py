@@ -424,7 +424,7 @@ def _again(app):
 
 def test_two_after_a_restart(app, check):
     """what goes around two is known as such in another session"""
-    for what in ("move", "remove"):
+    for what in ("move", "remove", "larger"):
         for g in (GROUPS[0], GROUPS[4]):
             _clear(app)
             _click(app, g[0])
@@ -440,6 +440,14 @@ def test_two_after_a_restart(app, check):
                 check("%s: it has its own size" % name, len(left) == 2 and left[1][2] <= 1.31 * ASKED
                       and not _covered(left[1:], g[0]) and _covered(left[:1], g[0]), left)
                 check("%s: one circle" % name, len(_r(app)["corrections"][1]["points"]) == 2, left)
+            elif what == "larger":
+                _click(app, g[0])
+                for _ in range(6):
+                    app.xdotool("key", "--clearmodifiers", "bracketright")
+                app.send("sleep 0.9")
+                _settle(app)
+                check("%s: it is" % name, _centers(app)[0][2] > 1.2 * both[0][1][0] * SIDE, _centers(app))
+                _look(app, check, name, [g])
             else:
                 app.send("retouche remove %d" % both[0][0])
                 _settle(app)

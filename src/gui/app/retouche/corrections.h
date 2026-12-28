@@ -166,6 +166,9 @@ int dt_app_corrections_enable(const dt_mask_id_t *ids,
 void dt_app_correction_fit(dt_app_correction_t *c,
                            const dt_app_sampler_t *sampler);
 
+/** it reads what it is to remove */
+gboolean dt_app_correction_on_its_source(const dt_app_correction_t *c);
+
 /** looks again for the best source of c, that is not changed in the photo
  *  until dt_app_correction_change() */
 void dt_app_correction_find_source(dt_app_correction_t *c,

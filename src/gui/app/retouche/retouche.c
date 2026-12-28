@@ -196,8 +196,11 @@ static void _finish(void)
     _r.grown = _r.grown || c->radius > radius;
     _r.pending = TRUE;
   }
-  // a larger one may now cover its own source
-  if(_r.grown && c->auto_source && c->tool != DT_APP_OTHER)
+  // a larger one may now cover its own source. Which ones were chosen here is not
+  // known in another session
+  const dt_app_correction_t *was = _find(c->id);
+  const gboolean on_it = was && dt_app_correction_on_its_source(c) && !dt_app_correction_on_its_source(was);
+  if(_r.grown && (c->auto_source || on_it) && c->tool != DT_APP_OTHER)
   {
     dt_app_correction_find_source(c, NULL);
     _r.pending = TRUE;

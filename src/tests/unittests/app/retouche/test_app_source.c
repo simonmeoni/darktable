@@ -503,6 +503,22 @@ static void _test_around_a_corrected_one(void **state)
   }
 }
 
+// the correction of the other one was removed: that dust is wanted again
+static void _test_a_dust_that_must_stay(void **state)
+{
+  for(float gap = 17.0f; gap < 34.0f; gap += 1.0f)
+  {
+    _plain(0.08f, 0.01f);
+    _spot(100, 80, 4, 0.8f);
+    _spot(100 + gap, 80, 4, 0.8f);
+    const float left[3] = { 100 + gap, 80, -12.0f };
+    float radius = 18.0f, soft = 0.35f;
+    _fit(100, 80, 2.0f, left, 1, &radius, &soft);
+    assert_int_equal(_length, 1);
+    assert_true(radius >= 4.0f && _is_out(100 + gap, 80, 4, radius * (1.0f + soft)));
+  }
+}
+
 // hardly apart on a small photo, and under the ring: both go
 static void _test_a_dust_under_the_ring(void **state)
 {
@@ -645,6 +661,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_not_the_ground_between),
     cmocka_unit_test(_test_around_a_corrected_one),
     cmocka_unit_test(_test_a_dust_under_the_ring),
+    cmocka_unit_test(_test_a_dust_that_must_stay),
     cmocka_unit_test(_test_a_dust_beside_a_stroke),
     cmocka_unit_test(_test_the_spot_near_a_place),
     cmocka_unit_test(_test_leaves_the_others),
