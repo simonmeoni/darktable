@@ -78,9 +78,7 @@ typedef struct dt_iop_hazeremoval_gui_data_t
 {
   GtkWidget *strength;
   GtkWidget *distance;
-  rgb_pixel A0;
-  float distance_max;
-  dt_hash_t hash;
+  dt_atomic_int early; // the full image did not wait for the measure
 } dt_iop_hazeremoval_gui_data_t;
 
 typedef struct dt_iop_hazeremoval_global_data_t
@@ -247,19 +245,6 @@ void cleanup_global(dt_iop_module_so_t *self)
 }
 
 
-void gui_update(dt_iop_module_t *self)
-{
-  dt_iop_hazeremoval_gui_data_t *g = self->gui_data;
-
-  dt_iop_gui_enter_critical_section(self);
-  g->distance_max = NAN;
-  g->A0[0] = NAN;
-  g->A0[1] = NAN;
-  g->A0[2] = NAN;
-  g->hash = DT_INVALID_HASH;
-  dt_iop_gui_leave_critical_section(self);
-}
-
 void gui_changed(dt_iop_module_t *self,
                  GtkWidget *w,
                  void *previous)
@@ -276,11 +261,7 @@ void gui_init(dt_iop_module_t *self)
 {
   dt_iop_hazeremoval_gui_data_t *g = IOP_GUI_ALLOC(hazeremoval);
 
-  g->distance_max = NAN;
-  g->A0[0] = NAN;
-  g->A0[1] = NAN;
-  g->A0[2] = NAN;
-  g->hash = DT_INVALID_HASH;
+  dt_atomic_set_int(&g->early, FALSE);
 
   g->strength = dt_bauhaus_slider_from_params(self, N_("strength"));
   gtk_widget_set_tooltip_text(g->strength, _("amount of haze reduction"));
@@ -575,6 +556,107 @@ static float _ambient_light(const const_rgb_image img,
     : logf(FLT_MAX) / 2; // return the maximal depth
 }
 
+/* The ambient light and the maximal depth are those of the whole image. The full
+   pipe only sees the part of it that is on screen, so it takes the measure that
+   the preview made. The last ones are kept: when the settings go back to what
+   they were, the preview comes from its cache and measures nothing. */
+#define MEASURES 32
+
+typedef struct _measure_t
+{
+  dt_hash_t hash;
+  float A0[3];
+  float distance_max;
+} _measure_t;
+
+static GMutex _measures_lock;
+static _measure_t _measures[MEASURES]; // the last used first
+
+// all that the measure depends on: the image and what comes before the module
+static dt_hash_t _measure_hash(const dt_iop_module_t *self,
+                               dt_dev_pixelpipe_t *pipe,
+                               const dt_iop_hazeremoval_data_t *d)
+{
+  dt_hash_t hash = dt_dev_hash_plus(self->dev, pipe, self->iop_order,
+                                    DT_DEV_TRANSFORM_DIR_BACK_EXCL);
+  const int32_t more[] = { self->dev->image_storage.id, d->compatibility_mode, d->adaptive };
+  return dt_hash(hash, more, sizeof(more));
+}
+
+static void _put_first(const _measure_t m, const int place)
+{
+  memmove(_measures + 1, _measures, sizeof(_measure_t) * place);
+  _measures[0] = m;
+}
+
+static gboolean _find_measure(const dt_hash_t hash,
+                              rgb_pixel *A0,
+                              float *distance_max)
+{
+  gboolean found = FALSE;
+  g_mutex_lock(&_measures_lock);
+  for(int i = 0; i < MEASURES && !found; i++)
+  {
+    const _measure_t m = _measures[i];
+    if(m.hash != hash || m.hash == DT_INVALID_HASH) continue;
+    found = TRUE;
+    for(int c = 0; c < 3; c++) (*A0)[c] = m.A0[c];
+    *distance_max = m.distance_max;
+    _put_first(m, i);
+  }
+  g_mutex_unlock(&_measures_lock);
+  return found;
+}
+
+// by the preview. The full image is done again if it could not wait for this
+static void _keep_measure(dt_iop_module_t *self,
+                          dt_dev_pixelpipe_iop_t *piece,
+                          const rgb_pixel A0,
+                          const float distance_max)
+{
+  const _measure_t m = { _measure_hash(self, piece->pipe, piece->data),
+                         { A0[0], A0[1], A0[2] }, distance_max };
+  g_mutex_lock(&_measures_lock);
+  int place = 0;
+  while(place < MEASURES - 1 && _measures[place].hash != m.hash) place++;
+  _put_first(m, place);
+  g_mutex_unlock(&_measures_lock);
+
+  dt_iop_hazeremoval_gui_data_t *g = self->gui_data;
+  if(!dt_atomic_exch_int(&g->early, FALSE)) return;
+  dt_dev_pixelpipe_t *full = self->dev->full.pipe;
+  full->cache_obsolete_order = MIN(full->cache_obsolete_order, self->iop_order);
+  // a run that has not ended begins again for this
+  full->changed |= DT_DEV_PIPE_SYNCH;
+  full->status = DT_DEV_PIXELPIPE_DIRTY;
+  dt_control_queue_redraw_center();
+}
+
+static void _measure_of_preview(dt_iop_module_t *self,
+                                dt_dev_pixelpipe_iop_t *piece,
+                                rgb_pixel *A0,
+                                float *distance_max)
+{
+  dt_dev_pixelpipe_t *preview = self->dev->preview_pipe;
+  dt_iop_hazeremoval_gui_data_t *g = self->gui_data;
+  const int most = dt_conf_get_int("pixelpipe_synchronization_timeout");
+  for(int n = 0; ; n++)
+  {
+    // until it has read the history, its settings are those of before
+    const gboolean late = preview->changed & (DT_DEV_PIPE_TOP_CHANGED | DT_DEV_PIPE_REMOVE
+                                              | DT_DEV_PIPE_SYNCH);
+    // read before the search: the measure comes before the end of the run
+    const gboolean comes = late || preview->status != DT_DEV_PIXELPIPE_VALID;
+    if(!late && _find_measure(_measure_hash(self, preview, piece->data), A0, distance_max))
+      return;
+    if(dt_atomic_get_int(&piece->pipe->shutdown) > DT_DEV_PIXELPIPE_PROCESSING) return;
+    // no preview starts while the full pipe loads the image
+    if(!comes || self->dev->full.pipe->loading || n >= most) break;
+    dt_iop_nap(5000);
+  }
+  dt_atomic_set_int(&g->early, TRUE);
+}
+
 void process(dt_iop_module_t *self,
              dt_dev_pixelpipe_iop_t *piece,
              const void *const ivoid,
@@ -633,31 +715,15 @@ void process(dt_iop_module_t *self,
       Therefore, we try to get A0 and distance_max from the PREVIEW pixelpipe.
   */
   if(gui && fullpipes && !hq)
-  {
-    dt_iop_gui_enter_critical_section(self);
-    const dt_hash_t hash = g->hash;
-    dt_iop_gui_leave_critical_section(self);
-    // Note that the case 'hash == DT_INVALID_HASH' on first invocation in a session
-    // implies that g->distance_max is NAN, which initiates special
-    // handling below to avoid inconsistent results.  In all other
-    // cases we make sure that the preview pipe has left us with
-    // proper readings for distance_max and A0.  If data are not yet
-    // there we need to wait (with timeout).
-    if(hash != DT_INVALID_HASH
-       && !dt_dev_sync_pixelpipe_hash(self->dev, self->dev->preview_pipe, self->iop_order,
-                                      DT_DEV_TRANSFORM_DIR_BACK_INCL,
-                                      &self->gui_lock, &g->hash))
-      dt_control_log(_("inconsistent output"));
-    dt_iop_gui_enter_critical_section(self);
-    A0[0] = g->A0[0];
-    A0[1] = g->A0[1];
-    A0[2] = g->A0[2];
-    distance_max = g->distance_max;
-    dt_iop_gui_leave_critical_section(self);
-  }
+    _measure_of_preview(self, piece, &A0, &distance_max);
 
-  // As we can't receive data from preview we at least leave a note to the user
-  if(dt_pipe_is_image(piece->pipe) && !hq)
+  // another pipe with a part of the image: the darkroom may have its measure.
+  // Else we leave a note to the user
+  if(dt_isnan(distance_max) && !hq
+     && (roi_in->width < roi_in->scale * piece->buf_in.width - 2
+         || roi_in->height < roi_in->scale * piece->buf_in.height - 2)
+     && !_find_measure(_measure_hash(self, piece->pipe, d), &A0, &distance_max)
+     && dt_pipe_is_image(piece->pipe))
     dt_control_log(_("inconsistent output"));
 
   // In all other cases we calculate distance_max and A0 here.
@@ -666,15 +732,7 @@ void process(dt_iop_module_t *self,
 
   if(storing)
   {
-    dt_hash_t hash = dt_dev_hash_plus(self->dev, piece->pipe,
-                                      self->iop_order, DT_DEV_TRANSFORM_DIR_BACK_INCL);
-    dt_iop_gui_enter_critical_section(self);
-    g->A0[0] = A0[0];
-    g->A0[1] = A0[1];
-    g->A0[2] = A0[2];
-    g->distance_max = distance_max;
-    g->hash = hash;
-    dt_iop_gui_leave_critical_section(self);
+    _keep_measure(self, piece, A0, distance_max);
     if(distance_max <= 0.0f)
       dt_control_log(_("haze removal could not calculate ambient light due to image content"));
   }
@@ -1080,34 +1138,15 @@ int process_cl(dt_iop_module_t *self,
       Therefore, we try to get A0 and distance_max from the PREVIEW pixelpipe.
   */
   if(gui && fullpipes && !hq)
-  {
-    dt_iop_gui_enter_critical_section(self);
-    const dt_hash_t hash = g->hash;
-    dt_iop_gui_leave_critical_section(self);
-    // Note that the case 'hash == DT_INVALID_HASH' on first invocation in a session
-    // implies that g->distance_max is NAN, which initiates special
-    // handling below to avoid inconsistent results.  In all other
-    // cases we make sure that the preview pipe has left us with
-    // proper readings for distance_max and A0.  If data are not yet
-    // there we need to wait (with timeout).
-    if(hash != DT_INVALID_HASH
-       && !dt_dev_sync_pixelpipe_hash(self->dev, self->dev->preview_pipe,
-                                      self->iop_order, DT_DEV_TRANSFORM_DIR_BACK_INCL,
-                                      &self->gui_lock, &g->hash))
-    {
-      dt_control_log(_("inconsistent output"));
-    }
+    _measure_of_preview(self, piece, &A0, &distance_max);
 
-    dt_iop_gui_enter_critical_section(self);
-    A0[0] = g->A0[0];
-    A0[1] = g->A0[1];
-    A0[2] = g->A0[2];
-    distance_max = g->distance_max;
-    dt_iop_gui_leave_critical_section(self);
-  }
-
-  // As we can't receive data from preview we at least leave a note to the user
-  if(dt_pipe_is_image(piece->pipe) && !hq)
+  // another pipe with a part of the image: the darkroom may have its measure.
+  // Else we leave a note to the user
+  if(dt_isnan(distance_max) && !hq
+     && (roi_in->width < roi_in->scale * piece->buf_in.width - 2
+         || roi_in->height < roi_in->scale * piece->buf_in.height - 2)
+     && !_find_measure(_measure_hash(self, piece->pipe, d), &A0, &distance_max)
+     && dt_pipe_is_image(piece->pipe))
     dt_control_log(_("inconsistent output"));
 
   // In all other cases we calculate distance_max and A0 here.
@@ -1116,15 +1155,7 @@ int process_cl(dt_iop_module_t *self,
 
   if(storing)
   {
-    dt_hash_t hash = dt_dev_hash_plus(self->dev, piece->pipe,
-                                      self->iop_order, DT_DEV_TRANSFORM_DIR_BACK_INCL);
-    dt_iop_gui_enter_critical_section(self);
-    g->A0[0] = A0[0];
-    g->A0[1] = A0[1];
-    g->A0[2] = A0[2];
-    g->distance_max = distance_max;
-    g->hash = hash;
-    dt_iop_gui_leave_critical_section(self);
+    _keep_measure(self, piece, A0, distance_max);
     if(distance_max <= 0.0f)
       dt_control_log(_("haze removal could not calculate ambient light due to image content"));
   }
