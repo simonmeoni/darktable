@@ -1,0 +1,22 @@
+/* the section "Peau" of the retouch panel */
+
+#app .app-peau #app-peau-choisir,
+#app .app-peau #app-peau-note,
+#app .app-peau #app-peau-gardes,
+#app .app-peau #app-peau-ailleurs,
+#app .app-peau #app-peau-aucune,
+#app .app-peau #app-peau-zone,
+#app .app-peau #app-peau-corriger,
+#app .app-peau #app-peau-annuler,
+#app .app-peau #app-peau-ajouter,
+#app .app-peau #app-peau-enlever,
+#app .app-peau #app-peau-effacer
+{
+  margin-top: 7px;
+}
+
+#app .app-peau #app-peau-lisser,
+#app .app-peau #app-peau-taille
+{
+  margin-top: 9px;
+}
