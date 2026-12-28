@@ -18,6 +18,8 @@
 
 #include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
+#include "gui/app/export/export_job.h"
+#include "gui/app/revue/revue_batch.h"
 #include "common/collection.h"
 #include "common/colorlabels.h"
 #include "common/database.h"
@@ -364,6 +366,15 @@ static void _say(const char *done,
   g_free(text);
 }
 
+// some of the exported photos would have the settings, and others not. The step
+// cannot refuse by itself: it has moved already
+static gboolean _waits_for_export(const dt_undo_type_t type)
+{
+  if(!(type & (DT_UNDO_APP_SETTINGS | DT_UNDO_LT_HISTORY)) || !dt_app_export_is_running()) return FALSE;
+  dt_app_batch_refuses();
+  return TRUE;
+}
+
 static void _undo(void)
 {
   dt_app_canvas_settle();
@@ -371,6 +382,7 @@ static void _undo(void)
   if(!dt_app_can_undo()) return;
   const dt_undo_type_t type =
     dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_UNDO);
+  if(_waits_for_export(type)) return;
   dt_undo_do_undo(darktable.undo, _undo_filter());
   _say("Annulé", type);
   dt_app_photo_changed();
@@ -381,7 +393,7 @@ static void _redo(void)
   dt_app_canvas_settle();
   const dt_undo_type_t type =
     dt_undo_next_type(darktable.undo, _undo_filter(), DT_ACTION_REDO);
-  if(type == DT_UNDO_NONE) return;
+  if(type == DT_UNDO_NONE || _waits_for_export(type)) return;
   dt_undo_do_redo(darktable.undo, _undo_filter());
   _say("Rétabli", type);
   dt_app_photo_changed();

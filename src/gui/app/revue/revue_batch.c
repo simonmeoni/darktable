@@ -713,8 +713,8 @@ void dt_app_batch_apply(dt_app_batch_t *batch)
   _work->step->users = 2;
   _work->step->photos = g_ptr_array_new_with_free_func(_done_free);
   // as a paste of the settings: see dt_app_paste_start()
-  dt_undo_start_group(darktable.undo, DT_UNDO_RATINGS);
-  dt_undo_record(darktable.undo, NULL, DT_UNDO_RATINGS, _work->step, _pop, _undo_free);
+  dt_undo_start_group(darktable.undo, DT_UNDO_APP_SETTINGS);
+  dt_undo_record(darktable.undo, NULL, DT_UNDO_APP_SETTINGS, _work->step, _pop, _undo_free);
   dt_undo_end_group(darktable.undo);
   _trace(_work);
   _start(batch, "Correction de la série…", _apply);

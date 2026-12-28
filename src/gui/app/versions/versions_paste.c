@@ -26,6 +26,7 @@
 #include "develop/develop.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/export/export_job.h"
+#include "gui/app/revue/revue_batch.h"
 #include "gui/app/versions/versions_state.h"
 
 #include <glib/gstdio.h>
@@ -313,6 +314,11 @@ void dt_app_paste_start(GList *photos,
     g_list_free(photos);
     return;
   }
+  if(dt_app_batch_refuses())
+  {
+    g_list_free(photos);
+    return;
+  }
   _run_t *run = g_new0(_run_t, 1);
   run->copied = *copied;
   run->asked = photos;
@@ -323,10 +329,9 @@ void dt_app_paste_start(GList *photos,
   run->failed = g_ptr_array_new_with_free_func(g_free);
   run->message = dt_app_progress_start("Collage des réglages…", _stop, NULL);
   _running = run;
-  // a type that the photo view does not forget when it opens a photo; a group,
-  // or a second one in the same half second would be the same step
-  dt_undo_start_group(darktable.undo, DT_UNDO_RATINGS);
-  dt_undo_record(darktable.undo, NULL, DT_UNDO_RATINGS, run->step, _pop, _step_free);
+  // a group, or a second one in the same half second would be the same step
+  dt_undo_start_group(darktable.undo, DT_UNDO_APP_SETTINGS);
+  dt_undo_record(darktable.undo, NULL, DT_UNDO_APP_SETTINGS, run->step, _pop, _step_free);
   dt_undo_end_group(darktable.undo);
   _keep_count(run);
   dt_job_t *job = dt_control_job_create(_work, "app paste settings");

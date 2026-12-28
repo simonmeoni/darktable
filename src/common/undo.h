@@ -37,11 +37,15 @@ typedef enum dt_undo_type_t
   DT_UNDO_FLAGS       = 1 << 8,
   DT_UNDO_DATETIME    = 1 << 9,
   DT_UNDO_DUPLICATE   = 1 << 10,
+  // the settings of several photos, in the app: kept as ratings are
+  DT_UNDO_APP_SETTINGS = 1 << 11,
   DT_UNDO_DEVELOP     = DT_UNDO_HISTORY | DT_UNDO_LT_HISTORY | DT_UNDO_MASK | DT_UNDO_TAGS
-                        | DT_UNDO_RATINGS | DT_UNDO_COLORLABELS | DT_UNDO_DUPLICATE,
+                        | DT_UNDO_RATINGS | DT_UNDO_COLORLABELS | DT_UNDO_DUPLICATE
+                        | DT_UNDO_APP_SETTINGS,
   DT_UNDO_LIGHTTABLE  = DT_UNDO_RATINGS | DT_UNDO_COLORLABELS | DT_UNDO_TAGS
                         | DT_UNDO_METADATA | DT_UNDO_LT_HISTORY | DT_UNDO_GEOTAG
-                        | DT_UNDO_FLAGS | DT_UNDO_DATETIME | DT_UNDO_DUPLICATE,
+                        | DT_UNDO_FLAGS | DT_UNDO_DATETIME | DT_UNDO_DUPLICATE
+                        | DT_UNDO_APP_SETTINGS,
   DT_UNDO_MAP         = DT_UNDO_GEOTAG | DT_UNDO_TAGS | DT_UNDO_DATETIME,
   DT_UNDO_ALL         = DT_UNDO_MAP | DT_UNDO_DEVELOP | DT_UNDO_LIGHTTABLE
 } dt_undo_type_t;
@@ -91,7 +95,8 @@ void dt_undo_do_undo(dt_undo_t *self, const uint32_t filter);
 //  redo a previously undone action, does nothing if the redo list is empty
 void dt_undo_do_redo(dt_undo_t *self, const uint32_t filter);
 
-// the type of the next step dt_undo_do_undo() or dt_undo_do_redo() would do
+// the type of the next step dt_undo_do_undo() or dt_undo_do_redo() would do; of
+// a group, the types of all that is in it
 dt_undo_type_t dt_undo_next_type(dt_undo_t *self,
                                  const uint32_t filter,
                                  const dt_undo_action_t action);
