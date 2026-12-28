@@ -127,6 +127,23 @@ def test_the_same_key_again_and_again(app, check):
     app.send("ready")
 
 
+def test_a_key_let_go_during_its_command(app, check):
+    """a note lets GTK read what waits: the key goes up in the middle of it"""
+    _grid(app)
+    app.click(*_cell(app, 0)[:2])
+    app.key("ctrl+a")
+    wrong = []
+    for i in range(40):
+        app.xdotool("key", "--delay", str(i % 20), "4" if i % 2 == 0 else "3")
+        app.send("sleep 0.15")
+        if app.state()["stars"] != (3 if i % 2 else 4):
+            wrong.append(i)
+    check.equal("4 and 3 answer every time", wrong, [])
+    app.key("0")
+    app.send("sleep 0.3")
+    app.click(*_cell(app, 0)[:2])
+
+
 def test_nothing_to_undo_at_first(app, check):
     check.equal("quits", app.quit(), 0)
     app.start()
