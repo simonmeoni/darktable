@@ -10,7 +10,7 @@
 | 3. Retouche | validé sous Linux, naturel des corrections à juger | rien | `app/lot-3-retouche` | détail ci-dessous |
 | 4. Revue des défauts | à faire | 1, 3 | | |
 | 5. Réglages simples | validé sous Linux, vitesse à mesurer sur Mac | rien | `app/lot-5-reglages` | détail ci-dessous |
-| 6. Masques et peau | à faire | 3, 5 | | |
+| 6. Masques et peau | validé sous Linux, vrai modèle et naturel de la peau à juger | rien | `app/lot-6-masques` | détail ci-dessous |
 | 7. Presets Lightroom | validé sous Linux, ressemblance avec Lightroom à juger | rien | `app/lot-7-presets` | détail ci-dessous |
 | 8. Albums et export | validé sous Linux, papier et imprimante à juger | rien | `app/lot-8-albums` | détail ci-dessous |
 | 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
@@ -87,6 +87,29 @@ Limites connues :
 - Une poussière bien plus grande que le pinceau laisse une trace.
 - Les points pâles pris sous le cercle partent avec le clic.
 
+## Lot 6, exigences
+
+Réuni au socle, sous Linux : 78 tests unitaires sans échec, 59 fichiers d'interface sur 60, 4286 contrôles, 4 tests d'images sur 4. Le fichier en échec, `lot7_photo`, échoue de la même façon sur le socle d'avant les lots 3 et 6 (`52c6a52`, 4 fois sur 5) : voir le lot 7. Un agent neuf a vérifié le lot et le juge fusionnable ; le blocage de l'app qu'il restait est corrigé dans `fc974a1`.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Masques à la main : pinceau, dégradés, plage de lumière, plage de couleur | validé | `test_lot6_masques.py` |
+| Ajouter, soustraire, croiser, inverser ; plusieurs masques, chacun son œil et son nom | validé | `test_lot6_masques.py`, `test_masques_zone` |
+| Huit réglages par masque, mêmes pixels que darktable 5.8.0 | validé | `test_lot6_modules.py`, sur des exports |
+| Ciel en un clic | validé sur photos fabriquées | `test_lot6_trouver.py`, `test_masques_cut` |
+| Sujet, fond et objet en un clic | validé avec un faux modèle seulement | `test_lot6_trouver.py`. Le vrai modèle n'a pas pu être téléchargé ici : à essayer sur le Mac |
+| Peau lissée, texture gardée, boutons corrigés, marques protégées | validé sur visages dessinés | `test_lot6_peau.py`, `test_peau_calc` |
+| Un masque calculé est refait sur une autre photo | validé | `test_lot6_copier.py` |
+| Retouche, recadrage et réglages ne touchent pas aux masques | validé | `test_lot6_voisins.py`, `test_lot6_reglages.py` |
+| Fichier abîmé, photo changée ou masque supprimé pendant une recherche | validé | `test_lot6_recherches.py`, `test_lot6_defauts.py` |
+| Naturel de la peau, justesse sur de vraies photos | à juger par l'utilisateur | aucun vrai portrait ici |
+
+Limites connues :
+
+- Un sujet uni coupé par le bord gauche du cadre peut ne pas être trouvé.
+- Le bord d'un scan n'est reconnu que s'il est coupé au recadrage, droit et d'une seule couleur.
+- La version avec les modèles n'a pas été recompilée après `fc974a1`.
+
 ## Lot 9, exigences
 
 Sous Linux : 62 tests unitaires sans échec, 329 contrôles d'interface du lot sans échec (`src/tests/gui/run.py lot9`). Sur Mac, [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342) : 63 tests unitaires, 0 échec, 1 sauté (`test_colorin_rgb_opencl`), grille regardée. Un agent neuf a vérifié le lot cinq fois et accepté la fusion ; la dernière correction, `8a4ff68`, a été revérifiée par la session pilote.
@@ -151,7 +174,7 @@ Limites connues :
 - Coupure brutale pendant la reprise d'un dossier : un `.xmp` peut rester incomplet. La bibliothèque, elle, est complète.
 - Un préréglage qui contient un réglage à 0 ne remet pas à 0 celui de la photo, comme dans la maquette.
 - À l'import, un RAW abîmé arrive sans son préréglage, sans message.
-- `test_lot7_photo.py` a échoué deux fois chez son auteur, machine très chargée, cause non trouvée ; quatre passages complets sans échec depuis.
+- `test_lot7_photo.py` échoue souvent, le 28 décembre 2026 : le calcul du voile n'attend pas assez l'aperçu (« inconsistent output », `src/iop/hazeremoval.c`), et parfois la photo affichée n'est pas tout à fait celle d'avant une fois l'intensité remise à 0 ou le préréglage enlevé. Présent avant les lots 3 et 6. Premier point du lot 11.
 
 ## Lot 8, exigences
 
