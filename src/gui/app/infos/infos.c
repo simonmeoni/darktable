@@ -52,141 +52,240 @@ static GtkWidget *_values[_LINES];
 #define TITLE "Xmp.dc.title"
 #define ALBUMS "albums|"
 
-typedef struct _words_t
-{
-  char *title, *words; // "mer, plage", in the order of the names
-} _words_t;
+// a line of text cannot show more: 65535 is the most that a GtkEntry holds
+#define LONGEST 60000
 
 static struct
 {
   GtkWidget *title, *words;
   dt_imgid_t imgid; // the photo they were read for
-  _words_t read;
+  GList *tags;      // the names of the keywords that are shown
+  // as the fields show them: they differ only once the user has typed
+  char *shown_title, *shown_words;
 } _f = { .imgid = NO_IMGID };
 
-static void _words_clear(_words_t *w)
-{
-  g_clear_pointer(&w->title, g_free);
-  g_clear_pointer(&w->words, g_free);
-}
-
 // the albums are keywords of the library too: with another name here
-static char *_read_tags(const dt_imgid_t imgid,
-                        const gboolean albums)
+static GList *_read_tags(const dt_imgid_t imgid,
+                         const gboolean albums)
 {
-  GList *tags = NULL;
+  GList *tags = NULL, *names = NULL;
   dt_tag_get_attached(imgid, &tags, TRUE);
-  GString *text = g_string_new(NULL);
   for(const GList *l = tags; l; l = g_list_next(l))
   {
     const char *tag = ((const dt_tag_t *)l->data)->tag;
-    if(g_str_has_prefix(tag, ALBUMS) != albums) continue;
-    char **parts = g_strsplit(albums ? tag + strlen(ALBUMS) : tag, "|", -1);
-    char *name = g_strjoinv(albums ? " / " : "|", parts);
+    if(g_str_has_prefix(tag, ALBUMS) == albums) names = g_list_prepend(names, g_strdup(tag));
+  }
+  dt_tag_free_result(&tags);
+  return g_list_reverse(names);
+}
+
+static char *_read_albums(const dt_imgid_t imgid)
+{
+  GList *tags = _read_tags(imgid, TRUE);
+  GString *text = g_string_new(NULL);
+  for(const GList *l = tags; l; l = g_list_next(l))
+  {
+    char **parts = g_strsplit((const char *)l->data + strlen(ALBUMS), "|", -1);
+    char *name = g_strjoinv(" / ", parts);
     g_string_append_printf(text, "%s%s", text->len ? ", " : "", name);
     g_free(name);
     g_strfreev(parts);
   }
-  dt_tag_free_result(&tags);
+  g_list_free_full(tags, g_free);
   return g_string_free(text, FALSE);
 }
 
-static _words_t _read(const dt_imgid_t imgid)
+static char *_read_title(const dt_imgid_t imgid)
 {
   GList *title = dt_metadata_get(imgid, TITLE, NULL);
-  _words_t w = { .title = g_strdup(title ? title->data : ""), .words = _read_tags(imgid, FALSE) };
+  char *text = g_strdup(title ? title->data : "");
   g_list_free_full(title, g_free);
-  return w;
+  return text;
 }
 
-static void _write(const dt_imgid_t imgid,
-                   const _words_t *w)
+// what the user has changed, and nothing else: also a step of undo
+typedef struct _step_t
 {
-  dt_metadata_set(imgid, TITLE, w->title, FALSE);
-  char **wanted = g_strsplit(w->words, ",", -1);
-  for(int i = 0; wanted[i]; i++) g_strstrip(wanted[i]);
-  GList *tags = NULL;
-  dt_tag_get_attached(imgid, &tags, TRUE);
-  for(const GList *l = tags; l; l = g_list_next(l))
-  {
-    const dt_tag_t *tag = l->data;
-    if(!g_str_has_prefix(tag->tag, ALBUMS) && !g_strv_contains((const char *const *)wanted, tag->tag))
-      dt_tag_detach(tag->id, imgid, FALSE, FALSE);
-  }
-  dt_tag_free_result(&tags);
-  for(int i = 0; wanted[i]; i++)
-  {
-    guint id = 0;
-    // those are not keywords: the albums have their own panel
-    if(!wanted[i][0] || g_str_has_prefix(wanted[i], ALBUMS) || g_str_has_prefix(wanted[i], "darktable|"))
-      continue;
-    if(dt_tag_new(wanted[i], &id)) dt_tag_attach(id, imgid, FALSE, FALSE);
-  }
-  g_strfreev(wanted);
-  dt_image_synch_xmp(imgid);
+  dt_imgid_t imgid;
+  char *before, *after;   // the title, NULL when it was not typed
+  GList *added, *removed; // names of keywords
+} _step_t;
+
+static void _tags_apply(const dt_imgid_t imgid,
+                        const GList *removed,
+                        const GList *added)
+{
+  guint id = 0;
+  for(const GList *l = removed; l; l = g_list_next(l))
+    if(dt_tag_exists(l->data, &id)) dt_tag_detach(id, imgid, FALSE, FALSE);
+  for(const GList *l = added; l; l = g_list_next(l))
+    if(dt_tag_new(l->data, &id)) dt_tag_attach(id, imgid, FALSE, FALSE);
+}
+
+static void _step_apply(const _step_t *step,
+                        const gboolean undo)
+{
+  if(step->before)
+    dt_metadata_set(step->imgid, TITLE, undo ? step->before : step->after, FALSE);
+  if(undo) _tags_apply(step->imgid, step->added, step->removed);
+  else _tags_apply(step->imgid, step->removed, step->added);
+  dt_image_synch_xmp(step->imgid);
   DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_TAG_CHANGED);
 }
 
 // the app has both views undo the steps of the tags, not those of darktable's
 // metadata
-typedef struct _step_t
-{
-  dt_imgid_t imgid;
-  _words_t other;
-} _step_t;
-
 static void _step_pop(gpointer user_data,
                       const dt_undo_type_t type,
                       const dt_undo_data_t data,
                       const dt_undo_action_t action,
                       GList **imgs)
 {
-  _step_t *step = data;
-  _words_t now = _read(step->imgid);
-  _write(step->imgid, &step->other);
-  _words_clear(&step->other);
-  step->other = now;
+  const _step_t *step = data;
+  _step_apply(step, action == DT_ACTION_UNDO);
   *imgs = g_list_prepend(*imgs, GINT_TO_POINTER(step->imgid));
 }
 
 static void _step_free(gpointer data)
 {
   _step_t *step = data;
-  _words_clear(&step->other);
+  g_free(step->before);
+  g_free(step->after);
+  g_list_free_full(step->added, g_free);
+  g_list_free_full(step->removed, g_free);
   g_free(step);
+}
+
+static char **_split(const char *text)
+{
+  char **words = g_strsplit(text, ",", -1);
+  int n = 0;
+  for(int i = 0; words[i]; i++)
+  {
+    g_strstrip(words[i]);
+    if(words[i][0]) words[n++] = words[i];
+    else g_free(words[i]);
+  }
+  words[n] = NULL;
+  return words;
+}
+
+static gint _more_commas(gconstpointer a,
+                         gconstpointer b)
+{
+  int n = 0;
+  for(const char *c = a; *c; c++) n -= *c == ',';
+  for(const char *c = b; *c; c++) n += *c == ',';
+  return n;
+}
+
+// a keyword of another program may hold a comma: it is looked for whole, and
+// what it takes is emptied
+static gboolean _take(char **typed,
+                      const char *tag)
+{
+  char **parts = _split(tag);
+  const int n = g_strv_length(parts);
+  const int most = g_strv_length(typed) - n;
+  gboolean found = n == 0; // only spaces: it cannot be seen, nor taken away
+  for(int i = 0; i <= most && !found; i++)
+  {
+    int same = 0;
+    while(same < n && !g_strcmp0(typed[i + same], parts[same])) same++;
+    found = same == n;
+    for(int k = 0; k < n && found; k++) typed[i + k][0] = '\0';
+  }
+  g_strfreev(parts);
+  return found;
+}
+
+static void _words_changes(_step_t *step,
+                           const char *text)
+{
+  // from the start: the emptied words still hold their place
+  char **typed = _split(text);
+  GList *tags = g_list_sort(g_list_copy(_f.tags), _more_commas);
+  for(const GList *l = tags; l; l = g_list_next(l))
+    if(!_take(typed, l->data))
+      step->removed = g_list_prepend(step->removed, g_strdup(l->data));
+  g_list_free(tags);
+  for(int i = 0; typed[i]; i++)
+  {
+    const char *word = typed[i];
+    guint id = 0;
+    // those are not keywords: the albums have their own panel
+    if(!word[0] || g_str_has_prefix(word, ALBUMS) || g_str_has_prefix(word, "darktable|")
+       || g_list_find_custom(step->added, word, (GCompareFunc)g_strcmp0)
+       || (dt_tag_exists(word, &id) && dt_is_tag_attached(id, step->imgid)))
+      continue;
+    step->added = g_list_prepend(step->added, g_strdup(word));
+  }
+  g_strfreev(typed);
+}
+
+static void _show(GtkWidget *entry,
+                  const char *text,
+                  char **shown)
+{
+  gtk_entry_set_text(GTK_ENTRY(entry), text);
+  g_free(*shown);
+  *shown = g_strdup(gtk_entry_get_text(GTK_ENTRY(entry)));
 }
 
 static void _fill(void)
 {
-  gtk_entry_set_text(GTK_ENTRY(_f.title), _f.read.title ? _f.read.title : "");
-  gtk_entry_set_text(GTK_ENTRY(_f.words), _f.read.words ? _f.read.words : "");
+  if(!dt_is_valid_imgid(_f.imgid)) return;
+  g_list_free_full(_f.tags, g_free);
+  _f.tags = NULL;
+  GList *tags = _read_tags(_f.imgid, FALSE);
+  GString *text = g_string_new(NULL);
+  for(const GList *l = tags; l; l = g_list_next(l))
+  {
+    if(text->len + strlen(l->data) > LONGEST) break;
+    g_string_append_printf(text, "%s%s", l == tags ? "" : ", ", (const char *)l->data);
+    _f.tags = g_list_prepend(_f.tags, g_strdup(l->data));
+  }
+  g_list_free_full(tags, g_free);
+  char *title = _read_title(_f.imgid);
+  _show(_f.title, title, &_f.shown_title);
+  _show(_f.words, text->str, &_f.shown_words);
+  g_free(title);
+  g_string_free(text, TRUE);
+}
+
+static gboolean _differs(GtkWidget *entry,
+                         const char *shown)
+{
+  return dt_is_valid_imgid(_f.imgid) && g_strcmp0(gtk_entry_get_text(GTK_ENTRY(entry)), shown);
 }
 
 static gboolean _typed(void)
 {
-  return dt_is_valid_imgid(_f.imgid)
-         && (g_strcmp0(gtk_entry_get_text(GTK_ENTRY(_f.title)), _f.read.title)
-             || g_strcmp0(gtk_entry_get_text(GTK_ENTRY(_f.words)), _f.read.words));
+  return _differs(_f.title, _f.shown_title) || _differs(_f.words, _f.shown_words);
 }
 
 static void _keep(void)
 {
   if(!_typed()) return;
-  _words_t w = { .title = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(_f.title)))),
-                 .words = g_strdup(gtk_entry_get_text(GTK_ENTRY(_f.words))) };
   _step_t *step = g_new0(_step_t, 1);
   step->imgid = _f.imgid;
-  step->other = _read(_f.imgid);
-  _write(_f.imgid, &w);
-  _words_clear(&w);
-  _words_clear(&_f.read);
-  _f.read = _read(_f.imgid);
-  _fill();
-  if(g_strcmp0(step->other.title, _f.read.title) || g_strcmp0(step->other.words, _f.read.words))
+  if(_differs(_f.title, _f.shown_title))
+  {
+    step->before = _read_title(_f.imgid);
+    step->after = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(_f.title))));
+  }
+  if(_differs(_f.words, _f.shown_words))
+    _words_changes(step, gtk_entry_get_text(GTK_ENTRY(_f.words)));
+  const gboolean changes = step->added || step->removed || g_strcmp0(step->before, step->after);
+  if(changes)
+  {
+    _step_apply(step, FALSE);
     dt_undo_record(darktable.undo, NULL, DT_UNDO_TAGS, step, _step_pop, _step_free);
+  }
   else
     _step_free(step);
-  dt_app_refresh();
+  _fill();
+  if(changes) dt_app_refresh();
 }
 
 static void _done(GtkEntry *entry,
@@ -222,7 +321,6 @@ static GtkWidget *_entry_new(GtkWidget *pad,
   GtkWidget *entry = gtk_entry_new();
   gtk_widget_set_name(entry, name);
   gtk_entry_set_width_chars(GTK_ENTRY(entry), 1);
-  gtk_entry_set_max_length(GTK_ENTRY(entry), 1000);
   gtk_entry_set_placeholder_text(GTK_ENTRY(entry), hint);
   atk_object_set_name(gtk_widget_get_accessible(entry), label);
   g_signal_connect(entry, "activate", G_CALLBACK(_done), NULL);
@@ -238,9 +336,7 @@ static void _show_words(const dt_imgid_t imgid)
   const gboolean other = imgid != _f.imgid;
   if(other) _keep();
   else if(_typed()) return;
-  _words_clear(&_f.read);
   _f.imgid = imgid;
-  _f.read = _read(imgid);
   _fill();
 }
 
@@ -317,7 +413,7 @@ static void _photo_changed(const dt_imgid_t imgid)
   if(taken) g_date_time_unref(taken);
   g_time_zone_unref(utc);
 
-  char *albums = _read_tags(imgid, TRUE);
+  char *albums = _read_albums(imgid);
   _set(_ALBUMS, albums[0] ? g_strdup(albums) : g_strdup("Aucun"));
   g_free(albums);
   _show_words(imgid);
