@@ -104,6 +104,14 @@ def test_begun_during_an_export(app, check):
     refused(app, check, "a preset", preset, before)
 
 
+def stars(app, expected):
+    """those of the photo, the exports may keep the window waiting"""
+    end = time.time() + 5
+    while app.state()["stars"] != expected and time.time() < end:
+        time.sleep(0.05)
+    return app.state()["stars"]
+
+
 def test_undone_during_an_export(app, check):
     for what, do in (("a paste", paste), ("a preset", preset), ("a series", series)):
         _coller.grid(app)
@@ -127,11 +135,9 @@ def test_undone_during_an_export(app, check):
             # it is no setting
             app.key("Home")
             app.key("4")
-            app.send("sleep 0.3")
-            noted = app.state()["stars"]
+            noted = stars(app, 4)
             app.key("ctrl+z")
-            app.send("sleep 0.3")
-            check.equal("a note can be undone meanwhile", (noted, app.state()["stars"]), (4, 0))
+            check.equal("a note can be undone meanwhile", (noted, stars(app, 0)), (4, 0))
         refused(app, check, "the undo of %s" % what, lambda a: a.key("ctrl+z"), after,
                 lambda: by_button("app-undo"), note)
         app.key("ctrl+z")
