@@ -430,6 +430,10 @@ gchar *dt_app_font_css(void);
 /** wraps the main window, once darktable's widgets are all made */
 void dt_app_shell_init(void);
 
+/** the photo view has just read a photo, the same one again included: to call
+ *  before anybody is told, and before any key can come */
+void dt_app_shell_photo_read(void);
+
 /** which of darktable's panels may show inside the frame */
 gboolean dt_app_shell_allows_panel(const int panel);
 
