@@ -7,7 +7,7 @@
 | 0. Socle | validé | rien | `app/socle` | [passage 51964415478](https://github.com/simonmeoni/darktable/actions/runs/51964415478), détail ci-dessous |
 | 1. Essai poussières | objectifs non atteints, version gardée ; portage en C après la retouche manuelle | rien pour l'essai, 0 pour le portage en C | | [résultats](essai-poussieres/RESULTATS.md) |
 | 2. Cadre de l'app | validé | rien | `app/lot-2-cadre` | [passage 52010702779](https://github.com/simonmeoni/darktable/actions/runs/52010702779), détail ci-dessous |
-| 3. Retouche | en cours | 2 | `app/lot-3-retouche` | |
+| 3. Retouche | validé sous Linux, naturel des corrections à juger | rien | `app/lot-3-retouche` | détail ci-dessous |
 | 4. Revue des défauts | à faire | 1, 3 | | |
 | 5. Réglages simples | validé sous Linux, vitesse à mesurer sur Mac | rien | `app/lot-5-reglages` | détail ci-dessous |
 | 6. Masques et peau | à faire | 3, 5 | | |
@@ -55,6 +55,37 @@ Reste connu :
 - Corrigé depuis, sur `app/socle` : plantage au démarrage, dans darktable aussi. Un script Lua dessinait l'interface depuis un autre fil. Après correction, 0 plantage sur 51 premiers lancements et sur 50 démarrages en mode avancé (7 sur 50 juste avant). La touche X ignorée une fois sur deux et deux Cmd Z rapides qui annulaient trois étapes sont corrigés aussi.
 - Vu une seule fois sous Linux : plantage pendant le dessin des repères du module Retouche d'origine (`_brush_events_post_expose`, `src/develop/masks/brush.c`), photo ouverte. Le lot 3 dessine ses propres repères ; à garder en tête pour le lot 6 et le mode avancé.
 - macOS demande l'accès au réseau local à la première ouverture. Cause non cherchée.
+
+## Lot 3, exigences
+
+Réuni au socle, sous Linux : 75 tests unitaires sans échec, 50 fichiers de tests d'interface, plus de 3900 contrôles, 4 tests d'images sur 4. `lot5_recadrer` a échoué deux fois dans la série, à cause du test : position lue trop tôt et mesure d'angle peu sûre. Les deux points sont corrigés, 51 contrôles sur 51 ; mesuré autrement, l'app tourne de 9,01° pour 9° demandés. Un agent neuf a vérifié la dernière version et la juge fusionnable.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Outil présent, facile à trouver, sans rien du module d'origine | validé | `test_lot3_retouche.py`, icône et touche T |
+| Une photo retouchée du début à la fin | validé sur photos fabriquées | agent neuf : 40 gestes en deux séances sur 6400 x 4300, ni plantage, ni blocage, ni clic perdu ; tout annuler, tout rétablir et redémarrer redonnent la même photo |
+| Clic ou trait, source trouvée seule, correction et source à glisser | validé | `test_lot3_retouche.py`, `test_lot3_gestes.py` |
+| Taille, contour, opacité, réglables après coup | validé | `test_lot3_retouche.py`, `test_lot3_suite.py` |
+| Une poussière est enlevée en entier ou laissée en entier, sans tache grise | validé, sauf cas rares ci-dessous | `test_lot3_proches.py`, `test_lot3_bords.py`, `test_lot3_voisines.py` ; agent neuf : 432 paires proches, 10 niveaux sur 255 au plus après les clics, 8 premiers clics qui entament la voisine, aucun second clic perdu |
+| Bord, cheveu ou poussière pâle à côté | validé, sauf cas rares ci-dessous | `test_lot3_bords.py` |
+| Correction à l'endroit du clic, même recadrée, tournée et corrigée de l'objectif | validé | `test_lot3_positions.py`, `test_lot3_places.py` |
+| Scans TIFF 8, 16 et 32 bits, gris ou avec couche alpha | validé sur TIFF fabriqués | `test_lot3_scan.py` |
+| `V` sans cette correction, `O` l'original, seuil, balayage à l'espace | validé | `test_lot3_retouche.py` |
+| Plus de 300 corrections : une deuxième passe, sans rien couper | validé | `test_lot3_retouche.py`, 312 taches en 2 passes |
+| L'export est ce que montre l'écran | validé | `test_lot3_suite.py` ; agent neuf : 0,5 niveau d'écart au plus à 100 %, et sans retouche, mêmes pixels que darktable 5.8.0 |
+| Une correction supprimée ne revient pas | validé | vu une fois, cause trouvée : `.xmp` écrit trop tôt à la fermeture. Déjà corrigé dans le socle (`3f8dcb7`) : 7 retours sur 8 sans, 0 sur 8 avec, fermeture allongée |
+| Dessin de l'outil proche de Lightroom, corrections invisibles | à juger par l'utilisateur | |
+| Vrais scans, Mac, OpenCL | non vérifié | ni scan réel, ni Mac, ni carte graphique ici |
+
+Limites connues :
+
+- Une poussière blanche qui touche une noire : dans les cas difficiles, 7 seconds clics perdus sur 108 en vue ajustée, 6 à 100 %. Un autre clic l'enlève en général.
+- Avec un petit pinceau, le premier clic laisse parfois une lueur à côté de la voisine, environ 8 fois sur 108. Le second clic l'enlève.
+- Un cheveu collé à deux poussières peut garder un petit point noir, 1 cas sur 8 en vue ajustée, aucun à 100 %.
+- Damier régulier : un reste de poussière dans 2 paires sur 8 à 100 %.
+- Feuillage fabriqué très contrasté : points noirs ou flou sur 7 poussières sur 32 environ. À regarder sur de vrais scans.
+- Une poussière bien plus grande que le pinceau laisse une trace.
+- Les points pâles pris sous le cercle partent avec le clic.
 
 ## Lot 9, exigences
 
