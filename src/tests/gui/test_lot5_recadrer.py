@@ -175,6 +175,8 @@ def test_mirror(app, check):
     base = _export(app, "base")
     app.send("sleep 0.7")
     app.drag(*_rail(app, "redresser", 0.5), *_rail(app, "redresser", 0.6), steps=8)
+    # the photo is drawn elsewhere once it is turned: its corner is read after
+    app.send("sleep 0.7")
     app.drag(*_at(app, 0, 0), *_at(app, 0.3, 0.2), steps=8)
     before = _state(app)
     app.send("sleep 0.7")
