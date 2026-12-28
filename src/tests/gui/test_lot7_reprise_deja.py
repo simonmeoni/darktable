@@ -252,7 +252,9 @@ def test_killed(app, check):
             open(path, "w").close()
         elif os.path.exists(path):
             os.unlink(path)
-    bare = [n for n in left if not os.path.exists(os.path.join(top, n + ".xmp"))
+    # the .xmp from before the settings is there, theirs was still to come
+    old = [r[0] for r in rows(app, "select filename from images where write_timestamp = 1099511627776")]
+    bare = [n for n in left if n in old or not os.path.exists(os.path.join(top, n + ".xmp"))
             or not os.path.getsize(os.path.join(top, n + ".xmp"))]
     app.empty = True
     app.start()
