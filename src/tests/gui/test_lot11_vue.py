@@ -40,3 +40,5 @@ def test_place(app, check):
     check.equal("the photo always has a place", lost, [])
     app.send("ready")
     check("and is seen", app.state()["shown"][2] > 100, app.state()["shown"])
+    with open(app.log.name, errors="replace") as f:
+        check.equal("GTK could draw it all the time", f.read().count("invalid matrix"), 0)

@@ -3819,6 +3819,8 @@ void dt_dev_get_viewport_params(dt_dev_viewport_t *port,
                                     1);
       *x = pts[0] / (float)port->pipe->processed_width - 0.5f;
       *y = pts[1] / (float)port->pipe->processed_height - 0.5f;
+      // the size may be that of the image before, and the nodes have none yet
+      if(!dt_isfinite(*x) || !dt_isfinite(*y)) *x = *y = 0.0f;
     }
     else
       *x = *y = 0.0f;
