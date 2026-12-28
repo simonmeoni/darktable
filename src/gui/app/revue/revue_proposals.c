@@ -62,6 +62,15 @@ dt_app_proposals_t *dt_app_proposals_new(dt_app_defects_t *defects,
   return p;
 }
 
+gboolean dt_app_proposals_turn(dt_app_proposals_t *p,
+                               const gboolean turned)
+{
+  if(!p->turned == !turned) return FALSE;
+  p->turned = turned;
+  for(int i = 0; i < p->count; i++) p->list[i].light = !p->list[i].light;
+  return TRUE;
+}
+
 void dt_app_proposals_free(dt_app_proposals_t *p)
 {
   if(!p) return;

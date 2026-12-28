@@ -23,6 +23,7 @@
 #include "gui/app/app_commands.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/reglages/negatif_modules.h"
 #include "gui/app/retouche/retouche.h"
 #include "gui/app/revue/revue_batch.h"
 #include "gui/app/revue/revue_peau.h"
@@ -65,6 +66,7 @@ static struct
   dt_hash_t corrections;
   guint soon;
   gboolean hidden;
+  gboolean turned; // as in the proposals, when the search began
 
   // the review: where each one is, and what was done
   gboolean reviewing;
@@ -181,6 +183,7 @@ static void _searched(dt_app_work_t *w)
     const dt_image_t *image = &darktable.develop->image_storage;
     _v.proposals = dt_app_proposals_new(w->found, w->order.kind, dt_app_picture_is_negative(w->picture),
                                         image->width, image->height);
+    _v.proposals->turned = _v.turned;
     _v.picture = w->picture;
     w->found = NULL;
     w->picture = NULL;
@@ -196,6 +199,7 @@ static void _search(gpointer data)
   if(_v.work || !dt_is_valid_imgid(_v.imgid) || dt_app_photo() != _v.imgid) return;
   _forget();
   _v.searching = TRUE;
+  _v.turned = dt_app_negative_is_on(darktable.develop);
   _v.work = dt_app_work_search(_v.imgid, _v.kind, _searched);
   _update(FALSE);
 }
@@ -881,7 +885,15 @@ static gboolean _look_again(gpointer data)
   if(_v.section && _v.proposals)
   {
     const dt_hash_t now = _corrections_hash();
-    if(now != _v.corrections)
+    const gboolean turned =
+      dt_app_proposals_turn(_v.proposals, dt_app_negative_is_on(darktable.develop));
+    if(turned && _v.picture && !_v.patches)
+    {
+      // it knows the colors of the other side: it is read again when needed
+      dt_app_picture_free(_v.picture);
+      _v.picture = dt_app_picture_empty(_v.kind);
+    }
+    if(now != _v.corrections || turned)
     {
       _v.corrections = now;
       _update(TRUE);
