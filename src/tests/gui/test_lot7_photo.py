@@ -266,7 +266,10 @@ def test_grid_and_back(app, check):
     check("the photo still has it", presets(app)["applied"] == "Ancien 2003")
     bring(app, "app-preset-remove")
     app.click_on("app-preset-remove")
-    check("and it can still be taken away", shown(app, "g2") == before)
+    # the haze is measured on the small picture, again each time the photo is
+    # opened: with the same settings its light may differ in the sixth digit
+    off = max(abs(a - b) for p, q in zip(shown(app, "g2"), before) for a, b in zip(p, q))
+    check("and it can still be taken away, to 1/255", off <= 1, off)
 
 
 def test_fast_pointer(app, check):
