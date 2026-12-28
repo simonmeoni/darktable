@@ -416,7 +416,10 @@ static void _clean(const dt_imgid_t photo,
     dt_exif_read(image, path);
     dt_image_cache_write_release_info(image, DT_IMAGE_CACHE_RELAXED, "app version clean");
   }
+  // or a thumbnail read meanwhile leaves it a part of the history
+  dt_lock_image(photo);
   dt_image_write_sidecar_file(photo);
+  dt_unlock_image(photo);
 }
 
 // a photo that has no .xmp: darktable gave it the first one of its versions,

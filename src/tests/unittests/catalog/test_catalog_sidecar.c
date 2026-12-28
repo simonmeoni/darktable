@@ -17,7 +17,8 @@
 */
 /*
  * cmocka unit tests for control/jobs/sidecar_jobs.c: the .xmp are written
- * though the queue of the thumbnails is over its limit at the start.
+ * though the queue of the thumbnails is over its limit at the start, and whole
+ * while the settings of the photo are written again.
  */
 #include <stdarg.h>
 #include <stddef.h>
@@ -30,6 +31,7 @@
 #include "control/conf.h"
 #include "control/control.h"
 #include "control/jobs/sidecar_jobs.h"
+#include "develop/develop.h"
 
 #include <glib/gstdio.h>
 
@@ -65,6 +67,54 @@ static void _stop_workers(void)
   dt_pthread_join(control->kick_on_workers_thread);
   for(int k = 0; k < control->num_threads; k++) dt_pthread_join(control->thread[k]);
   for(int k = 0; k < DT_CTL_WORKER_RESERVED; k++) dt_pthread_join(control->thread_res[k]);
+}
+
+// what the reading of a photo does each time, for a thumbnail too: all its
+// rows are taken away and put back
+static gint _over;
+static gpointer _write_again(gpointer data)
+{
+  dt_develop_t *dev = data;
+  while(!g_atomic_int_get(&_over))
+  {
+    dt_dev_write_history_ext(dev, dev->image_storage.id);
+    g_usleep(1000);
+  }
+  return NULL;
+}
+
+static int _modules_of(const char *xmp)
+{
+  gchar *text = NULL;
+  int count = 0;
+  if(g_file_get_contents(xmp, &text, NULL, NULL))
+    for(const char *s = text; (s = strstr(s, "darktable:operation=")); s++) count++;
+  g_free(text);
+  return count;
+}
+
+static int _write_while_busy(const dt_imgid_t imgid,
+                             const char *xmp,
+                             int *modules)
+{
+  dt_develop_t dev;
+  dt_dev_init(&dev, FALSE);
+  dt_dev_load_image(&dev, imgid);
+  *modules = g_list_length(dev.history);
+  GThread *thread = g_thread_new("history", _write_again, &dev);
+  int cut = 0;
+  for(int turn = 0; turn < 10; turn++)
+  {
+    g_remove(xmp);
+    dt_image_synch_xmp(imgid);
+    for(int i = 0; i < 100 && !g_file_test(xmp, G_FILE_TEST_EXISTS); i++) g_usleep(50000);
+    g_usleep(100000);
+    cut += _modules_of(xmp) != *modules;
+  }
+  g_atomic_int_set(&_over, 1);
+  g_thread_join(thread);
+  dt_dev_cleanup(&dev);
+  return cut;
 }
 
 static void test_full_queue(void **state)
@@ -113,6 +163,8 @@ static void test_full_queue(void **state)
   // long: only a writer that is gone gets there
   for(int i = 0; i < 300 && !g_file_test(xmp, G_FILE_TEST_EXISTS); i++) g_usleep(100000);
   const gboolean written = g_file_test(xmp, G_FILE_TEST_EXISTS);
+  int modules = 0;
+  const int cut = _write_while_busy(imgid, xmp, &modules);
 
   _stop_workers();
   g_remove(xmp);
@@ -122,6 +174,8 @@ static void test_full_queue(void **state)
   g_free(path);
   g_free(folder);
   assert_true(written);
+  assert_true(modules > 5);
+  assert_int_equal(cut, 0);
 }
 
 int main(int argc, char *argv[])

@@ -60,6 +60,15 @@ static GSList *_take_pending(void)
   return imgs;
 }
 
+// reading a photo takes all its history away for a moment, to write it again
+// (_dev_write_history() in develop/develop.c): the .xmp would keep a part of it
+static void _write(const dt_imgid_t imgid)
+{
+  dt_lock_image(imgid);
+  dt_image_write_sidecar_file(imgid);
+  dt_unlock_image(imgid);
+}
+
 static int32_t _control_write_sidecars_job_run(dt_job_t *job)
 {
   GSList *imgs = NULL;
@@ -96,7 +105,7 @@ static int32_t _control_write_sidecars_job_run(dt_job_t *job)
     for(int i = 0; imgs && i < 3; i++)
     {
       dt_imgid_t imgid = GPOINTER_TO_INT(imgs->data);
-      dt_image_write_sidecar_file(imgid);
+      _write(imgid);
       // remove the head of the image queue
       g_hash_table_remove(enqueued, GINT_TO_POINTER(imgid));
       imgs = g_slist_delete_link(imgs, imgs);
@@ -121,7 +130,7 @@ static int32_t _control_write_sidecars_job_run(dt_job_t *job)
   {
     const dt_imgid_t imgid = GPOINTER_TO_INT(imglist->data);
     if(g_hash_table_add(enqueued, GINT_TO_POINTER(imgid)))
-      dt_image_write_sidecar_file(imgid);
+      _write(imgid);
   }
   g_slist_free(late);
   g_hash_table_destroy(enqueued);
