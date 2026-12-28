@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from test_lot6_masques import _at, _pixels
-from test_lot6_modules import HEIGHT, WIDTH, _export, _hash, _open, _undo
+from test_lot6_modules import HEIGHT, WIDTH, _export, _hash, _open, _run, _undo
 
 APP = {"pictures": 1}
 SMOOTH, SIZE, TEXTURE = range(3)
@@ -166,6 +166,8 @@ def test_zone(app, check):
     check("and may be shown", s["shown"] and abs(s["share"] - less["share"]) < 0.02, (s, less))
     app.capture("zone-a-zero")
     app.click_on("app-peau-zone")
+    drawn = int(_run(app, "locks 300"))
+    check("the zone is drawn while a pipe takes its locks", drawn > 0, drawn)
     app.click_on("app-peau-effacer")
     app.send("sleep 0.5")
     check.equal("all is gone", _peau(app)["skin"], False)

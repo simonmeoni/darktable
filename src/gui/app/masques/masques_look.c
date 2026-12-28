@@ -99,10 +99,11 @@ static gboolean _render(dt_dev_pixelpipe_t *pipe,
   dt_develop_t *dev = darktable.develop;
   const dt_hash_t key = _hash_forms(carrier);
   if(_l.mask && _l.mask_key == key) return TRUE;
-  // before the other lock, as a pipe does
+  // before the other lock, as a pipe does (dt_dev_pixelpipe_change()), and until
+  // the end: the shapes take it again to go through the distortions, and a pipe
+  // that has it waits for the other one
   dt_pthread_mutex_lock(&dev->history_mutex);
   GList *forms = dt_masks_dup_forms_deep(dev->forms, NULL);
-  dt_pthread_mutex_unlock(&dev->history_mutex);
   gboolean done = FALSE;
   if(!dt_pthread_mutex_trylock(&pipe->busy_mutex))
   {
@@ -134,6 +135,7 @@ static gboolean _render(dt_dev_pixelpipe_t *pipe,
     }
     dt_pthread_mutex_unlock(&pipe->busy_mutex);
   }
+  dt_pthread_mutex_unlock(&dev->history_mutex);
   g_list_free_full(forms, (GDestroyNotify)dt_masks_free_form);
   return done;
 }

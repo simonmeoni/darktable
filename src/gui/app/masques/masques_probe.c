@@ -31,6 +31,10 @@
 
      masques slow <ms>               each search takes that much more
 
+     masques locks <n>               draws the zone of the skin n times while a
+                                     pipe seems to read the history: how many
+                                     were drawn
+
      masques copy                    those that can be made again: how many, and
                                      how many are left out
      masques remake                  on the photo shown
@@ -46,8 +50,12 @@
 #include "gui/app/app_probe.h"
 #include "gui/app/masques/masques.h"
 #include "gui/app/masques/masques_find.h"
+#include "gui/app/masques/masques_look.h"
 #include "gui/app/masques/masques_model.h"
 #include "gui/app/masques/masques_modules.h"
+
+#include "develop/develop.h"
+#include "develop/pixelpipe_hb.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -214,6 +222,43 @@ static void _remade(const int made,
   _c.absent = absent;
 }
 
+/* ---- the locks ---- */
+
+static gint _done_with_locks;
+
+// as a pipe that reads the history does, over and over
+static gpointer _lock_as_a_pipe(gpointer data)
+{
+  dt_develop_t *dev = darktable.develop;
+  while(!g_atomic_int_get(&_done_with_locks))
+  {
+    dt_pthread_mutex_lock(&dev->history_mutex);
+    g_usleep(200);
+    dt_pthread_mutex_lock(&dev->preview_pipe->busy_mutex);
+    dt_pthread_mutex_unlock(&dev->preview_pipe->busy_mutex);
+    dt_pthread_mutex_unlock(&dev->history_mutex);
+    g_usleep(200);
+  }
+  return NULL;
+}
+
+// draws the zone of the skin that many times meanwhile. How many it could
+static int _draw_with_locks(const int count)
+{
+  dt_iop_module_t *skin = dt_app_skin_module();
+  int drawn = 0;
+  g_atomic_int_set(&_done_with_locks, 0);
+  GThread *thread = g_thread_new("app-locks", _lock_as_a_pipe, NULL);
+  for(int i = 0; skin && i < count; i++)
+  {
+    dt_app_zone_look_forget();
+    drawn += dt_app_zone_look_share(skin) > 0.0;
+  }
+  g_atomic_int_set(&_done_with_locks, 1);
+  g_thread_join(thread);
+  return drawn;
+}
+
 static void _run(const char *argument,
                  GString *answer)
 {
@@ -263,6 +308,8 @@ static void _run(const char *argument,
   }
   else if(!strcmp(what, "slow") && count > 1)
     dt_app_find_slow(atoi(w[1]));
+  else if(!strcmp(what, "locks") && count > 1)
+    g_string_append_printf(answer, "%d", _draw_with_locks(atoi(w[1])));
   else if(!strcmp(what, "copy"))
   {
     int left = 0;
