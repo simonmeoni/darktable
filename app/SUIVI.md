@@ -5,17 +5,17 @@
 | Lot | État | Attend | Branche | Preuves |
 | --- | --- | --- | --- | --- |
 | 0. Socle | validé | rien | `app/socle` | [passage 51964415478](https://github.com/simonmeoni/darktable/actions/runs/51964415478), détail ci-dessous |
-| 1. Essai poussières | objectifs non atteints, version gardée ; portage en C après la retouche manuelle | rien pour l'essai, 0 pour le portage en C | | [résultats](essai-poussieres/RESULTATS.md) |
+| 1. Essai poussières | objectifs non atteints, version gardée à la demande de l'utilisateur ; portage en C validé sous Linux | rien | `app/lot-4-revue` | [résultats](essai-poussieres/RESULTATS.md), portage : voir lot 4 |
 | 2. Cadre de l'app | validé | rien | `app/lot-2-cadre` | [passage 52010702779](https://github.com/simonmeoni/darktable/actions/runs/52010702779), détail ci-dessous |
 | 3. Retouche | validé sous Linux, naturel des corrections à juger | rien | `app/lot-3-retouche` | détail ci-dessous |
-| 4. Revue des défauts | à faire | 1, 3 | | |
+| 4. Revue des défauts | validé sous Linux, sensibilité à juger | rien | `app/lot-4-revue` | détail ci-dessous |
 | 5. Réglages simples | validé sous Linux, vitesse à mesurer sur Mac | rien | `app/lot-5-reglages` | détail ci-dessous |
 | 6. Masques et peau | validé sous Linux, vrai modèle et naturel de la peau à juger | rien | `app/lot-6-masques` | détail ci-dessous |
 | 7. Presets Lightroom | validé sous Linux, ressemblance avec Lightroom à juger | rien | `app/lot-7-presets` | détail ci-dessous |
 | 8. Albums et export | validé sous Linux, papier et imprimante à juger | rien | `app/lot-8-albums` | détail ci-dessous |
 | 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
 | 10. Copier et versions | validé sous Linux | rien | `app/lot-10-versions` | détail ci-dessous |
-| 11. Finition | à faire | 4, 6, 7, 8, 10 | | |
+| 11. Finition | à vérifier | rien | `app/lot-11-finition` | |
 
 ## Lot 0, exigences
 
@@ -86,6 +86,33 @@ Limites connues :
 - Feuillage fabriqué très contrasté : points noirs ou flou sur 7 poussières sur 32 environ. À regarder sur de vrais scans.
 - Une poussière bien plus grande que le pinceau laisse une trace.
 - Les points pâles pris sous le cercle partent avec le clic.
+
+## Lot 4, exigences
+
+Réuni au socle, sous Linux : 86 tests unitaires sans échec (3 sautés), 70 fichiers d'interface sur 72 dans la série, 4810 contrôles, 4 tests d'images sur 4. Les deux autres ont été repris à part : `lot5_recadrer` lisait la place de la photo trop tôt sur une machine chargée, corrigé dans le test, 51 contrôles sur 51 deux fois ; `lot4_raws` attend un RAW poussiéreux qui n'était pas fourni, 6 contrôles sur 6 avec. Un agent neuf a vérifié le lot et le juge fusionnable. Les corrections faites après son passage ont été relues par le pilote et passées dans la série.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Détecteur de `essai-poussieres/` porté en C, sans changer sa version | validé | agent neuf : sur 20 RAW, les mêmes défauts et un de plus ; sur 20 scans, 0 à 3 manquants et 0 à 39 de plus par scan. Mesure de l'auteur : 1298 défauts trouvés sur 1985, 517 fausses alertes |
+| Rien n'est corrigé sans avoir été montré ; le nombre annoncé est le nombre corrigé | validé | `test_lot4_chercher.py` ; agent neuf : 196 après 5 refus, 841 en 3 passes |
+| Revue au clavier, compteur, zoom et position rendus à la fin | validé | `test_lot4_revue.py` |
+| Planche de contrôle : ordre, refus, plage avec `Maj` | validé | `test_lot4_revue.py`, agent neuf |
+| Poussières de capteur sur une série, une seule annulation | validé | `test_lot4_serie.py`, `test_lot4_raws.py` ; agent neuf : 174 corrections sur 8 photos, annulées puis rétablies |
+| Scans : points, poils, rayures, grain protégé, pas de série | validé | `test_lot4_chercher.py` |
+| Une photo poussiéreuse nettoyée sans placer un cercle à la main | validé | `test_lot4_chercher.py`, agent neuf |
+| Un arrêt brutal laisse chaque photo entière | validé | `test_lot4_coupe.py`, `test_lot4_fins.py` ; agent neuf : 583 gestes, 21 arrêts |
+| L'export est ce que montre l'écran | validé sur un scan | agent neuf : aucun écart à 100 % ; `test_lot4_raws.py` : même export que darktable 5.8.0 |
+| `Ctrl+Z` après les flèches ne touche plus aux réglages des photos | validé | défaut déjà présent dans le socle, trouvé par l'agent neuf 11 fois sur 12. Corrigé dans `49fdffe` et `5d3f9d9` : 0 perte sur 180, `test_lot4_fleches.py` |
+| Une note donnée vite n'est plus perdue | validé | 10 perdues sur 40 avant `7440a13`, 0 après ; agent neuf : 120 rafales, aucune perte |
+
+Limites connues :
+
+- Une tache acceptée juste avant une flèche, sa source encore en calcul, n'est ni corrigée ni comptée.
+- Dans une série, la zone d'une correction ne s'étend pas à une deuxième poussière à côté.
+- Annuler une série d'environ 200 photos bloque la fenêtre 2 à 5 s.
+- Un retour en arrière de la base annule aussi ce que d'autres tâches ont écrit depuis (`history_snapshot.c`, `exif.cc`), et son journal est en mémoire : une coupure pendant l'écriture même peut la laisser à moitié écrite. `lot10_partout` a lu une fois sur 8752 une version sans sa marque, sans doute une copie prise pendant l'écriture ; pas revu en 3 passages.
+- L'import d'un groupe de photos n'est pas une seule transaction.
+- Un clic sur « Importer » resté sans effet, vu une fois.
 
 ## Lot 6, exigences
 
@@ -252,7 +279,11 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `packaging/macosx/` : `Info.plist`, `3_make…sh`, `4_make…sh` | l'app s'appelle Retouche.app, pour ne pas remplacer darktable.app |
 | `src/gui/gtk.c`, `src/common/darktable.c`, `src/osx/osx.mm` | lancement du cadre, ouverture d'une photo depuis le Finder |
 | `src/gui/accelerators.c`, `src/common/act_on.c` | touches du cadre, photo visée par une action |
-| `src/common/undo.[ch]` | notes annulables après un changement de photo, type et photo de l'étape |
+| `src/common/undo.[ch]` | notes et réglages de plusieurs photos annulables après un changement de photo, type et photo de l'étape |
+| `src/common/database.c` | deux tâches qui commencent une transaction ensemble restent dans une seule |
+| `src/develop/develop.c`, `src/control/jobs/sidecar_jobs.c` | une coupure pendant la lecture d'une photo ne coupe plus son historique ; `.xmp` jamais écrit avec une partie des réglages |
+| `src/develop/imageop.c` | un module libéré ne garde plus le focus |
+| `src/views/darkroom.c`, `src/libs/history.c` | un seul chargement pour plusieurs flèches ; l'ouverture d'une photo ne s'annule pas |
 | `src/common/styles.c` | pas de message pour les styles au premier lancement |
 | `src/lua/call.c`, `src/lua/gui.c`, `src/control/signal.c` | plantages au démarrage |
 | `src/dtgtk/thumbnail.[ch]`, `src/dtgtk/thumbtable.c` | vignettes de la grille et du film |
@@ -274,6 +305,7 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 - Tirage sur papier et impression sur sa vraie imprimante (lot 8).
 - Présentation des versions et de la fenêtre « Copier les réglages » (lot 10).
 - Import d'une vraie carte et d'un vrai SSD, capture avec un vrai boîtier (lot 9).
+- Sensibilité de la recherche de poussières : 50 au départ, 60 dans la maquette (lot 4).
 - Marquage des poussières sur les RAW, `essai-poussieres/marquage_raw.json`.
 
 ## Décisions et blocages
