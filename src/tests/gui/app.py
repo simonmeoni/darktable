@@ -88,6 +88,9 @@ class App:
         open(os.path.join(out, name + ".log"), "wb").close()
         self.start()
 
+    # paths given at the start after self.photos
+    more = ()
+
     def start(self, conf=None):
         """starts darktable; again after quit(), on the same home"""
         run = os.path.join(self.home, "run")
@@ -105,7 +108,7 @@ class App:
         for key, value in {**self.conf, **(conf or {})}.items():
             command += ["--conf", "%s=%s" % (key, value)]
         if not self.empty:
-            command.append(self.photos)
+            command += [self.photos, *self.more]
         self.log = open(os.path.join(self.out, self.name + ".log"), "ab")
         self.process = subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE,
                                         stderr=self.log, cwd=self.home)

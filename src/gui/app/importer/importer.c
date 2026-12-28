@@ -1445,6 +1445,23 @@ static void _closed(void)
   }
 }
 
+static gboolean _open_on(gpointer data)
+{
+  dt_app_sheet_open("importer", NULL);
+  // what an import still says or has to do comes first
+  if(dt_app_import_state().phase == DT_APP_IMPORT_NONE && g_strcmp0(_s.source, data)) _set_source(data);
+  return G_SOURCE_REMOVE;
+}
+
+gboolean dt_app_import_from_card(const char *path)
+{
+  if(!dt_app_shell_active() || dt_app_import_disk(path) != DT_APP_DISK_CARD) return FALSE;
+  char *folder = g_file_test(path, G_FILE_TEST_IS_DIR) ? g_strdup(path) : g_path_get_dirname(path);
+  // the window may not be shown yet
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _open_on, folder, g_free);
+  return TRUE;
+}
+
 /* ---- for the tests ---- */
 
 static void _describe(GString *json)

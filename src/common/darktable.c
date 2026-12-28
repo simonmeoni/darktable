@@ -660,6 +660,13 @@ dt_imgid_t dt_load_from_string(const gchar *input,
     return NO_IMGID;
   }
 
+  if(dt_app_import_from_card(filename))
+  {
+    if(single_image) *single_image = FALSE;
+    g_free(filename);
+    return NO_IMGID;
+  }
+
   if(g_file_test(filename, G_FILE_TEST_IS_DIR))
   {
     // import a directory into a film roll
@@ -701,7 +708,11 @@ dt_imgid_t dt_load_from_string(const gchar *input,
       }
       else
       {
-        if(open_image_in_dr)
+        // in the app the darkroom takes the selected photo, not the one under
+        // the pointer
+        if(open_image_in_dr && dt_app_shell_active())
+          dt_app_open_photo(imgid);
+        else if(open_image_in_dr)
         {
           dt_control_set_mouse_over_id(imgid);
           dt_ctl_switch_mode_to("darkroom");
@@ -2623,7 +2634,7 @@ int dt_init(int argc,
       dt_splash_screen_set_progress(_("importing image"));
       dt_load_from_string(argv[1], TRUE, NULL);
     }
-    else if(argc >= 2)
+    else if(argc >= 2 && !dt_app_import_from_card(argv[1]))
     {
       // when multiple names are given, or we are given a directory,
       // fire up a background job to import them after switching to
