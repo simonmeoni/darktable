@@ -33,8 +33,11 @@ CUT = ("a_colle.tif", "a_preset.tif")
 
 
 def messages(app):
-    """on one line: send() only answers with the first one"""
-    app.send("text app-messages")
+    """on one line: send() only answers with the first one. A question may be in
+    front of a sheet"""
+    front = app.where("app-messages-front")
+    # empty, it is one pixel high
+    app.send("text " + ("app-messages-front" if front and front[3] > 1 else "app-messages"))
     app.send("state")
     with open(app.log.name, "rb") as f:
         f.seek(max(0, os.path.getsize(app.log.name) - 100000))

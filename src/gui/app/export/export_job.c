@@ -946,7 +946,7 @@ static void _ask_to_quit(char *text)
   if(!_quit.follow && dt_app_import_state().phase == DT_APP_IMPORT_RUNNING)
     _quit.follow = g_timeout_add(500, _follow_import, NULL);
   dt_app_message_end(_quit.message);
-  _quit.message = dt_app_message(text, TRUE, "Quitter quand même", _quit_anyway, NULL);
+  _quit.message = dt_app_question(text, "Quitter quand même", _quit_anyway, NULL);
   g_free(text);
 }
 
@@ -954,8 +954,6 @@ gboolean dt_app_export_may_quit(void)
 {
   char *text = _quit.yes ? NULL : _unfinished();
   if(!text) return TRUE;
-  // a sheet covers the question. The import goes on without its own
-  if(!g_strcmp0(dt_app_sheet_current(), "importer")) dt_app_sheet_close();
   _ask_to_quit(text);
   return FALSE;
 }

@@ -265,7 +265,9 @@ def test_quit_during_an_import(app, check):
     check("an import alone asks too", said(app, "L’import des photos n’est pas fini", 3)
           and " sur %d" % CARD in messages(app) and questions(app) == 1, messages(app))
     app.capture("quitter-import")
-    check("nothing is over the question", not app.state()["sheet"], app.state()["sheet"])
+    front = app.where("app-messages-front")
+    check("the question is over the sheet", front and front[3] > 1 and app.state()["sheet"] == "importer",
+          (front, app.state()["sheet"]))
     app.click_on("app-message-button")
     check.equal("Quitter quand même quits", app.process.wait(timeout=60), 0)
     known = [n for n, in _serie.rows(app, "select filename from images where filename like 'IMG_%'")]

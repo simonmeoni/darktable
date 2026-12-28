@@ -379,6 +379,12 @@ guint dt_app_message(const char *text,
                      dt_app_action_t action,
                      gpointer data);
 
+/** the same in coral, in front of the sheet if one is open */
+guint dt_app_question(const char *text,
+                      const char *button,
+                      dt_app_action_t action,
+                      gpointer data);
+
 /** takes a message back. Nothing if it was closed since, or id is 0. From any
  *  thread. */
 void dt_app_message_end(const guint id);
