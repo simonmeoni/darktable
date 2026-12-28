@@ -25,6 +25,7 @@
 #include "control/signal.h"
 #include "develop/develop.h"
 #include "gui/app/app_internal.h"
+#include "gui/app/export/export_job.h"
 #include "gui/app/versions/versions_state.h"
 
 #include <glib/gstdio.h>
@@ -60,11 +61,19 @@ static _run_t *_running = NULL;
 // steps that were undone or done again while a paste was stopping
 static GList *_waiting = NULL;
 // why nothing may be pasted now, NULL: nothing prevents it
-static const char *_held = NULL;
+static const char *_held = NULL, *_unfinished = NULL;
 
-void dt_app_paste_hold(const char *why)
+void dt_app_paste_hold(const char *why,
+                       const char *unfinished)
 {
   _held = why;
+  _unfinished = unfinished;
+  if(!why) dt_app_export_question_ends();
+}
+
+const char *dt_app_paste_unfinished(void)
+{
+  return _running ? "Le collage des réglages n’est pas fini" : _unfinished;
 }
 
 gboolean dt_app_paste_running(void)
@@ -231,6 +240,7 @@ static gboolean _finished(gpointer data)
 {
   _run_t *run = data;
   _running = NULL;
+  dt_app_export_question_ends();
   dt_app_progress_end(run->message);
   _trace(NULL);
   _tell(run);

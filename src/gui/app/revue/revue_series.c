@@ -23,7 +23,6 @@
 #include "gui/app/revue/revue_batch.h"
 #include "gui/app/revue/revue_sheet.h"
 #include "gui/app/revue/revue_mosaic.h"
-#include "gui/app/versions/versions_paste.h"
 #include "gui/gtk.h"
 #include "views/view.h"
 
@@ -120,11 +119,26 @@ static void _apply(const dt_app_pair_t *list,
   _s.applied = TRUE;
 }
 
+static void _show_pairs(gpointer data);
+
+static void _offer(dt_app_batch_t *batch)
+{
+  _s.batch = batch;
+  _s.waiting = TRUE;
+  dt_app_message("Les corrections de la série sont prêtes à contrôler", FALSE, "Contrôler", _show_pairs, NULL);
+}
+
 static void _checked(void)
 {
   dt_app_batch_t *batch = _s.batch;
   _s.batch = NULL;
-  if(_s.applied)
+  if(_s.applied && dt_app_batch_must_wait())
+  {
+    // what was checked is kept for later. First: it takes the place of a toast
+    _offer(batch);
+    dt_app_batch_refuses();
+  }
+  else if(_s.applied)
     dt_app_batch_apply(batch);
   else
     dt_app_batch_free(batch);
@@ -181,7 +195,8 @@ static void _show_pairs(gpointer data)
       if(photo->list[k].found)
         pairs.list[pairs.count++] = (dt_app_pair_t){ .pixels = dt_app_batch_pixels(batch, i, k),
                                                      .size = batch->size, .index = k, .group = i,
-                                                     .name = photo->name, .unsure = photo->list[k].doubt };
+                                                     .name = photo->name, .unsure = photo->list[k].doubt,
+                                                     .refused = photo->refused[k] };
   }
   dt_app_pairs_open(&pairs);
 }
@@ -194,13 +209,17 @@ static void _ready(dt_app_batch_t *batch)
     dt_app_batch_free(batch);
     return;
   }
-  _s.batch = batch;
-  _s.waiting = TRUE;
+  // an older one that nobody looked at
+  if(_s.waiting) dt_app_batch_free(_s.batch);
   // something else was begun meanwhile
   if(dt_app_sheet_current())
-    dt_app_message("Les corrections de la série sont prêtes à contrôler", FALSE, "Contrôler", _show_pairs, NULL);
-  else
-    _show_pairs(NULL);
+  {
+    _offer(batch);
+    return;
+  }
+  _s.batch = batch;
+  _s.waiting = TRUE;
+  _show_pairs(NULL);
 }
 
 /* ---- the sheet ---- */
@@ -308,7 +327,7 @@ static void _cancel_clicked(gpointer data)
 
 static void _next_clicked(gpointer data)
 {
-  if(dt_app_batch_running() || dt_app_paste_refuses()) return;
+  if(dt_app_batch_running() || dt_app_batch_refuses()) return;
   GList *imgids = NULL;
   for(guint i = 0; i < _s.photos->len; i++)
   {

@@ -28,6 +28,7 @@
 #include "gui/app/export/print.h"
 #include "gui/app/importer/importer_copy.h"
 #include "gui/app/importer/importer_names.h"
+#include "gui/app/versions/versions_paste.h"
 #include "common/image_cache.h"
 #include "control/conf.h"
 #include "control/control.h"
@@ -183,6 +184,7 @@ static char *_folder_for(const guint album,
 void dt_app_export_album(const guint album,
                          const dt_app_export_preset_t preset)
 {
+  if(dt_app_paste_refuses()) return;
   dt_app_album_t *a = dt_app_album_get(album);
   if(!a) return;
   GList *photos = dt_app_album_photos(album);
@@ -497,7 +499,7 @@ static void _go(gpointer data)
   if(_s.size == SIZE_OTHER
      && !dt_app_export_size_parse(gtk_entry_get_text(GTK_ENTRY(_s.size_entry)), &_s.settings.size))
     return;
-  if(!_s.folder || !_s.photos) return;
+  if(!_s.folder || !_s.photos || dt_app_paste_refuses()) return;
   dt_app_export_start(_s.photos, _s.what, _s.folder, &_s.settings);
   dt_app_sheet_close();
 }

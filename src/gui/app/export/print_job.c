@@ -25,6 +25,7 @@
 #include "gui/app/export/export_file.h"
 #include "gui/app/export/export_icc.h"
 #include "gui/app/export/export_job.h"
+#include "gui/app/versions/versions_paste.h"
 #include "common/colorspaces.h"
 #include "common/file_location.h"
 #include "common/image_cache.h"
@@ -393,6 +394,12 @@ static void _print(_run_t *run,
   if(fd >= 0) g_unlink(path);
 }
 
+typedef struct _retry_t
+{
+  dt_app_print_t print;
+  char *text, *detail;
+} _retry_t;
+
 static void _retry(gpointer data);
 
 static gboolean _finished(gpointer data)
@@ -406,7 +413,11 @@ static gboolean _finished(gpointer data)
   {
     _last.text = g_strdup_printf("%s non imprimée : %s", run->name, run->problem);
     // one order is kept for the button: some bytes if it is never clicked
-    dt_app_error(_last.text, run->detail, _retry, g_memdup(&run->print, sizeof(dt_app_print_t)));
+    _retry_t *r = g_new0(_retry_t, 1);
+    r->print = run->print;
+    r->text = g_strdup(_last.text);
+    r->detail = g_strdup(run->detail);
+    dt_app_error(r->text, r->detail, _retry, r);
   }
   else if(!run->sent)
   {
@@ -478,8 +489,18 @@ void dt_app_print_start(const dt_app_print_t *print)
 
 static void _retry(gpointer data)
 {
-  dt_app_print_start(data);
-  g_free(data);
+  _retry_t *r = data;
+  if(dt_app_paste_unfinished())
+  {
+    // the click has closed it. First: it takes the place of a toast
+    dt_app_error(r->text, r->detail, _retry, r);
+    dt_app_paste_refuses();
+    return;
+  }
+  dt_app_print_start(&r->print);
+  g_free(r->text);
+  g_free(r->detail);
+  g_free(r);
 }
 
 gboolean dt_app_print_is_running(void)

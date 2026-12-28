@@ -25,6 +25,7 @@
 #include "gui/app/export/export_paper.h"
 #include "gui/app/export/print_job.h"
 #include "gui/app/export/print_names.h"
+#include "gui/app/versions/versions_paste.h"
 #include "common/image_cache.h"
 #include "control/conf.h"
 #include "control/control.h"
@@ -432,6 +433,7 @@ static void _cancel(gpointer data)
 
 static void _go(gpointer data)
 {
+  if(dt_app_paste_refuses()) return;
   dt_app_print_start(&_s.print);
   dt_app_sheet_close();
 }

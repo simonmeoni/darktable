@@ -487,6 +487,8 @@ def trace(app):
 
 def begin(app, name="app-planche-keep"):
     """until some are done"""
+    # a sheet that was just opened has no place yet
+    app.send("sleep 0.3")
     app.click_on(name)
     end = time.time() + 60
     while time.time() < end and not (trace(app) or (0, 0, 0))[1]:
@@ -537,35 +539,42 @@ def test_many(app, check):
     check("a paste may begin again", "Attends" not in app.send("text app-messages"))
 
 
-def after_an_end(app, check, killed):
+def after_an_end(app, check, before):
+    """before: those that were made by the runs before this one"""
     app.start()
     app.send("sleep 1")
     said = app.send("text app-messages")
     names = SERIES + ["c%02d.tif" % i for i in range(MORE)]
     made = {n: count(shapes(app, n)) for n in names}
     done = [n for n in names if made[n]]
-    check("%d of %d were done, each wholly or not at all" % (len(done), len(names)),
-          done and set(made.values()) <= {0, app.made}, made)
-    if killed:
-        check("not all of them", len(done) < len(names), len(done))
+    new, asked = len(done) - len(before), len(names) - len(before)
+    check("%d of %d were done, each wholly or not at all" % (new, asked),
+          new and set(made.values()) <= {0, app.made}, made)
     if len(done) < len(names):
-        # the last one may be written, and not yet counted
-        check("the next start says it", any("interrompue après %d photo" % n in said
-                                            for n in (len(done), len(done) - 1)), said)
+        check("the next start says it, to the photo", "interrompue après %d photo" % new in said
+              and "sur %d." % asked in said, (new, asked, said))
         app.capture("interrompue")
     else:
         check("nothing to say", "interrompue" not in said, said)
+    settled(app)
+    late = [n for n in done if "retouch" not in open(os.path.join(app.photos, n + ".xmp")).read()]
+    check.equal("each has it in its .xmp", late, [])
     close_messages(app)
     return done
 
 
 def test_killed_meanwhile(app, check):
-    to_sheet(app)
-    prepare(app)
-    begin(app)
-    app.process.kill()
-    app.process.wait()
-    app.done = after_an_end(app, check, True)
+    app.done = []
+    for wait in (0, 0.007, 0.013, 0.02):
+        app.send("show photo")
+        app.send("ready")
+        to_sheet(app)
+        prepare(app)
+        begin(app)
+        time.sleep(wait)
+        app.process.kill()
+        app.process.wait()
+        app.done = after_an_end(app, check, app.done)
 
 
 def test_quit_meanwhile(app, check):
@@ -577,7 +586,7 @@ def test_quit_meanwhile(app, check):
     start = time.time()
     app.quit()
     check("quits in less than 10 s", time.time() - start < 10, time.time() - start)
-    after_an_end(app, check, False)
+    after_an_end(app, check, app.done)
     choose_all(app)
     app.key("ctrl+shift+v")
     check("nothing is held any more", "Attends" not in app.send("text app-messages"))

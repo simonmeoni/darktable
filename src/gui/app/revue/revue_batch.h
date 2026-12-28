@@ -71,11 +71,18 @@ const uint32_t *dt_app_batch_pixels(const dt_app_batch_t *batch,
 void dt_app_batch_free(dt_app_batch_t *batch);
 
 /** makes those that are not refused, in one step to undo for all the photos.
- *  batch is taken. */
+ *  batch is taken. To ask first: dt_app_batch_refuses(). */
 void dt_app_batch_apply(dt_app_batch_t *batch);
 
 /** a series is prepared or made */
 gboolean dt_app_batch_running(void);
+
+/** exports, prints or another writer of closed photos run: a series would wait
+ *  for them */
+gboolean dt_app_batch_must_wait(void);
+
+/** the same, and says so */
+gboolean dt_app_batch_refuses(void);
 
 /** as "Arrêter" */
 void dt_app_batch_stop(void);

@@ -36,8 +36,14 @@ gboolean dt_app_paste_refuses(void);
 
 /** another tool is writing photos of the grid: pastes, and what
  *  dt_app_paste_refuses() is asked for, wait for its end. why is said to the
- *  person, NULL: it is over. GUI thread. */
-void dt_app_paste_hold(const char *why);
+ *  person, NULL: it is over. unfinished is what is said when quitting. Both
+ *  are static strings. GUI thread. */
+void dt_app_paste_hold(const char *why,
+                       const char *unfinished);
+
+/** what quitting now would cut, in French: a paste, or the tool that holds
+ *  them. NULL: nothing. GUI thread. */
+const char *dt_app_paste_unfinished(void);
 
 /** says that the last one was cut by the end of the app; once, at its start */
 void dt_app_paste_tell_interrupted(void);

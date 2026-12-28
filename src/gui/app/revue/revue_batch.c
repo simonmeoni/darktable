@@ -27,11 +27,13 @@
 #include "develop/develop.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/export/export_job.h"
 #include "gui/app/revue/revue_proposals.h"
 #include "gui/app/versions/versions_paste.h"
 #include "gui/app/versions/versions_state.h"
 
 #include <glib/gstdio.h>
+#include <inttypes.h>
 #include <stdio.h>
 
 // a photo that is changed all the time while its sources are looked for
@@ -80,6 +82,19 @@ const uint32_t *dt_app_batch_pixels(const dt_app_batch_t *batch,
 gboolean dt_app_batch_running(void)
 {
   return _running != NULL;
+}
+
+gboolean dt_app_batch_must_wait(void)
+{
+  return dt_app_export_is_running() || dt_app_paste_unfinished();
+}
+
+gboolean dt_app_batch_refuses(void)
+{
+  // some of its photos would have the corrections, and others not
+  const gboolean exports = dt_app_export_is_running();
+  if(exports) dt_app_toast("Attends la fin de l’export ou de l’impression");
+  return exports || dt_app_paste_refuses();
 }
 
 void dt_app_batch_stop(void)
@@ -282,6 +297,9 @@ typedef struct _work_t
   _undo_t *step;
   GPtrArray *failed;  // names
   int asked, corrections, lost;
+  // the photo that is about to be written, for the trace
+  dt_imgid_t writing;
+  dt_hash_t settings;
 } _work_t;
 
 static _work_t *_work = NULL;
@@ -377,6 +395,18 @@ static dt_app_correction_t *_kept(const dt_app_batch_photo_t *photo,
   return list;
 }
 
+static void _trace(const _work_t *work);
+
+// a kill may come once it is written and before it is counted
+static void _trace_writing(_work_t *work,
+                           const dt_imgid_t imgid,
+                           const dt_hash_t settings)
+{
+  work->writing = imgid;
+  work->settings = settings;
+  _trace(work);
+}
+
 static void _add_done(_work_t *work,
                       const dt_imgid_t imgid,
                       const dt_app_state_t *before)
@@ -386,6 +416,7 @@ static void _add_done(_work_t *work,
   done->before = *before;
   done->after = dt_app_state_read(imgid);
   g_ptr_array_add(work->step->photos, done);
+  work->writing = NO_IMGID;
 }
 
 typedef struct _call_t
@@ -420,6 +451,7 @@ static _end_t _make_on_screen(_work_t *work,
   {
     int count = 0;
     dt_app_correction_t *list = _kept(photo, &count);
+    _trace_writing(work, photo->imgid, before.settings);
     dt_undo_disable_next(darktable.undo);
     const int added = dt_app_corrections_add(list, count, NULL);
     darktable.undo->disable_next = FALSE;
@@ -505,6 +537,7 @@ static _end_t _make_closed(_work_t *work,
     dt_lock_image(imgid);
     if(dt_app_state_hash(imgid) == opened.settings)
     {
+      _trace_writing(work, imgid, opened.settings);
       dt_database_start_transaction(darktable.db);
       dt_dev_write_history_ext(&dev, imgid);
       dt_database_release_transaction(darktable.db);
@@ -551,8 +584,8 @@ static _end_t _make(_work_t *work,
 
 /* ---- all of them ---- */
 
-// "photos seen/changed/asked for" while they are changed: a crash leaves no
-// other trace of those that were not done
+// "photos seen/changed/asked for", then the one being written and its settings
+// before that: a crash leaves no other trace of those that were not done
 static char *_trace_path(void)
 {
   char dir[PATH_MAX] = { 0 };
@@ -566,7 +599,8 @@ static void _trace(const _work_t *work)
   if(work)
   {
     const int done = work->step->photos->len;
-    char *text = g_strdup_printf("%d/%d/%d", done + (int)work->failed->len, done, work->asked);
+    char *text = g_strdup_printf("%d/%d/%d/%d/%" PRIu64, done + (int)work->failed->len, done, work->asked,
+                                 work->writing, work->settings);
     g_file_set_contents(path, text, -1, NULL);
     g_free(text);
   }
@@ -611,7 +645,7 @@ static gboolean _finished(gpointer data)
   _work_t *work = data;
   _running = NULL;
   _work = NULL;
-  dt_app_paste_hold(NULL);
+  dt_app_paste_hold(NULL, NULL);
   dt_app_progress_end(work->batch->progress);
   _trace(NULL);
   _tell(work);
@@ -664,12 +698,12 @@ void dt_app_batch_apply(dt_app_batch_t *batch)
     g_free(_kept(photo, &count));
     asked += count > 0;
   }
-  if(!asked || _running || dt_app_paste_refuses())
+  if(!asked || _running || dt_app_batch_refuses())
   {
     dt_app_batch_free(batch);
     return;
   }
-  dt_app_paste_hold("Attends la fin de la série");
+  dt_app_paste_hold("Attends la fin de la série", "La correction de la série n’est pas finie");
   g_atomic_int_set(&batch->stop, 0);
   _work = g_new0(_work_t, 1);
   _work->batch = batch;
@@ -689,10 +723,21 @@ void dt_app_batch_apply(dt_app_batch_t *batch)
 void dt_app_batch_tell_interrupted(void)
 {
   int seen = 0, done = 0, count = 0;
+  dt_imgid_t writing = NO_IMGID;
+  dt_hash_t settings = 0;
   char *path = _trace_path(), *trace = NULL;
   g_file_get_contents(path, &trace, NULL, NULL);
   g_free(path);
-  if(trace && sscanf(trace, "%d/%d/%d", &seen, &done, &count) == 3 && seen < count)
+  const int read = trace ? sscanf(trace, "%d/%d/%d/%d/%" SCNu64, &seen, &done, &count, &writing, &settings) : 0;
+  if(read == 5 && dt_is_valid_imgid(writing) && dt_image_exists(writing)
+     && dt_app_state_hash(writing) != settings)
+  {
+    // it was written, but not counted, nor its .xmp
+    dt_app_state_changed(writing);
+    seen++;
+    done++;
+  }
+  if(read >= 3 && seen < count)
   {
     char *text = g_strdup_printf("La correction de la série a été interrompue après %d photo%s sur %d.",
                                  done, done > 1 ? "s" : "", count);

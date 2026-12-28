@@ -56,7 +56,7 @@ static gboolean _finished(gpointer data)
 {
   _batch_t *batch = data;
   _running = NULL;
-  dt_app_paste_hold(NULL);
+  dt_app_paste_hold(NULL, NULL);
   dt_app_progress_end(batch->pill);
   char *done = batch->done == 1 ? g_strdup_printf("Préréglage %s sur 1 photo", batch->preset->name)
     : g_strdup_printf("Préréglage %s sur %d photos", batch->preset->name, batch->done);
@@ -155,7 +155,7 @@ static void _start(dt_app_preset_t *preset)
   g_free(text);
   dt_atomic_set_int(&_stop, FALSE);
   _running = batch;
-  dt_app_paste_hold("Attends la fin du préréglage");
+  dt_app_paste_hold("Attends la fin du préréglage", "Le préréglage n’est pas fini");
   dt_job_t *job = dt_control_job_create(&_run, "app preset on photos");
   _batch_t **params = g_new(_batch_t *, 1);
   *params = batch;
