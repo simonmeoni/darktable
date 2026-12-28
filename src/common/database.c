@@ -60,6 +60,9 @@
 #define MAX_NESTED_TRANSACTIONS 5
 /* transaction id */
 static dt_atomic_int _trxid;
+// the id and its BEGIN, COMMIT or SAVEPOINT are one step: the threads share the
+// connection, and one could write between the two with no transaction at all
+static GMutex _trx_mutex;
 
 typedef struct dt_database_t
 {
@@ -5848,6 +5851,7 @@ gchar *dt_database_get_most_recent_snap(const char* db_filename)
 //
 void dt_database_start_transaction(const dt_database_t *db)
 {
+  g_mutex_lock(&_trx_mutex);
   const int trxid = dt_atomic_add_int(&_trxid, 1);
 
   // if top level a simple unamed transaction is used BEGIN / COMMIT / ROLLBACK
@@ -5874,6 +5878,8 @@ void dt_database_start_transaction(const dt_database_t *db)
   }
 #endif
 
+  g_mutex_unlock(&_trx_mutex);
+
   if(trxid > MAX_NESTED_TRANSACTIONS)
     dt_print(DT_DEBUG_ALWAYS,
              "[dt_database_start_transaction] more than %d nested transaction",
@@ -5882,6 +5888,7 @@ void dt_database_start_transaction(const dt_database_t *db)
 
 void dt_database_release_transaction(const dt_database_t *db)
 {
+  g_mutex_lock(&_trx_mutex);
   const int trxid = dt_atomic_sub_int(&_trxid, 1);
 
   if(trxid <= 0)
@@ -5906,10 +5913,12 @@ void dt_database_release_transaction(const dt_database_t *db)
              trxid);
   }
 #endif
+  g_mutex_unlock(&_trx_mutex);
 }
 
 void dt_database_rollback_transaction(const dt_database_t *db)
 {
+  g_mutex_lock(&_trx_mutex);
   const int trxid = dt_atomic_sub_int(&_trxid, 1);
 
   if(trxid <= 0)
@@ -5934,6 +5943,7 @@ void dt_database_rollback_transaction(const dt_database_t *db)
              trxid);
   }
 #endif
+  g_mutex_unlock(&_trx_mutex);
 }
 
 // clang-format off
