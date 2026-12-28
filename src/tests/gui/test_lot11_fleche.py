@@ -55,6 +55,33 @@ def test_edits(app, check):
     check("some were made before the photo came", late > 0, late)
 
 
+def test_during_the_reading(app, check):
+    """the frame does not answer while it reads a photo: what comes meanwhile is
+    handled just after, before anything else"""
+    lost = []
+    for turn in range(16):
+        there, back = ("run suivante", "run precedente") if turn % 2 == 0 else ("run precedente", "run suivante")
+        wanted = round(-0.3 - 0.05 * turn, 2)
+        app.send("reglages-set tmp %d" % (4000 + 50 * turn))
+        app.send("sleep 0.12")
+        app.send(there)
+        # it comes 0.1 to 0.7 s later
+        app.send("sleep %g" % (0.1 + 0.04 * turn))
+        app.send("reglages-set exp %g" % wanted)
+        app.send("ready")
+        app.send("sleep 0.4")
+        found = [exposure(app)]
+        app.send(back)
+        app.send("ready")
+        app.send("sleep 0.4")
+        found.append(exposure(app))
+        if not any(abs(v - wanted) < 0.011 for v in found):
+            lost.append((turn, wanted, found))
+        app.send(there)
+        app.send("ready")
+    check.equal("none is lost", lost, [])
+
+
 def go(app, name):
     for _ in range(3):
         if app.state()["title"] == name:
@@ -110,4 +137,7 @@ def test_during_a_drag(app, check):
     go(app, "b_raw.cr2")
     go(app, "a_raw.cr2")
     check("dragged before the photo came", late and moved > 0.5, (late, moved))
-    check("the drag is kept", abs(values(app)["exp"] - moved) < 0.1, (moved, values(app)["exp"], other))
+    # the second move may still be on its way when "moved" is read: it is at 1.6
+    kept = values(app)["exp"]
+    check("the drag is kept", moved - 0.1 < kept < 1.7, (moved, kept))
+    check("by that photo alone", abs(other - kept) > 0.1, (other, kept))

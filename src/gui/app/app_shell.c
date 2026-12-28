@@ -536,6 +536,11 @@ void dt_app_shell_photo_read(void)
   // darktable records the settings it gives to a photo it opens as a step:
   // nobody asked for it, and undoing it would take all of them away
   if(dt_app_shell_active()) dt_undo_clear(darktable.undo, DT_UNDO_HISTORY);
+  // keys and clicks that came during the reading pass before _update(): with
+  // the values of the photo before, what they set would be refused and lost
+  const _tool_t *settings = _tool("reglages");
+  if(settings && settings->content && dt_app_in_darkroom())
+    settings->def.photo_changed(darktable.develop->image_storage.id);
 }
 
 static void _image_changed(gpointer instance,
