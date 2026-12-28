@@ -891,8 +891,6 @@ static void _extreme(const float *from,
   }
 }
 
-#define OTHERS 32
-
 /* the part of light that is a spot smaller than the square: what is left of it
    once it was worn away and grown again. An edge or a slope leaves nothing. */
 static void _spots(const float *light,
@@ -910,132 +908,416 @@ static void _spots(const float *light,
   for(size_t k = 0; k < size; k++) spots[k] = fabsf(light[k] - spots[k]);
 }
 
-// a pixel of a spot
-typedef struct _spot_t
+// marks the spot that start is a part of, and writes its pixels in at. Returns
+// how many
+static int _grow(const float *spots,
+                 uint8_t *marks,
+                 int *at,
+                 const int width,
+                 const int height,
+                 const int start)
 {
-  float away; // from the place clicked
-  gboolean clicked;
-} _spot_t;
-
-// a spot is on the edge, or the clicked one is not all inside
-static gboolean _on_edge(const _spot_t *of,
-                         const int count,
-                         const float full,
-                         const float edge,
-                         const float margin,
-                         const float room)
-{
-  // the heal reads its border just inside the edge: the spots around may be
-  // nearer to it than the clicked one. Never under it: once exported at its
-  // full size, the photo would have them spread over the area
-  const float shift = 0.675f * margin;
-  const float inside = full - shift - 1.225f * room;
-  const float outside = edge + MAX(0.25f * margin, 1.225f * room - shift);
-  for(int k = 0; k < count; k++)
-    if(of[k].away > inside && (of[k].away < outside || of[k].clicked)) return TRUE;
-  return FALSE;
-}
-
-// marks the spot that start is a part of; middle, if not NULL: the middle of it
-static void _grow(const float *spots,
-                  uint8_t *marks,
-                  int *todo,
-                  const int width,
-                  const int height,
-                  const int start,
-                  float *middle)
-{
-  float sx = 0.0f, sy = 0.0f;
-  int left = 1, count = 0;
-  todo[0] = start;
+  int count = 1;
+  at[0] = start;
   marks[start] = 1;
-  while(left)
+  for(int done = 0; done < count; done++)
   {
-    const int k = todo[--left], i = k % width, j = k / width;
-    sx += i;
-    sy += j;
-    count++;
+    const int k = at[done], i = k % width, j = k / width;
     const int next[4] = { i ? k - 1 : -1, i < width - 1 ? k + 1 : -1, j ? k - width : -1,
                           j < height - 1 ? k + width : -1 };
     for(int n = 0; n < 4; n++)
       if(next[n] >= 0 && !marks[next[n]] && spots[next[n]] > 0.0f)
       {
         marks[next[n]] = 1;
-        todo[left++] = next[n];
+        at[count++] = next[n];
       }
   }
-  if(!middle) return;
-  middle[0] = sx / count;
-  middle[1] = sy / count;
+  return count;
 }
 
-// a radius of full takes a spot that the one asked for does not
-static gboolean _takes(const float *middles,
-                       const int count,
-                       const float x,
-                       const float y,
-                       const float asked,
+typedef enum _side_t
+{
+  _OUT = 0, // nobody asked for it to go
+  _EITHER,  // wholly inside or wholly outside
+  _IN,
+} _side_t;
+
+typedef struct _blob_t
+{
+  _side_t side;
+  gboolean painted;   // a part of what a stroke is made for
+  int from, count;    // its pixels
+  float middle[2];
+  float reach;        // from its middle to its farthest pixel
+  float middle_away;  // from the line of the area to its middle,
+  float least, most;  // to its nearest and to its farthest pixel
+} _blob_t;
+
+static void _finish_blob(_blob_t *blob,
+                         const int *pixels,
+                         const int width)
+{
+  for(int i = blob->from; i < blob->from + blob->count; i++)
+  {
+    blob->middle[0] += (float)(pixels[i] % width) / blob->count;
+    blob->middle[1] += (float)(pixels[i] / width) / blob->count;
+  }
+  for(int i = blob->from; i < blob->from + blob->count; i++)
+    blob->reach = MAX(blob->reach, hypotf(pixels[i] % width - blob->middle[0],
+                                          pixels[i] / width - blob->middle[1]));
+}
+
+typedef struct _fit_t
+{
+  int width, height;
+  const float *faint; // light of the spots, even of those hardly seen
+  const float *light; // of the photo
+  const float *spot;  // more than 0 on the spots and near them
+  int *pixels;        // of all the blobs
+  _blob_t *blobs;
+  int count;
+  _place_t *places;
+  float *leak;        // along the edge, for each distance: of the spots, then
+  float *uneven;      // how much the light changes, an edge of the photo
+  float *most;        // the strongest of what is hardly seen
+  float thinner;      // what a smaller area costs: a scratch is thin, a stroke may be
+  int leaks;
+  float peak, margin;
+  float radius, soft; // asked for
+} _fit_t;
+
+typedef struct _found_t
+{
+  float room, cost, full, soft;
+} _found_t;
+
+// how far everything is from that line
+static void _measure(_fit_t *f,
+                     const float *points,
+                     const int count)
+{
+  _places(points, count, f->leaks, 0, 0, f->width, f->height, f->places);
+  for(int b = 0; b < f->count; b++)
+  {
+    _blob_t *blob = f->blobs + b;
+    blob->least = FLT_MAX;
+    blob->most = 0.0f;
+    for(int k = blob->from; k < blob->from + blob->count; k++)
+    {
+      const float d = f->places[f->pixels[k]].distance;
+      blob->least = MIN(blob->least, d);
+      blob->most = MAX(blob->most, d);
+    }
+    const int x = CLAMP((int)(blob->middle[0] + 0.5f), 0, f->width - 1);
+    const int y = CLAMP((int)(blob->middle[1] + 0.5f), 0, f->height - 1);
+    blob->middle_away = f->places[(size_t)y * f->width + x].distance;
+  }
+  float *sum = f->leak, *uneven = f->uneven;
+  float *n = sum + 3 * f->leaks, *lit = sum + 4 * f->leaks, *light = sum + 5 * f->leaks;
+  memset(f->leak, 0, sizeof(float) * 6 * f->leaks);
+  const size_t size = (size_t)f->width * f->height;
+  for(size_t k = 0; k < size; k++)
+  {
+    const float d = f->places[k].distance;
+    if(d > f->leaks - 1.5f) continue;
+    const int i = (int)(d + 0.5f);
+    sum[i] += f->faint[k];
+    n[i] += 1.0f;
+    if(f->spot[k] > 0.0f) continue;
+    f->most[i] = MAX(f->most[i], f->faint[k]);
+    lit[i] += 1.0f;
+    light[i] += f->light[k];
+    uneven[i] += f->light[k] * f->light[k];
+  }
+  for(int i = 0; i < f->leaks; i++)
+  {
+    sum[i] /= MAX(1.0f, n[i]);
+    const float mean = light[i] / MAX(1.0f, lit[i]);
+    uneven[i] = sqrtf(MAX(0.0f, uneven[i] / MAX(1.0f, lit[i]) - mean * mean));
+  }
+}
+
+/* The heal reads its border just inside the edge: the spots around may be nearer
+   to it than those inside. Never under it: once exported at its full size, the
+   photo would have them spread over the area. */
+static gboolean _on_edge(const _fit_t *f,
+                         const float full,
+                         const float edge,
+                         const float room)
+{
+  const float shift = 0.675f * f->margin;
+  const float inside = full - shift - 1.225f * room * f->margin;
+  const float outside = edge + MAX(0.25f * f->margin, (1.225f * room - 0.4f) * f->margin);
+  for(int b = 0; b < f->count; b++)
+  {
+    const _blob_t *blob = f->blobs + b;
+    if(blob->side == _IN ? blob->most > inside : blob->most > inside && blob->least < outside)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+// the strongest of the faint spots that would be cut
+static float _faint_cut(const _fit_t *f,
+                        const float full,
+                        const float edge)
+{
+  float most = 0.0f;
+  const int last = MIN(f->leaks - 1, (int)(edge + 0.25f * f->margin + 0.5f));
+  for(int i = MAX(0, (int)(full - 0.675f * f->margin)); i <= last; i++) most = MAX(most, f->most[i]);
+  return most;
+}
+
+// how much more the light changes along the edge than a little inside: slow light
+// is no edge of the photo
+static float _crossed(const _fit_t *f,
+                      const float edge)
+{
+  const int at = MIN(f->leaks - 1, (int)(edge + 0.55f * f->margin + 0.5f)), inside = 0.7f * edge;
+  return MAX(0.0f, MAX(f->uneven[at], f->uneven[MIN(at, (int)(edge + 0.5f))])
+                     - 1.4f * f->uneven[inside] - 0.01f);
+}
+
+// a click only removes what its ring shows
+static gboolean _takes(const _fit_t *f,
                        const float full)
 {
-  for(int i = 0; i < count; i++)
-  {
-    const float d = hypotf(middles[2 * i] - x, middles[2 * i + 1] - y);
-    if(d > asked && d <= full) return TRUE;
-  }
+  for(int b = 0; b < f->count; b++)
+    if(f->blobs[b].side == _OUT && f->blobs[b].middle_away <= full) return TRUE;
   return FALSE;
 }
 
-static gboolean _is_done(const float *done,
-                         const int count,
-                         const float x,
-                         const float y)
+#define ROOM_MOST 1.1f
+#define ROOM_NONE -0.5f
+// under that something is seen of the spots on a small photo
+#define ROOM_GOOD 1.0f
+// and under that much is
+#define ROOM_LITTLE 0.7f
+
+/* The best area along the line that was measured, near the size asked for, with
+   room between its edge and the spots. When there is none, where the least of
+   them is on the edge. */
+static _found_t _search(const _fit_t *f,
+                        const float smallest,
+                        const float largest,
+                        const float farthest)
 {
-  for(int i = 0; i < count; i++)
-    if(hypotf(done[3 * i] - x, done[3 * i + 1] - y) <= done[3 * i + 2]) return TRUE;
-  return FALSE;
+  _found_t best = { .room = -FLT_MAX, .cost = FLT_MAX };
+  const float asked = f->radius * (1.0f + f->soft);
+  const float softs[] = { f->soft, 0.5f * f->soft, 0.0f };
+  float inside = 0.0f;
+  for(int b = 0; b < f->count; b++)
+    if(f->blobs[b].side == _IN) inside = MAX(inside, f->blobs[b].most);
+  for(float room = ROOM_MOST; room > ROOM_NONE - 0.05f; room -= 0.05f)
+    for(int s = 0; s < G_N_ELEMENTS(softs); s++)
+      for(int i = -34; i <= 18; i++)
+      {
+        float edge = asked * powf(1.035f, i), full = MAX(1.0f, edge / (1.0f + softs[s]));
+        // the largest one is tried too
+        if(full > largest && full < 1.035f * largest)
+        {
+          full = largest;
+          edge = full * (1.0f + softs[s]);
+        }
+        if(full > largest || full < smallest || edge > MAX(largest, farthest) * 1.001f
+           || (room < ROOM_NONE && full < inside))
+          continue;
+        const int at = MIN(f->leaks - 1, (int)(edge + 0.5f));
+        const float leak = f->leak[at] / f->peak;
+        const float cost = logf(edge / asked) * (i > 0 ? 2.0f : -f->thinner) + 0.05f * s
+                           + 0.5f * (ROOM_MOST - room) + 0.7f * MAX(0.0f, 0.9f - room) + 3.0f * MAX(0.0f, leak - 0.02f)
+                           + 12.0f * _crossed(f, edge)
+                           + 20.0f * MAX(0.0f, _faint_cut(f, full, edge) - 0.03f)
+                           + (room < ROOM_NONE ? 10.0f : 0.0f);
+        if(cost >= best.cost || _takes(f, full) || (room >= ROOM_NONE && _on_edge(f, full, edge, room)))
+          continue;
+        best = (_found_t){ room, cost, full, softs[s] };
+      }
+  return best;
 }
 
-// one at least of the areas is inside the circle, and none is on it
-static gboolean _goes_around(const float *done,
-                             const int count,
-                             const float x,
-                             const float y,
-                             const float edge,
-                             const float margin)
+// the strongest spot near a place, light or dark. FALSE: hardly anything
+static gboolean _strongest(const float *light,
+                           float *spots,
+                           float *work,
+                           float *sorted,
+                           float *row,
+                           const int width,
+                           const int height,
+                           const int reach,
+                           const _place_t *places,
+                           const float near,
+                           gboolean *bright,
+                           int *start,
+                           float *peak,
+                           float *grain)
 {
-  gboolean one = FALSE;
-  for(int i = 0; i < count; i++)
+  const size_t size = (size_t)width * height;
+  // the nearest counts more: the ground between two light dusts looks like a
+  // dark one, as strong as they are
+  float strongest = 0.0f;
+  *peak = 0.0f;
+  for(int kind = 0; kind < 2; kind++)
   {
-    const float d = hypotf(done[3 * i] - x, done[3 * i + 1] - y);
-    if(d + done[3 * i + 2] + 0.5f * margin <= edge)
-      one = TRUE;
-    else if(d - done[3 * i + 2] < edge)
-      return FALSE;
+    _spots(light, spots, work, row, width, height, reach, kind == 0);
+    // the middle of some thousands is that of all
+    const size_t step = 1 + size / 20000;
+    size_t n = 0;
+    for(size_t k = 0; k < size; k += step) sorted[n++] = spots[k];
+    qsort(sorted, n, sizeof(float), _by_value);
+    for(size_t k = 0; k < size; k++)
+    {
+      const float d = places[k].distance;
+      if(d > near) continue;
+      const float strength = spots[k] * (1.0f - 0.5f * d / near);
+      if(strength <= strongest) continue;
+      strongest = strength;
+      *peak = spots[k];
+      *grain = sorted[n / 2];
+      *start = k;
+      *bright = kind == 0;
+    }
   }
-  return one;
+  return *peak >= 0.06f && *peak >= 6.0f * *grain;
 }
 
-// the light of the spots along a circle: what is spread over the area
-static float _leak(const float *spots,
-                   const int width,
-                   const int height,
-                   const float x,
-                   const float y,
-                   const float edge)
+static float *_light_map(const dt_app_source_map_t *map)
 {
-  float sum = 0.0f;
-  for(int a = 0; a < 64; a++)
+  const size_t size = (size_t)map->width * map->height;
+  float *light = malloc(sizeof(float) * size);
+  if(!light) return NULL;
+  float mean = 0.0f;
+  size_t known = 0;
+  for(size_t k = 0; k < size; k++)
   {
-    const int i = roundf(x + edge * cosf(a * (float)G_PI / 32.0f));
-    const int j = roundf(y + edge * sinf(a * (float)G_PI / 32.0f));
-    if(i >= 0 && j >= 0 && i < width && j < height) sum += spots[(size_t)j * width + i];
+    light[k] = (map->rgb[3 * k] + map->rgb[3 * k + 1] + map->rgb[3 * k + 2]) / 3.0f;
+    if(map->state[k] == DT_APP_SOURCE_OUTSIDE) continue;
+    mean += light[k];
+    known++;
   }
-  return sum / 64.0f;
+  if(!known)
+  {
+    free(light);
+    return NULL;
+  }
+  // beside the photo nothing is a spot
+  for(size_t k = 0; k < size; k++)
+    if(map->state[k] == DT_APP_SOURCE_OUTSIDE) light[k] = mean / known;
+  return light;
+}
+
+gboolean dt_app_source_spot(const dt_app_source_map_t *map,
+                            const float x,
+                            const float y,
+                            const float radius,
+                            const float near,
+                            float *at)
+{
+  const size_t size = (size_t)map->width * map->height;
+  float *light = _light_map(map), *work = malloc(sizeof(float) * size);
+  float *spots = malloc(sizeof(float) * size), *sorted = malloc(sizeof(float) * size);
+  float *row = malloc(sizeof(float) * MAX(map->width, map->height));
+  _place_t *places = malloc(sizeof(_place_t) * size);
+  gboolean found = FALSE;
+  if(light && work && spots && sorted && row && places)
+  {
+    const float place[2] = { x, y };
+    _places(place, 1, near + 1.0f, 0, 0, map->width, map->height, places);
+    gboolean bright;
+    int start = 0;
+    float peak, grain = 0.0f;
+    found = _strongest(light, spots, work, sorted, row, map->width, map->height, (int)ceilf(radius),
+                       places, near, &bright, &start, &peak, &grain);
+    at[0] = start % map->width;
+    at[1] = start / map->width;
+  }
+  free(light);
+  free(work);
+  free(spots);
+  free(sorted);
+  free(row);
+  free(places);
+  return found;
+}
+
+static float _length(const float *points,
+                     const int count)
+{
+  float length = 0.0f;
+  for(int i = 1; i < count; i++)
+    length += hypotf(points[2 * i] - points[2 * i - 2], points[2 * i + 1] - points[2 * i - 1]);
+  return length;
+}
+
+// the line goes to that place too, from where it is nearest, and back
+static int _detour(float *points,
+                   const int count,
+                   const int max,
+                   const float *to)
+{
+  int nearest = 0;
+  float least = FLT_MAX, from[2] = { 0.0f, 0.0f };
+  gboolean at_end = FALSE, at_point = FALSE;
+  for(int i = 0; i < MAX(1, count - 1); i++)
+  {
+    const float *a = points + 2 * i, *b = count > 1 ? a + 2 : a;
+    const float dx = b[0] - a[0], dy = b[1] - a[1], square = dx * dx + dy * dy;
+    const float t =
+      square > 0.0f ? CLAMPS(((to[0] - a[0]) * dx + (to[1] - a[1]) * dy) / square, 0.0f, 1.0f) : 0.0f;
+    const float d = hypotf(a[0] + t * dx - to[0], a[1] + t * dy - to[1]);
+    if(d >= least) continue;
+    least = d;
+    nearest = i;
+    // the points that are there are not written again: they are compared
+    from[0] = t == 0.0f ? a[0] : t == 1.0f ? b[0] : a[0] + t * dx;
+    from[1] = t == 0.0f ? a[1] : t == 1.0f ? b[1] : a[1] + t * dy;
+    at_point = t == 1.0f;
+    at_end = count < 2 || (i == count - 2 && t == 1.0f);
+  }
+  const int more = at_end ? 1 : at_point ? 2 : 3;
+  if(count + more > max) return count;
+  const int place = at_end ? count : at_point ? nearest + 2 : nearest + 1;
+  memmove(points + 2 * (place + more), points + 2 * place, sizeof(float) * 2 * (count - place));
+  if(!at_end)
+  {
+    if(!at_point) memcpy(points + 2 * place, from, sizeof(from));
+    memcpy(points + 2 * (place + more - 1), from, sizeof(from));
+  }
+  memcpy(points + 2 * (more == 3 ? place + 1 : place), to, 2 * sizeof(float));
+  return count + more;
+}
+
+// the far part of a spot that is longer than it is wide, two that touch: where
+// the middle of that part is
+static void _far_part(const _fit_t *f,
+                      const _blob_t *blob,
+                      float *at)
+{
+  float most = -1.0f;
+  int x = 0, y = 0;
+  for(int k = blob->from; k < blob->from + blob->count; k++)
+  {
+    const float d = f->places[f->pixels[k]].distance;
+    if(d <= most) continue;
+    most = d;
+    x = f->pixels[k] % f->width;
+    y = f->pixels[k] / f->width;
+  }
+  const float dx = blob->middle[0] - x, dy = blob->middle[1] - y, far = MAX(1.0f, hypotf(dx, dy));
+  const float back = MIN(1.0f, sqrtf(0.5f * blob->count / (float)G_PI) / far);
+  at[0] = x + back * dx;
+  at[1] = y + back * dy;
+}
+
+static gboolean _is_long(const _blob_t *blob)
+{
+  return blob->count < 0.5f * (float)G_PI * blob->reach * blob->reach;
 }
 
 gboolean dt_app_source_fit(const dt_app_source_map_t *map,
-                           const float x,
-                           const float y,
+                           float *points,
+                           int *count,
+                           const int max,
                            const float margin,
                            const float *done,
                            const int done_count,
@@ -1046,74 +1328,53 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   const size_t size = (size_t)width * height;
   const float edge = *radius * (1.0f + *soft);
   const int reach = (int)ceilf(edge);
-  if(!(x >= 0.0f && y >= 0.0f && x <= width - 1 && y <= height - 1) || reach < 2) return FALSE;
+  const gboolean click = *count == 1;
+  if(reach < 2 || *count < 1) return FALSE;
+  for(int i = 0; i < 2 * *count; i += 2)
+    if(!(points[i] >= 0.0f && points[i + 1] >= 0.0f && points[i] <= width - 1 && points[i + 1] <= height - 1))
+      return FALSE;
 
   gboolean better = FALSE;
-  float *light = malloc(sizeof(float) * size), *work = malloc(sizeof(float) * size);
-  float *spots = malloc(sizeof(float) * size), *sorted = malloc(sizeof(float) * size);
-  float *row = malloc(sizeof(float) * MAX(width, height));
-  float *own = malloc(sizeof(float) * size), *faint = malloc(sizeof(float) * size);
-  float *others = calloc(size, sizeof(float));
-  uint8_t *clicked = calloc(size, 1), *seen = malloc(size);
-  int *todo = malloc(sizeof(int) * size);
-  _spot_t *of = malloc(sizeof(_spot_t) * size);
-  if(!of || !light || !work || !spots || !sorted || !row || !own || !faint || !others || !clicked || !seen || !todo)
+  float *light = _light_map(map), *work = malloc(sizeof(float) * size);
+  float *spots = malloc(sizeof(float) * size), *own = malloc(sizeof(float) * size);
+  float *row = malloc(sizeof(float) * MAX(width, height)), *faint = malloc(sizeof(float) * size);
+  float *photo = malloc(sizeof(float) * size);
+  float *others = calloc(size, sizeof(float)), *line = malloc(sizeof(float) * 2 * max);
+  uint8_t *seen = calloc(size, 1);
+  _fit_t f = { .width = width, .height = height, .faint = faint, .margin = margin,
+               .radius = *radius, .soft = *soft, .leaks = (int)ceilf(3.0f * edge) + 2 };
+  // twice: what is left of a hair is written again
+  f.pixels = malloc(sizeof(int) * 2 * size);
+  f.places = malloc(sizeof(_place_t) * size);
+  f.leak = malloc(sizeof(float) * 6 * f.leaks);
+  f.uneven = f.leak + f.leaks;
+  f.most = f.leak + 2 * f.leaks;
+  f.thinner = click ? 1.0f : 0.5f;
+  GArray *blobs = g_array_new(FALSE, FALSE, sizeof(_blob_t));
+  if(!light || !work || !spots || !own || !row || !faint || !others || !line || !seen || !f.pixels
+     || !f.places || !f.leak || !photo)
     goto end;
-
-  float mean = 0.0f;
-  size_t known = 0;
-  for(size_t k = 0; k < size; k++)
-  {
-    light[k] = (map->rgb[3 * k] + map->rgb[3 * k + 1] + map->rgb[3 * k + 2]) / 3.0f;
-    if(map->state[k] == DT_APP_SOURCE_OUTSIDE) continue;
-    mean += light[k];
-    known++;
-  }
-  if(!known) goto end;
-  // beside the photo nothing is a spot
-  for(size_t k = 0; k < size; k++)
-    if(map->state[k] == DT_APP_SOURCE_OUTSIDE) light[k] = mean / known;
+  memcpy(photo, light, sizeof(float) * size);
+  f.light = photo;
 
   // the one under the click, light or dark: only others like it are looked at
   // on clean ground, those the edge may be on
+  _places(points, *count, edge + margin + 1.0f, 0, 0, width, height, f.places);
   int start = -1;
-  float peak = 0.0f, grain = 0.0f;
-  gboolean bright = TRUE, under = TRUE;
-  for(int wide = 0; wide < 2 && (peak < 0.06f || peak < 6.0f * grain); wide++)
-  {
-    under = !wide;
-    peak = 0.0f;
-    // the nearest counts more: the ground between two light dusts looks like a
-    // dark one, as strong as they are
-    float strongest = 0.0f;
-    for(int kind = 0; kind < 2; kind++)
-    {
-      _spots(light, spots, work, row, width, height, reach, kind == 0);
-      memcpy(sorted, spots, sizeof(float) * size);
-      qsort(sorted, size, sizeof(float), _by_value);
-      const float noise = sorted[size / 2];
-      const float near = wide ? edge + margin : MAX(1.5f, 0.5f * *radius);
-      for(int j = MAX(0, (int)(y - near)); j <= MIN(height - 1, (int)(y + near) + 1); j++)
-        for(int i = MAX(0, (int)(x - near)); i <= MIN(width - 1, (int)(x + near) + 1); i++)
-        {
-          const float v = spots[(size_t)j * width + i];
-          const float d = hypotf(i - x, j - y), strength = v * (1.0f - 0.5f * d / near);
-          if(d > near || strength <= strongest) continue;
-          strongest = strength;
-          peak = v;
-          grain = noise;
-          start = j * width + i;
-          bright = kind == 0;
-        }
-    }
-  }
+  float grain = 0.0f;
+  gboolean bright = TRUE;
+  const gboolean under = _strongest(light, spots, work, own, row, width, height, reach, f.places,
+                                    MAX(1.5f, 0.5f * *radius), &bright, &start, &f.peak, &grain);
   // but only a dust: an ordinary photo has faint spots everywhere
-  if(start < 0 || peak < (under ? 0.06f : 0.25f) || peak < (under ? 6.0f : 20.0f) * grain) goto end;
+  if(!under && (!_strongest(light, spots, work, own, row, width, height, reach, f.places, edge + margin,
+                            &bright, &start, &f.peak, &grain)
+                || f.peak < 0.25f || f.peak < 20.0f * grain))
+    goto end;
   if(bright) _spots(light, spots, work, row, width, height, reach, TRUE);
   // a reduced photo has a faint skirt around a spot, then a dark ring, that makes
   // the ground between two of them look like a part of both. There is hardly any
   // light in these: the values are those of the eye
-  const float least = MAX(3.0f * grain, 0.22f * peak);
+  const float least = MAX(3.0f * grain, 0.22f * f.peak);
   memcpy(own, spots, sizeof(float) * size);
   for(size_t k = 0; k < size; k++)
   {
@@ -1126,99 +1387,216 @@ gboolean dt_app_source_fit(const dt_app_source_map_t *map,
   for(size_t k = 0; k < size; k++) light[k] += bright ? -own[k] : own[k];
   _spots(light, own, work, row, width, height, reach, !bright);
   for(size_t k = 0; k < size; k++)
-    if(spots[k] <= 0.0f && own[k] > MAX(0.06f, 0.25f * peak)) others[k] = own[k];
-  for(size_t k = 0; k < size; k++) faint[k] = MAX(faint[k], others[k]);
+    if(spots[k] <= 0.0f && own[k] > MAX(0.06f, 0.25f * f.peak)) others[k] = own[k];
+  for(size_t k = 0; k < size; k++) faint[k] = MAX(faint[k], own[k] - 2.0f * grain);
 
-  // the one under the click is wholly inside, whatever the others are
-  if(under) _grow(spots, clicked, todo, width, height, start, NULL);
-
-  for(size_t k = 0; k < size; k++) spots[k] = MAX(spots[k], others[k]);
-  float middles[2 * OTHERS];
-  int around = 0;
-  memcpy(seen, clicked, size);
-  for(size_t k = 0; k < size && around < OTHERS; k++)
-    if(spots[k] > 0.0f && !seen[k])
-      _grow(spots, seen, todo, width, height, k, middles + 2 * around++);
-  float own_reach = 0.0f;
+  // the one under the click is all of one kind, whatever the others are
   int pixels = 0;
-  for(size_t k = 0; k < size; k++)
-    if(spots[k] > 0.0f)
-    {
-      const float away = hypotf((int)(k % width) - x, (int)(k / width) - y);
-      if(clicked[k]) own_reach = MAX(own_reach, away);
-      of[pixels++] = (_spot_t){ away, clicked[k] };
-    }
-  if(!_on_edge(of, pixels, *radius, edge, margin, margin)) goto end;
-  // what is not under the click stays, unless the middle of it is in the area
-  // asked for: a click only removes what its ring shows
-  const float largest = MAX(1.3f * *radius, own_reach + 1.5f * margin);
-  float least_change = FLT_MAX, full = 0.0f, softness = 0.0f, had = -1.0f;
-  const float softs[] = { *soft, 0.5f * *soft, 0.0f };
-  // with some room, but near what was asked for. When there is none, where the
-  // least of them is on the edge
-  const float most = 1.1f, none = -0.5f;
-  for(float room = most; room > none - 0.1f; room -= 0.1f)
-    for(int s = 0; s < G_N_ELEMENTS(softs); s++)
-      for(int i = -34; i <= 18; i++)
-      {
-        const float e = edge * powf(1.035f, i), f = MAX(1.0f, e / (1.0f + softs[s]));
-        if(f > largest || (room < none && f < own_reach)) continue;
-        const float leak = _leak(faint, width, height, x, y, e) / peak;
-        const float change = logf(e / edge) * (i > 0 ? 2.0f : -1.0f) + 0.05f * s
-                             + 0.5f * (most - room) + 3.0f * MAX(0.0f, leak - 0.02f)
-                             + (room < none ? 10.0f : 0.0f);
-        if(change >= least_change || _takes(middles, around, x, y, *radius, f)
-           || (room >= none && _on_edge(of, pixels, f, e, margin, room * margin)))
-          continue;
-        least_change = change;
-        full = f;
-        softness = softs[s];
-        had = room;
-      }
-  /* On a reduced photo two dusts that are near have no pixel between them that is
-     clean, and the border of the heal is on one: around both there is one. The
-     others must have been corrected, as this area hides what it covers. */
-  if(done_count && had < 0.85f)
+  for(size_t next = 0; next <= size; next++)
   {
-    int left = 0;
-    for(int k = 0; k < around; k++)
-      if(!_is_done(done, done_count, middles[2 * k], middles[2 * k + 1]))
-      {
-        middles[2 * left] = middles[2 * k];
-        middles[2 * left++ + 1] = middles[2 * k + 1];
-      }
-    gboolean found = FALSE;
-    for(float room = most; room > had + 0.15f && !found; room -= 0.1f)
-      for(float e = edge; e < 2.9f * edge && !found; e *= 1.035f)
-      {
-        if(!_goes_around(done, done_count, x, y, e, margin) || _takes(middles, left, x, y, *radius, e)
-           || _on_edge(of, pixels, e, e, margin, room * margin))
-          continue;
-        found = TRUE;
-        full = e;
-        softness = 0.0f;
-      }
+    const gboolean first = next == 0;
+    const size_t k = first ? (size_t)start : next - 1;
+    if(first ? !under || !click : spots[k] <= 0.0f && others[k] <= 0.0f) continue;
+    if(seen[k]) continue;
+    _blob_t blob = { .side = first ? _IN : _OUT, .from = pixels };
+    blob.count = _grow(others[k] > 0.0f && !first ? others : spots, seen, f.pixels + pixels, width,
+                       height, k);
+    _finish_blob(&blob, f.pixels, width);
+    pixels += blob.count;
+    g_array_append_val(blobs, blob);
   }
-  if(full > 0.0f)
+  // a spot has a skirt around it, that says nothing of the photo
+  for(size_t k = 0; k < size; k++) spots[k] = seen[k];
+  _extreme(spots, own, width, height, (int)ceilf(1.3f * margin), TRUE, row);
+  f.spot = own;
+  f.blobs = (_blob_t *)blobs->data;
+  f.count = blobs->len;
+  _measure(&f, points, *count);
+
+  // what is on the edge of a photo of something is no dust
+  const float dust = 1.1f * edge + margin;
+  for(int b = 0; b < f.count; b++)
   {
-    *radius = full;
-    *soft = softness;
+    _blob_t *blob = f.blobs + b;
+    if(blob->side == _IN) continue;
+    if(!click)
+      // what a stroke touches goes with it
+      blob->side = blob->reach > dust ? _EITHER : blob->least <= *radius ? _IN : _OUT;
+    else if(blob->middle_away <= *radius)
+      // what the ring shows goes with the click
+      blob->side = blob->reach > dust ? _EITHER : _IN;
+    for(int i = 0; i < done_count && click && blob->side != _EITHER; i++)
+      if(hypotf(done[3 * i] - blob->middle[0], done[3 * i + 1] - blob->middle[1]) <= done[3 * i + 2])
+        blob->side = _EITHER;
+  }
+  if(!click)
+  {
+    // a hair goes on farther than what is painted of it: only what is beside the
+    // line is inside. On a small photo it is one with a dust that is near
+    const float whole = _length(points, *count);
+    memset(spots, 0, sizeof(float) * size);
+    int kept = 0;
+    for(int b = 0; b < f.count; b++)
+    {
+      _blob_t *blob = f.blobs + b;
+      if(blob->reach > dust)
+      {
+        int inside = 0;
+        for(int i = blob->from; i < blob->from + blob->count; i++)
+        {
+          const _place_t *p = f.places + f.pixels[i];
+          if(p->along <= 0.0f || p->along >= whole) continue;
+          if(p->distance < 0.8f * *radius)
+            f.pixels[blob->from + inside++] = f.pixels[i];
+          else
+            spots[f.pixels[i]] = 1.0f;
+        }
+        if(!inside) continue;
+        blob->count = inside;
+        blob->side = _IN;
+        blob->painted = TRUE;
+        blob->most = 0.0f;
+        for(int i = blob->from; i < blob->from + inside; i++)
+          blob->most = MAX(blob->most, f.places[f.pixels[i]].distance);
+      }
+      f.blobs[kept++] = *blob;
+    }
+    g_array_set_size(blobs, kept);
+    memset(seen, 0, size);
+    for(size_t k = 0; k < size; k++)
+    {
+      if(spots[k] <= 0.0f || seen[k]) continue;
+      _blob_t blob = { .side = _IN, .from = pixels, .least = FLT_MAX };
+      blob.count = _grow(spots, seen, f.pixels + pixels, width, height, k);
+      _finish_blob(&blob, f.pixels, width);
+      for(int i = pixels; i < pixels + blob.count; i++)
+      {
+        const float d = f.places[f.pixels[i]].distance;
+        blob.least = MIN(blob.least, d);
+        blob.most = MAX(blob.most, d);
+      }
+      // another hair goes on
+      if(blob.count < 4 || blob.reach > dust || blob.most > 2.0f * edge || blob.least > *radius) continue;
+      pixels += blob.count;
+      g_array_append_val(blobs, blob);
+    }
+    f.blobs = (_blob_t *)blobs->data;
+    f.count = blobs->len;
+  }
+  if(!_on_edge(&f, *radius, edge, 1.0f)) goto end;
+
+  const float smallest = click ? 0.0f : 0.8f * *radius, largest = 1.3f * *radius;
+  int length = *count;
+  memcpy(line, points, sizeof(float) * 2 * length);
+  _found_t best = _search(&f, smallest, largest, edge);
+  if(click && under && best.room >= ROOM_LITTLE && best.full > *radius)
+  {
+    // the dust needs more than was asked: a larger brush must still be seen to
+    // make a larger area, not the same one until it is large enough
+    const float need = f.blobs[0].most + 1.9f * margin;
+    const float full = MIN(1.15f * sqrtf(need * *radius), largest), outer = full * (1.0f + best.soft);
+    if(full > *radius && !_takes(&f, full) && !_on_edge(&f, full, outer, best.room - 0.05f)
+       && _crossed(&f, outer) <= _crossed(&f, best.full * (1.0f + best.soft))
+       && _faint_cut(&f, full, outer) <= MAX(0.04f, _faint_cut(&f, best.full, best.full * (1.0f + best.soft))))
+      best.full = full;
+  }
+
+  /* On a reduced photo two dusts that are near have no pixel between them that is
+     clean, and the border of the heal is on one. The area then goes along a line
+     from one to the other: around both the border is clean, and hardly more
+     ground is changed. Only to a dust that is corrected before this one, or that
+     the ring touches. */
+  const float skirt = click ? 0.35f * margin : 0.0f;
+  for(int turn = 0; turn < 8 && best.room < ROOM_GOOD; turn++)
+  {
+    float to[2];
+    const float full = best.cost < FLT_MAX ? best.full : *radius;
+    int chosen = -1;
+    float nearest = FLT_MAX;
+    gboolean corrected = FALSE;
+    for(int b = 0; b < f.count; b++)
+    {
+      const _blob_t *blob = f.blobs + b;
+      if(blob->painted || blob->most <= full - 0.675f * margin - 0.3f * margin) continue;
+      int by = -1;
+      float away = FLT_MAX;
+      for(int i = 0; i < done_count; i++)
+      {
+        const float d = hypotf(done[3 * i] - blob->middle[0], done[3 * i + 1] - blob->middle[1]);
+        if(d > done[3 * i + 2] || d >= away) continue;
+        away = d;
+        by = i;
+      }
+      const gboolean here = click && blob == f.blobs && under;
+      float at[2] = { blob->middle[0], blob->middle[1] };
+      if(by >= 0)
+        memcpy(at, done + 3 * by, sizeof(at));
+      else if(_is_long(blob))
+        _far_part(&f, blob, at);
+      // the hand was beside it
+      else if(here && blob->middle_away < 0.3f * *radius)
+        continue;
+      if(by < 0 && !here && (blob->least + skirt > *radius || best.room > ROOM_LITTLE)) continue;
+      if(blob->most > 2.2f * edge + margin) continue;
+      gboolean there = FALSE;
+      for(int i = 0; i < length && !there; i++)
+        there = hypotf(line[2 * i] - at[0], line[2 * i + 1] - at[1]) < 1.0f;
+      if(there || blob->least >= nearest) continue;
+      nearest = blob->least;
+      chosen = b;
+      corrected = by >= 0;
+      memcpy(to, at, sizeof(to));
+    }
+    if(chosen < 0) break;
+    const int longer = _detour(line, length, max, to);
+    if(longer == length) break;
+    length = longer;
+    if(!corrected || f.blobs[chosen].side == _OUT) f.blobs[chosen].side = _IN;
+    _measure(&f, line, length);
+    _found_t found = _search(&f, smallest, *radius, 0.0f);
+    // around two, hardly more than the dusts need: more ground is changed already
+    if(found.room < ROOM_GOOD)
+    {
+      const _found_t wide = _search(&f, smallest, largest, edge);
+      if(wide.room >= found.room + 0.15f) found = wide;
+    }
+    if(found.room < best.room + (corrected ? 0.05f : 0.15f)) continue;
+    best = found;
+    *count = length;
+    memcpy(points, line, sizeof(float) * 2 * length);
+  }
+  if(click && best.room < ROOM_GOOD && *count == 1 && under
+     && f.blobs[0].reach + margin > *radius)
+  {
+    // a dust that is larger than the brush
+    for(int b = 0; b < f.count; b++)
+      if(b && f.blobs[b].side == _IN) f.blobs[b].side = _OUT;
+    _measure(&f, points, 1);
+    const _found_t found = _search(&f, 0.0f, MAX(largest, f.blobs[0].most + 1.25f * margin), edge);
+    if(found.room >= best.room + 0.15f || best.cost == FLT_MAX) best = found;
+  }
+  if(best.cost < FLT_MAX && (click || best.room >= 0.0f))
+  {
+    *radius = best.full;
+    *soft = best.soft;
     better = TRUE;
   }
 
 end:
-  free(of);
+  g_array_free(blobs, TRUE);
   free(light);
   free(work);
   free(spots);
-  free(sorted);
-  free(row);
   free(own);
+  free(row);
   free(faint);
   free(others);
-  free(clicked);
+  free(line);
+  free(photo);
   free(seen);
-  free(todo);
+  free(f.pixels);
+  free(f.places);
+  free(f.leak);
   return better;
 }
 

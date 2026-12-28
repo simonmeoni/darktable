@@ -81,6 +81,7 @@ static const char *const _names[] = { "effacer", "corriger", "cloner" };
 
 typedef struct _memory_t
 {
+  gboolean clicked;
   // the sources the app chose, from its first point. A source is told by its
   // place: after an undo it may again be one chosen by hand
   int chosen;
@@ -140,6 +141,7 @@ static int _fitted(const _memory_t *m,
 static void _remember(const dt_app_correction_t *c)
 {
   _memory_t *of = _remembered(c->id);
+  of->clicked = c->clicked;
   int area = _fitted(of, c);
   if(area >= 0 || c->radius != c->asked_radius || c->soft != c->asked_soft)
   {
@@ -346,6 +348,7 @@ static dt_app_correction_t *_read(const _found_t *f)
   c->disabled = f->shape->scale == SCALE_OFF;
   c->pass = f->pass;
   const _memory_t *m = _remembered(c->id);
+  c->clicked = c->count == 1 || m->clicked;
   const int chosen = _by_app(m, c);
   c->auto_source = chosen >= 0;
   c->doubt = chosen >= 0 && m->by_app[chosen].doubt;
@@ -362,7 +365,15 @@ static void _write_points(dt_masks_form_t *form,
   const float soft = MAX(c->soft, 0.0f);
   g_list_free_full(form->points, free);
   form->points = NULL;
-  if(form->type & DT_MASKS_CIRCLE)
+  const dt_masks_type_t kind = c->count > 1 ? DT_MASKS_BRUSH : DT_MASKS_CIRCLE;
+  if(!(form->type & kind))
+  {
+    dt_masks_form_t *other = dt_masks_create(kind | DT_MASKS_CLONE);
+    form->type = other->type;
+    form->functions = other->functions;
+    dt_masks_free_form(other);
+  }
+  if(kind == DT_MASKS_CIRCLE)
   {
     dt_masks_point_circle_t *p = calloc(1, sizeof(dt_masks_point_circle_t));
     p->center[0] = c->points[0];
@@ -665,7 +676,8 @@ static int _sources(const dt_app_correction_t *c,
   // a scratch is thin: on pixels as large as its length asks for, it would not
   // be seen, nor what is beside it
   a.pixel = MAX(1.0f, MIN(sampler->detail * side, 0.5f * radius));
-  a.pixel = c->count > 1 ? MAX(a.pixel, MAX(radius / 3.0f, sqrtf(w * h / MAP_AREA)))
+  // around two dusts it is a spot too, only longer
+  a.pixel = c->count > 1 && MAX(x1 - x0, y1 - y0) > 6.0f * radius ? MAX(a.pixel, MAX(radius / 3.0f, sqrtf(w * h / MAP_AREA)))
     : MAX(a.pixel, MAX(radius / 8.0f, MAX(w, h) / MAP_SIDE));
   a.map.width = (int)(w / a.pixel) + 1;
   a.map.height = (int)(h / a.pixel) + 1;
@@ -718,12 +730,26 @@ static int _sources(const dt_app_correction_t *c,
 // a click only says about where, and a brush is seldom of the size of the dust
 static gboolean _heals_a_spot(const dt_app_correction_t *c)
 {
-  return c->count == 1 && (c->tool == DT_APP_HEAL || c->tool == DT_APP_ERASE);
+  return c->clicked && (c->tool == DT_APP_HEAL || c->tool == DT_APP_ERASE);
 }
 
-/* The area may go around those that are applied before it: the ones of others up
-   to c, all of them when it is new, then the first ones of pending. So it only
-   depends on what was asked for and on them, whatever was done in between. */
+static float _apart(const dt_app_correction_t *a,
+                    const dt_app_correction_t *b)
+{
+  int width = 1, height = 1;
+  dt_app_photo_size(&width, &height);
+  float least = FLT_MAX;
+  for(int i = 0; i < a->count; i++)
+    for(int k = 0; k < b->count; k++)
+      least = MIN(least, hypotf((a->points[2 * i] - b->points[2 * k]) * width,
+                                (a->points[2 * i + 1] - b->points[2 * k + 1]) * height));
+  return least / MIN(width, height);
+}
+
+/* The area may go to those that are applied before it: the ones of others up to
+   c, all of them when it is new, then the first ones of pending. So it only
+   depends on what was asked for and on them, whatever was done in between.
+   c->points must be its own: there may be more of them after. */
 static void _fit(dt_app_correction_t *c,
                  const dt_app_sampler_t *sampler,
                  const GList *others,
@@ -733,51 +759,104 @@ static void _fit(dt_app_correction_t *c,
   int width, height;
   c->radius = c->asked_radius;
   c->soft = c->asked_soft;
+  if(c->clicked) c->count = 1;
   // a copy as it is spreads nothing from its edge
-  if(c->count > 1 || c->tool == DT_APP_CLONE || c->tool == DT_APP_OTHER || !sampler
-     || !dt_app_photo_size(&width, &height))
+  if(c->tool == DT_APP_CLONE || c->tool == DT_APP_OTHER || !sampler || !dt_app_photo_size(&width, &height))
     return;
   const float side = MIN(width, height);
   const float edge = dt_app_correction_edge(c) * side;
+  const float reach = (c->clicked ? 3.0f : 2.2f) * edge;
+  float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+  for(int i = 0; i < c->count; i++)
+  {
+    x0 = MIN(x0, c->points[2 * i] * width);
+    x1 = MAX(x1, c->points[2 * i] * width);
+    y0 = MIN(y0, c->points[2 * i + 1] * height);
+    y1 = MAX(y1, c->points[2 * i + 1] * height);
+  }
   // finer than the screen: between two of its pixels the edge of a spot is known
-  const float pixel = MAX(MAX(1.0f, edge / 24.0f), MIN(0.5f * sampler->detail * side, edge / 8.0f));
-  const int half = (int)ceilf(3.0f * edge / pixel), across = 2 * half + 1;
-  const size_t size = (size_t)across * across;
+  float pixel = MAX(MAX(1.0f, edge / 24.0f), MIN(0.5f * sampler->detail * side, edge / 8.0f));
+  if(!c->clicked)
+    pixel = MAX(pixel, sqrtf((x1 - x0 + 2.0f * reach) * (y1 - y0 + 2.0f * reach) / 120000.0f));
+  // a very long stroke is seen from too far for a dust
+  if(pixel > edge / 3.0f) return;
+  const int left = (int)ceilf(reach / pixel);
+  const int across = 2 * left + 1 + (int)ceilf((x1 - x0) / pixel);
+  const int down = 2 * left + 1 + (int)ceilf((y1 - y0) / pixel);
+  const size_t size = (size_t)across * down;
+  const int max = c->count + DT_APP_SOURCE_DETOURS;
   float *at = malloc(sizeof(float) * 2 * size), *rgb = malloc(sizeof(float) * 3 * size);
+  float *line = malloc(sizeof(float) * 2 * max);
   uint8_t *state = malloc(size);
-  if(at && rgb && state)
+  if(at && rgb && state && line)
   {
     for(size_t k = 0; k < size; k++)
     {
-      at[2 * k] = c->points[0] + ((int)(k % across) - half) * pixel / width;
-      at[2 * k + 1] = c->points[1] + ((int)(k / across) - half) * pixel / height;
+      at[2 * k] = (x0 + ((int)(k % across) - left) * pixel) / width;
+      at[2 * k + 1] = (y0 + ((int)(k / across) - left) * pixel) / height;
     }
     sampler->sample(sampler->data, at, size, rgb, state);
-    const dt_app_source_map_t map = { across, across, rgb, state };
+    const dt_app_source_map_t map = { across, down, rgb, state };
+    int count = c->count;
+    for(int i = 0; i < count; i++)
+    {
+      line[2 * i] = left + (c->points[2 * i] * width - x0) / pixel;
+      line[2 * i + 1] = left + (c->points[2 * i + 1] * height - y0) / pixel;
+    }
+    const float first[2] = { line[0], line[1] };
     float radius = c->radius * side / pixel;
     // on the photo seen whole, or exported small, a dust spreads over a pixel, and
     // a little farther than it is seen
     const float margin = 1.35f * MAX(sampler->detail * side, MAX(width, height) / 800.0f) / pixel;
     GArray *done = g_array_new(FALSE, FALSE, 3 * sizeof(float));
+    GArray *places = g_array_new(FALSE, FALSE, 2 * sizeof(float));
     int k = 0;
-    for(const GList *l = others; l || k < pending_count;)
+    for(const GList *l = others; c->clicked && (l || k < pending_count);)
     {
       const dt_app_correction_t *o = l ? l->data : pending + k++;
       if(l) l = g_list_next(l);
       if(dt_is_valid_maskid(c->id) && o->id == c->id) break;
       if(!_heals_a_spot(o) || o->disabled || o->opacity < 0.999f) continue;
-      const float area[3] = { half + (o->points[0] - c->points[0]) * width / pixel,
-                              half + (o->points[1] - c->points[1]) * height / pixel,
-                              dt_app_correction_edge(o) * side / pixel };
-      if(hypotf(area[0] - half, area[1] - half) - area[2] < half) g_array_append_val(done, area);
+      for(int i = 0; i < o->count; i++)
+      {
+        const float area[3] = { left + (o->points[2 * i] * width - x0) / pixel,
+                                left + (o->points[2 * i + 1] * height - y0) / pixel,
+                                o->radius * side / pixel };
+        // the own place of one is what the line goes to, and the first to have it
+        gboolean there = FALSE;
+        for(guint j = 0; j < places->len && !there; j++)
+          there = !memcmp(&g_array_index(places, float, 2 * j), o->points + 2 * i, 2 * sizeof(float));
+        if(there || hypotf(area[0] - first[0], area[1] - first[1]) - area[2] > left) continue;
+        g_array_append_val(done, area);
+        g_array_append_vals(places, o->points + 2 * i, 1);
+      }
     }
-    if(dt_app_source_fit(&map, half, half, margin, (const float *)done->data, done->len, &radius,
-                         &c->soft))
+    if(dt_app_source_fit(&map, line, &count, max, margin, (const float *)done->data, done->len,
+                         &radius, &c->soft))
       c->radius = radius * pixel / side;
+    if(count != c->count)
+    {
+      // those that were there to the bit: they are how one is found again
+      float *points = g_new(float, 2 * count);
+      for(int i = 0; i < count; i++)
+      {
+        points[2 * i] = (x0 + (line[2 * i] - left) * pixel) / width;
+        points[2 * i + 1] = (y0 + (line[2 * i + 1] - left) * pixel) / height;
+        for(guint j = 0; j < done->len; j++)
+          if(!memcmp(&g_array_index(done, float, 3 * j), line + 2 * i, 2 * sizeof(float)))
+            memcpy(points + 2 * i, &g_array_index(places, float, 2 * j), 2 * sizeof(float));
+        if(!memcmp(first, line + 2 * i, sizeof(first))) memcpy(points + 2 * i, c->points, sizeof(first));
+      }
+      g_free(c->points);
+      c->points = points;
+      c->count = count;
+    }
     g_array_free(done, TRUE);
+    g_array_free(places, TRUE);
   }
   free(at);
   free(rgb);
+  free(line);
   free(state);
 }
 
@@ -837,6 +916,28 @@ void dt_app_correction_free(dt_app_correction_t *c)
   g_free(c);
 }
 
+/* The app adds points to a click only up to the place of another one, to the
+   bit: so it is known again on another day. */
+static gboolean _goes_to(const dt_app_correction_t *c,
+                         const dt_app_correction_t *other)
+{
+  for(int i = 1; i < c->count; i++)
+    if(!memcmp(c->points + 2 * i, other->points, 2 * sizeof(float))
+       && memcmp(c->points, other->points, 2 * sizeof(float)))
+      return TRUE;
+  return FALSE;
+}
+
+#define DETOURED 16
+
+static void _find_clicked(dt_app_correction_t *c,
+                          const GList *list)
+{
+  if(c->clicked || c->count > DETOURED || (c->tool != DT_APP_HEAL && c->tool != DT_APP_ERASE)) return;
+  for(const GList *l = list; l && !c->clicked; l = g_list_next(l))
+    if(l->data != c) c->clicked = _goes_to(c, l->data);
+}
+
 GList *dt_app_corrections_list(void)
 {
   dt_develop_t *dev = _dev();
@@ -869,6 +970,7 @@ GList *dt_app_corrections_list(void)
   _unlock(dev);
   g_list_free(passes);
   g_hash_table_destroy(forms);
+  for(const GList *l = list; l; l = g_list_next(l)) _find_clicked(l->data, list);
   return g_list_reverse(list);
 }
 
@@ -890,6 +992,12 @@ dt_app_correction_t *dt_app_correction_get(const dt_mask_id_t id)
   _lock(dev);
   dt_app_correction_t *c = _find(dev, id, &f) ? _read(&f) : NULL;
   _unlock(dev);
+  if(c && !c->clicked && c->count <= DETOURED)
+  {
+    GList *list = dt_app_corrections_list();
+    _find_clicked(c, list);
+    dt_app_corrections_free(list);
+  }
   return c;
 }
 
@@ -1043,11 +1151,21 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
 
   GList *others = dt_app_corrections_list();
   dt_app_sampler_t *screen = sampler ? NULL : dt_app_screen_sampler_new();
+  // the points of the caller stay as they are
+  dt_app_correction_t *const asked = corrections;
+  corrections = g_new(dt_app_correction_t, count);
   for(int i = 0; i < count; i++)
   {
+    corrections[i] = asked[i];
+    corrections[i].points = g_new(float, 2 * asked[i].count);
+    memcpy(corrections[i].points, asked[i].points, sizeof(float) * 2 * asked[i].count);
+    corrections[i].clicked = asked[i].count == 1;
     corrections[i].id = NO_MASKID;
     corrections[i].asked_radius = corrections[i].radius;
     corrections[i].asked_soft = corrections[i].soft;
+  }
+  for(int i = 0; i < count; i++)
+  {
     if(corrections[i].auto_source)
     {
       _fit(corrections + i, sampler ? sampler : screen, others, corrections, i);
@@ -1088,6 +1206,16 @@ int dt_app_corrections_add(dt_app_correction_t *corrections,
   }
   _show(dev);
   dt_app_corrections_end();
+  for(int i = 0; i < count; i++)
+  {
+    float *points = asked[i].points;
+    const int points_count = asked[i].count;
+    g_free(corrections[i].points);
+    asked[i] = corrections[i];
+    asked[i].points = points;
+    asked[i].count = points_count;
+  }
+  g_free(corrections);
   return added;
 }
 
@@ -1108,24 +1236,16 @@ static void _keep_before(dt_app_correction_t *c)
     dt_app_correction_free(c);
 }
 
-static float _apart(const dt_app_correction_t *a,
-                    const dt_app_correction_t *b)
+static gboolean _same_area(const dt_app_correction_t *a,
+                           const dt_app_correction_t *b)
 {
-  int width = 1, height = 1;
-  dt_app_photo_size(&width, &height);
-  return hypotf((a->points[0] - b->points[0]) * width, (a->points[1] - b->points[1]) * height)
-         / MIN(width, height);
+  return a->count == b->count && _same(a->radius, b->radius) && _same(a->soft, b->soft)
+         && !memcmp(a->points, b->points, sizeof(float) * 2 * a->count);
 }
 
-static gboolean _covers(const dt_app_correction_t *c,
-                        const dt_app_correction_t *other)
-{
-  return _apart(c, other) + dt_app_correction_edge(other) <= c->radius * 1.001f;
-}
-
-/* Those that go around a correction that is removed, turned off or changed, or
-   that should now: the area must be right again. The others are not looked at:
-   seen at another size, the photo would give them another area for nothing. */
+/* Those that go to a correction that is removed, turned off or changed, or that
+   should now: the area must be right again. The others are not looked at: seen
+   at another size, the photo would give them another area for nothing. */
 static void _fit_around(void)
 {
   GList *before = _before;
@@ -1136,36 +1256,24 @@ static void _fit_around(void)
   for(GList *l = list; l; l = g_list_next(l))
   {
     dt_app_correction_t *c = l->data;
-    if(!_heals_a_spot(c) || c->disabled) continue;
     const dt_app_correction_t *was = _in(before, c->id);
-    // what it goes around may have gone while it was off
-    gboolean again = was && was->disabled && c->radius > 1.35f * c->asked_radius;
-    const _memory_t *m = _remembered(c->id);
-    const gboolean known = m->areas || m->chosen;
-    float nearest = FLT_MAX;
+    // what it goes to may have gone while it was off
+    gboolean again = was && was->disabled && c->clicked && c->count > 1;
     for(const GList *k = before; k; k = g_list_next(k))
     {
       const dt_app_correction_t *old = k->data;
       if(old->id == c->id || !_heals_a_spot(old)) continue;
+      if(c->count <= DETOURED && _goes_to(c, old)) again = c->clicked = TRUE;
       const dt_app_correction_t *now = _in(list, old->id);
-      if(!old->disabled && _covers(c, old))
-      {
-        again = TRUE;
-        nearest = MIN(nearest, _apart(c, old));
-      }
-      if(now && !now->disabled && g_list_index(list, now) < g_list_index(list, c)
+      if(now && !now->disabled && c->clicked && g_list_index(list, now) < g_list_index(list, c)
          && _apart(c, now) < dt_app_correction_edge(c) + dt_app_correction_edge(now))
         again = TRUE;
     }
-    if(!again) continue;
+    if(!again || !_heals_a_spot(c) || c->disabled) continue;
     dt_app_correction_t *fitted = dt_app_correction_copy(c);
-    // of another day, the size asked for is not known. Only the app makes an
-    // area with no softness that is just around another one
-    if(!known && c->soft == 0.0f && nearest < FLT_MAX)
-      fitted->asked_radius = MIN(fitted->asked_radius, 0.8f * nearest);
     if(!screen) screen = dt_app_screen_sampler_new();
     _fit(fitted, screen, list, NULL, 0);
-    if(_same(fitted->radius, c->radius) && _same(fitted->soft, c->soft))
+    if(_same_area(fitted, c))
     {
       dt_app_correction_free(fitted);
       continue;
@@ -1356,6 +1464,54 @@ gboolean dt_app_correction_other_source(const dt_mask_id_t id,
   }
   dt_app_correction_free(c);
   return new;
+}
+
+static gboolean _is_under(const dt_app_correction_t *c,
+                          const float x,
+                          const float y,
+                          const int width,
+                          const int height)
+{
+  const float radius = c->radius * MIN(width, height);
+  for(int i = 0; i < MAX(1, c->count - 1); i++)
+  {
+    const float *a = c->points + 2 * i, *b = c->count > 1 ? a + 2 : a;
+    const float ax = a[0] * width, ay = a[1] * height;
+    const float dx = b[0] * width - ax, dy = b[1] * height - ay, square = dx * dx + dy * dy;
+    const float t = square > 0.0f ? CLAMPS(((x - ax) * dx + (y - ay) * dy) / square, 0.0f, 1.0f) : 0.0f;
+    if(hypotf(ax + t * dx - x, ay + t * dy - y) <= radius) return TRUE;
+  }
+  return FALSE;
+}
+
+gboolean dt_app_corrections_leave_a_dust(const float u,
+                                         const float v)
+{
+  int width, height;
+  dt_app_sampler_t *sampler = _dev() && dt_app_photo_size(&width, &height)
+    ? dt_app_screen_sampler_new() : NULL;
+  if(!sampler) return FALSE;
+  // as seen: a dust is some pixels of the screen
+  const float seen = MAX(1.0f, sampler->detail * MIN(width, height)), pixel = MAX(1.0f, 0.5f * seen);
+  enum { HALF = 24, ACROSS = 2 * HALF + 1 };
+  float at[2 * ACROSS * ACROSS], rgb[3 * ACROSS * ACROSS], spot[2];
+  uint8_t state[ACROSS * ACROSS];
+  for(int k = 0; k < ACROSS * ACROSS; k++)
+  {
+    at[2 * k] = u + (k % ACROSS - HALF) * pixel / width;
+    at[2 * k + 1] = v + (k / ACROSS - HALF) * pixel / height;
+  }
+  sampler->sample(sampler->data, at, ACROSS * ACROSS, rgb, state);
+  dt_app_screen_sampler_free(sampler);
+  const dt_app_source_map_t map = { ACROSS, ACROSS, rgb, state };
+  if(!dt_app_source_spot(&map, HALF, HALF, HALF / 2, MAX(1.5f, 1.5f * seen / pixel), spot)) return FALSE;
+  const float x = u * width + (spot[0] - HALF) * pixel, y = v * height + (spot[1] - HALF) * pixel;
+  GList *list = dt_app_corrections_list();
+  gboolean covered = FALSE;
+  for(const GList *l = list; l && !covered; l = g_list_next(l))
+    covered = _is_under(l->data, x, y, width, height);
+  dt_app_corrections_free(list);
+  return !covered;
 }
 
 void dt_app_correction_leave_out(const dt_mask_id_t id)

@@ -64,6 +64,7 @@ static struct
   dt_app_correction_tool_t tool;
   dt_imgid_t imgid;
   GList *corrections; // as they are in the history
+  int loads;          // how many times they were read
   dt_mask_id_t chosen;
   gboolean marks_hidden, without;
   gboolean is_off;          // turned off in darktable: nothing is corrected
@@ -144,6 +145,7 @@ static void _show_panel(void)
 
 static void _reload(void)
 {
+  _r.loads++;
   dt_app_corrections_free(_r.corrections);
   _r.corrections = dt_app_corrections_list();
   _r.is_off = dt_app_corrections_off();
@@ -551,6 +553,33 @@ static float _from_chosen(const dt_app_pointer_t *p)
   return best;
 }
 
+// how far a hand is from it, or FLT_MAX when it is not on it. A click has its own
+// place: the rest of its area is only its own where no other one is
+static float _under_hand(const dt_app_correction_t *c,
+                         const float *points,
+                         const float radius,
+                         const dt_app_pointer_t *p)
+{
+  const float d = _distance(points, c->clicked ? 1 : c->count, p->x, p->y);
+  if(d <= radius) return d;
+  return c->clicked && _distance(points, c->count, p->x, p->y) <= radius ? 1e6f + d : FLT_MAX;
+}
+
+// a dust is there that is still to be removed. The pointer asks for each frame
+static gboolean _on_a_dust(const dt_app_pointer_t *p)
+{
+  static float at[2];
+  static dt_hash_t hash;
+  static gboolean found;
+  const float place[2] = { p->u, p->v };
+  const dt_hash_t now = dt_hash(DT_INITHASH, &_r.loads, sizeof(_r.loads));
+  if(now == hash && !memcmp(at, place, sizeof(at))) return found;
+  memcpy(at, place, sizeof(at));
+  hash = now;
+  found = dt_app_corrections_leave_a_dust(place[0], place[1]);
+  return found;
+}
+
 // what a press at that place takes; id is the correction. Only what a correction
 // really covers is its own, not all of its ring: another dust may be under it
 static _part_t _part_at(const dt_app_pointer_t *p,
@@ -581,9 +610,9 @@ static _part_t _part_at(const dt_app_pointer_t *p,
     for(const GList *l = _r.corrections; l; l = g_list_next(l))
     {
       const dt_app_correction_t *c = l->data;
-      const float d = _distance(next, c->count, p->x, p->y);
+      const float d = _under_hand(c, next, MAX(TOUCH, unit * c->radius), p);
       next += 2 * c->count;
-      if(d > MAX(TOUCH, unit * c->radius) || d >= best) continue;
+      if(d >= best) continue;
       best = d;
       *id = c->id;
       part = _ON_CORRECTION;
@@ -593,13 +622,17 @@ static _part_t _part_at(const dt_app_pointer_t *p,
   float *source = chosen ? _on_screen(chosen, TRUE) : NULL;
   if(source)
   {
-    const float d = _distance(source, chosen->count, p->x, p->y);
-    if(d <= MAX(TOUCH, unit * chosen->radius) && d < best)
+    if(_under_hand(chosen, source, MAX(TOUCH, unit * chosen->radius), p) < best)
     {
       *id = chosen->id;
       part = _ON_SOURCE;
     }
     g_free(source);
+  }
+  if(part && !p->alt && _on_a_dust(p))
+  {
+    *id = NO_MASKID;
+    return _NOTHING;
   }
   return part;
 }
