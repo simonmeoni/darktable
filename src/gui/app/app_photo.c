@@ -569,8 +569,11 @@ static gboolean _apply_thumb_size(gpointer data)
   if(width > 1 && per_row != dt_view_lighttable_get_zoom(darktable.view_manager))
     dt_view_lighttable_set_zoom(darktable.view_manager, per_row);
   // set_zoom() forgets the old value before it tells the table, that then sees
-  // no change (libs/tools/lighttable.c, _lib_lighttable_set_zoom)
-  if(width > 1 && table->thumbs_per_row != per_row)
+  // no change (libs/tools/lighttable.c, _lib_lighttable_set_zoom).
+  // it divides by its width over the columns (thumbtable.c:1047), and has no
+  // width yet when the app quits just after the grid came: it then takes the
+  // zoom with its first allocation
+  if(table->view_width >= per_row && table->thumbs_per_row != per_row)
     dt_thumbtable_zoom_changed(table, table->thumbs_per_row, per_row);
   return G_SOURCE_REMOVE;
 }
