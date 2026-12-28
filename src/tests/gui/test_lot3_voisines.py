@@ -427,8 +427,10 @@ def test_two_after_a_restart(app, check):
     for what in ("move", "remove", "larger"):
         for g in (GROUPS[0], GROUPS[4]):
             _clear(app)
+            check.equal("all removed", _made(app), [])
             # the brush of the start
             _again(app)
+            check.equal("restart: what was removed does not come back", _made(app), [])
             _click(app, g[0])
             _click(app, g[1])
             both = _made(app)
