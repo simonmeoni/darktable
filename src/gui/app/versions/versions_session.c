@@ -158,6 +158,21 @@ void dt_app_session_flush(void)
   dt_dev_write_history(darktable.develop);
 }
 
+static dt_hash_t _asked_hash;
+
+void dt_app_shell_photo_asked(void)
+{
+  _asked_hash = dt_app_in_darkroom() ? _hash() : 0;
+}
+
+void dt_app_shell_photo_leaves(void)
+{
+  if(!dt_app_shell_active() || !dt_app_in_darkroom()) return;
+  dt_app_reglages_end();
+  // only then: the library may have been changed meanwhile, by a paste for one
+  if(_hash() != _asked_hash) dt_dev_write_history(darktable.develop);
+}
+
 static void _add_step(_photo_t *photo,
                       const dt_hash_t hash)
 {

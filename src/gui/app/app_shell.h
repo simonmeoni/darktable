@@ -435,6 +435,13 @@ gchar *dt_app_font_css(void);
 /** wraps the main window, once darktable's widgets are all made */
 void dt_app_shell_init(void);
 
+/** the darkroom has written its photo and asks for another one, that comes once
+ *  the pipes are free */
+void dt_app_shell_photo_asked(void);
+
+/** it is about to forget it: what was done to it since is written too */
+void dt_app_shell_photo_leaves(void);
+
 /** the photo view has just read a photo, the same one again included: to call
  *  before anybody is told, and before any key can come */
 void dt_app_shell_photo_read(void);

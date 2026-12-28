@@ -1493,6 +1493,7 @@ static void _dev_change_image(dt_develop_t *dev,
 
   // commit image ops to db
   dt_dev_write_history(dev);
+  dt_app_shell_photo_asked();
   dt_dtdata_sweep(dev->image_storage.id);
 
   dev->requested_id = imgid;
@@ -1549,6 +1550,7 @@ static gboolean _dev_load_requested_image(gpointer user_data)
   }
 
   _load_id = 0;
+  dt_app_shell_photo_leaves();
   const dt_imgid_t old_imgid = dev->image_storage.id;
 
   dt_overlay_add_from_history(old_imgid);
