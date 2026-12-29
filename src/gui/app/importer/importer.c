@@ -47,6 +47,7 @@ static struct
   GtkWidget *cancel, *go;
 
   char *source;        // the folder shown, NULL: none
+  char *album_given;   // the name of the album that the sheet proposes
   char *camera;        // or the model of the camera plugged in
   GPtrArray *sources;  // what each line of the list is: "/folder", "camera:model", ""
   gboolean scanning;
@@ -268,6 +269,25 @@ static void _source_chosen(const int index,
                   g_strdup(g_ptr_array_index(_s.sources, index)), g_free);
 }
 
+// that of the folder, or the day for a card, whose folders say nothing. What
+// was typed stays
+static void _name_album(void)
+{
+  const char *now = gtk_entry_get_text(GTK_ENTRY(_s.album));
+  if(_s.album_given && strcmp(now, _s.album_given)) return;
+  g_free(_s.album_given);
+  if(_s.source && !_is_card(_s.source))
+    _s.album_given = g_filename_display_basename(_s.source);
+  else
+  {
+    GDateTime *today = g_date_time_new_now_local();
+    _s.album_given = dt_app_import_album_of_day(g_date_time_get_month(today),
+                                                g_date_time_get_day_of_month(today));
+    g_date_time_unref(today);
+  }
+  gtk_entry_set_text(GTK_ENTRY(_s.album), _s.album_given);
+}
+
 // "/a/folder", "camera:model" or NULL
 static void _set_source(const char *path)
 {
@@ -279,6 +299,7 @@ static void _set_source(const char *path)
   _s.source = source;
   _s.camera = model;
   if(camera) _s.copy = TRUE;
+  _name_album();
   _fill_sources();
   _scan_source();
 }
@@ -1390,10 +1411,9 @@ static void _set_day(void)
   g_date_time_unref(now);
   char *path = dt_app_import_folder_of_day(_pictures(), year, month, day);
   char *folder = dt_app_import_folder_text(path, _pictures());
-  char *album = dt_app_import_album_of_day(month, day);
   gtk_entry_set_text(GTK_ENTRY(_s.folder), folder);
-  gtk_entry_set_text(GTK_ENTRY(_s.album), album);
-  g_free(album);
+  g_clear_pointer(&_s.album_given, g_free);
+  _name_album();
   g_free(folder);
   g_free(path);
 }

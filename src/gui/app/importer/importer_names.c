@@ -76,9 +76,9 @@ char *dt_app_import_album_of_day(const int month,
                                  const int day)
 {
   static const char *const months[] =
-    { "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-      "septembre", "octobre", "novembre", "décembre" };
-  return g_strdup_printf("Import du %d%s %s", day, day == 1 ? "er" : "",
+    { "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août",
+      "sept.", "oct.", "nov.", "déc." };
+  return g_strdup_printf("%d%s %s", day, day == 1 ? "er" : "",
                          months[CLAMP(month, 1, 12) - 1]);
 }
 

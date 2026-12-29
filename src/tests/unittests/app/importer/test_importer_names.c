@@ -78,8 +78,8 @@ static void _test_folder_path(void **state)
 static void _test_day(void **state)
 {
   _is(dt_app_import_folder_of_day(PICTURES, 2026, 2, 3), PICTURES "/2026/2026-02-03");
-  _is(dt_app_import_album_of_day(12, 26), "Import du 26 décembre");
-  _is(dt_app_import_album_of_day(1, 1), "Import du 1er janvier");
+  _is(dt_app_import_album_of_day(12, 26), "26 déc.");
+  _is(dt_app_import_album_of_day(1, 1), "1er janv.");
 }
 
 static void _test_album(void **state)

@@ -288,6 +288,20 @@ static void _set_tooltip(GtkWidget *widget,
                         (GClosureNotify)g_free, 0);
 }
 
+// only for a name that is cut
+static gboolean _name_tooltip(GtkWidget *widget,
+                              const int x,
+                              const int y,
+                              const gboolean keyboard,
+                              GtkTooltip *tooltip,
+                              gpointer label)
+{
+  if(gtk_grab_get_current() || !pango_layout_is_ellipsized(gtk_label_get_layout(label)))
+    return FALSE;
+  gtk_tooltip_set_text(tooltip, gtk_label_get_text(label));
+  return TRUE;
+}
+
 /* ---- rows ---- */
 
 static void _show(gpointer data)
@@ -357,13 +371,13 @@ static GtkWidget *_row_new(const dt_app_album_t *album)
   char *name = g_strdup_printf("app-album-%u", album->id);
   gtk_widget_set_name(button, name);
   g_free(name);
-  // only for a name that is cut
-  if(g_utf8_strlen(title, -1) > 13) _set_tooltip(button, title);
   atk_object_set_name(gtk_widget_get_accessible(button), title);
 
   GtkWidget *label = gtk_label_new(title);
   gtk_label_set_xalign(GTK_LABEL(label), 0.0);
   gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+  gtk_widget_set_has_tooltip(button, TRUE);
+  g_signal_connect(button, "query-tooltip", G_CALLBACK(_name_tooltip), label);
   GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   GtkWidget *cover = gtk_drawing_area_new();
   gtk_widget_set_size_request(cover, COVER_WIDTH, COVER_HEIGHT);
