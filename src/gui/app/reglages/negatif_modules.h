@@ -60,6 +60,11 @@ gboolean dt_app_negative_differs(const dt_develop_t *dev, const dt_app_negative_
  *  conversion, or the end of one, read the other settings again */
 void dt_app_negative_write(dt_develop_t *dev, const dt_app_negative_state_t *state);
 
+/** TRUE: before that state is written, DT_APP_PART_WARMTH has to be made. The
+ *  white balance of the negative waits there for its return */
+gboolean dt_app_negative_needs_place(const dt_develop_t *dev,
+                                     const dt_app_negative_state_t *state);
+
 /** puts the instances of the app after the conversion, if there is one: to be
  *  called when one was made. TRUE if some were moved */
 gboolean dt_app_negative_order(dt_develop_t *dev);

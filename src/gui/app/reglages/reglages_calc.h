@@ -20,6 +20,9 @@
 
 #include <glib.h>
 
+// DT_IOP_TEMP_USER of iop/temperature.c
+#define DT_APP_WB_USER 2
+
 G_BEGIN_DECLS
 
 /* from the sliders of the app to the parameters of darktable's modules, and

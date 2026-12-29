@@ -539,8 +539,12 @@ static gboolean _write_negative(const dt_app_photo_settings_t *p)
   dt_develop_t *dev = darktable.develop;
   if(!dt_app_negative_differs(dev, &p->negative)) return FALSE;
   _record();
+  if(dt_app_negative_needs_place(dev, &p->negative)) _make(DT_APP_PART_WARMTH);
   dt_app_negative_write(dev, &p->negative);
   _m.negative = TRUE;
+  // a balance goes aside, or comes back
+  _m.written |= DT_APP_PART_BIT(DT_APP_PART_WHITE_BALANCE) | DT_APP_PART_BIT(DT_APP_PART_WARMTH)
+                | DT_APP_PART_BIT(DT_APP_PART_COLOR);
   return TRUE;
 }
 

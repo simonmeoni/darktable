@@ -26,6 +26,7 @@
 #include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
 #include "gui/app/masques/masques.h"
+#include "gui/app/reglages/reglages_modules.h"
 #include "gui/gtk.h"
 
 #include <math.h>
@@ -263,24 +264,165 @@ static void _unmute(dt_develop_t *dev,
   }
 }
 
-// the balance that was for the other side of the conversion says nothing here
+/* The balance of the negative says nothing on the positive, and must come back
+   with the negative. It waits in the corners of the color checker of our color
+   calibration: darktable reads them only if checker_box_set is on, and only to
+   draw them. */
+typedef enum _place_t
+{
+  _RED = 0, _GREEN, _BLUE, _VARIOUS, _PRESET, _LATE, _ENABLED,
+  _KIND,
+  _PLACES
+} _place_t;
+
+typedef enum _kind_t
+{
+  _NOTHING = 0,
+  _BALANCE,    // the parameters of temperature
+  _CLOSED      // what waited behind the closed eye of the section, below
+} _kind_t;
+
+// see _keep_balance() in reglages_modules.c
+static const char *const _closed_name[3] = { "shadows_weight", "white_fulcrum",
+                                             "highlights_weight" };
+static const float _closed_scale[3] = { 0.25f, 1.0f, 0.25f };
+
+static const char *const _balance_name[_KIND] =
+  { "red", "green", "blue", "various", "preset", "late_correction", NULL };
+
+static dt_iop_module_t *_white(const dt_develop_t *dev)
+{
+  return dt_iop_get_module_by_op_priority(dev->iop, "temperature", 0);
+}
+
+static gboolean _is_closed(const dt_iop_module_t *color)
+{
+  if(!color || color->enabled) return FALSE;
+  for(int c = 0; c < 3; c++)
+  {
+    const float *here = color->so->get_p(color->params, _closed_name[c]);
+    const float *usual = color->so->get_p(color->default_params, _closed_name[c]);
+    if(here && usual && *here != *usual) return TRUE;
+  }
+  return FALSE;
+}
+
+static gboolean _is_set(const dt_iop_module_t *white)
+{
+  return white && (white->enabled != white->default_enabled
+                   || memcmp(white->params, white->default_params, white->params_size));
+}
+
+gboolean dt_app_negative_needs_place(const dt_develop_t *dev,
+                                     const dt_app_negative_state_t *state)
+{
+  return state->converted && !state->off && _converter(dev) && !dt_app_negative_is_on(dev)
+         && !_of_part(dev, DT_APP_PART_WARMTH)
+         && (_is_set(_white(dev)) || _is_closed(_of_part(dev, DT_APP_PART_COLOR)));
+}
+
+// the usual balance takes the place of that of the negative
+static void _put_aside(dt_develop_t *dev, float *place)
+{
+  dt_iop_module_t *white = _white(dev), *color = _of_part(dev, DT_APP_PART_COLOR);
+  if(_is_closed(color))
+  {
+    void *params = g_memdup(color->params, color->params_size);
+    for(int c = 0; c < 3; c++)
+    {
+      float *here = color->so->get_p(params, _closed_name[c]);
+      if(place) place[c] = *here;
+      *here = *(float *)color->so->get_p(color->default_params, _closed_name[c]);
+    }
+    if(place) place[_KIND] = _CLOSED;
+    _set(dev, color, params, FALSE);
+    g_free(params);
+  }
+  else if(place && _is_set(white))
+  {
+    // the enum and the boolean are small enough to be exact in a float
+    for(int i = 0; i < _ENABLED; i++)
+    {
+      const void *here = white->so->get_p(white->params, _balance_name[i]);
+      place[i] = !here ? 0.0f : i < _PRESET ? *(float *)here : (float)*(int *)here;
+    }
+    place[_ENABLED] = white->enabled;
+    place[_KIND] = _BALANCE;
+  }
+  if(white) _set(dev, white, white->default_params, white->default_enabled);
+}
+
+static void _bring_back(dt_develop_t *dev, const float *place)
+{
+  dt_iop_module_t *white = _white(dev), *color = _of_part(dev, DT_APP_PART_COLOR);
+  const gboolean closed = place[_KIND] == _CLOSED;
+  dt_iop_module_t *module = closed && color && !color->enabled ? color : white;
+  if(!module) return;
+  void *params = g_memdup(module->params, module->params_size);
+  gboolean enabled = module->enabled;
+  if(module == color)
+    for(int c = 0; c < 3; c++)
+      *(float *)color->so->get_p(params, _closed_name[c]) = place[c];
+  else
+  {
+    memcpy(params, white->default_params, white->params_size);
+    for(int i = 0; i < _ENABLED; i++)
+    {
+      void *here = white->so->get_p(params, _balance_name[i]);
+      if(!here || (closed && i > _BLUE && i != _PRESET)) continue;
+      if(i == _PRESET)
+        // the eye was opened meanwhile: as a temperature moved by hand
+        *(int *)here = closed ? DT_APP_WB_USER : (int)place[i];
+      else if(i < _PRESET)
+        *(float *)here = closed ? place[i] / _closed_scale[i] : place[i];
+      else
+        *(int *)here = place[i];
+    }
+    enabled = closed || place[_ENABLED];
+  }
+  _set(dev, module, params, enabled);
+  g_free(params);
+}
+
 static void _set_balance(dt_develop_t *dev,
                          const gboolean on,
                          const gboolean anew)
 {
-  dt_iop_module_t *white = dt_iop_get_module_by_op_priority(dev->iop, "temperature", 0);
-  if(white && on) _set(dev, white, white->default_params, white->default_enabled);
   dt_iop_module_t *warmth = _of_part(dev, DT_APP_PART_WARMTH);
-  if(!warmth) return;
-  static const char *const cones[3] = { "red", "green", "blue" };
+  if(!warmth)
+  {
+    if(on) _put_aside(dev, NULL);
+    return;
+  }
   void *params = g_memdup(warmth->params, warmth->params_size);
+  dt_app_camera_t camera;
+  dt_app_camera_positive(&camera);
+  dt_app_settings_t s;
+  dt_app_settings_neutral(&s, &camera);
+  // of the module, all is ours: made only to keep a balance, it says nothing yet
+  if(anew) dt_app_part_to_params(DT_APP_PART_WARMTH, &s, &camera, warmth->so, params);
   gboolean neutral = TRUE;
+  static const char *const cones[3] = { "red", "green", "blue" };
   for(int c = 0; c < 3; c++)
   {
-    float *row = warmth->so->get_p(params, cones[c]);
-    if(!row) continue;
-    if(anew) row[c] = 1.0f;
-    neutral = neutral && fabsf(row[c] - 1.0f) < 1e-4f;
+    const float *row = warmth->so->get_p(params, cones[c]);
+    neutral = neutral && (!row || fabsf(row[c] - 1.0f) < 1e-4f);
+  }
+  float *place = warmth->so->get_p(params, "checker_box");
+  gboolean *drawn = warmth->so->get_p(params, "checker_box_set");
+  if(place && drawn)
+  {
+    float kept[_PLACES] = { 0.0f };
+    if(!*drawn) memcpy(kept, place, sizeof(kept));
+    *drawn = FALSE;
+    if(on)
+      _put_aside(dev, kept);
+    else if(kept[_KIND] != _NOTHING)
+    {
+      _bring_back(dev, kept);
+      memset(kept, 0, sizeof(kept));
+    }
+    memcpy(place, kept, sizeof(kept));
   }
   _set(dev, warmth, params, on && !neutral);
   g_free(params);

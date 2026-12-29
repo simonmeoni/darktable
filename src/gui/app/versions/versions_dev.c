@@ -311,6 +311,9 @@ static void _write_part(dt_develop_t *dev,
 static void _paste_negative(dt_develop_t *dev,
                             const dt_app_negative_state_t *from)
 {
+  // looking converts it too, for good
+  const dt_app_negative_state_t turned = { .converted = TRUE };
+  if(dt_app_negative_needs_place(dev, &turned)) _make(dev, DT_APP_PART_WARMTH);
   const dt_app_negative_look_t look = dt_app_negative_roll(from);
   dt_app_negative_seen_t seen;
   dt_app_negative_look(dev, &look, &seen);

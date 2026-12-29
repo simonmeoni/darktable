@@ -530,7 +530,6 @@ static const char *const _grade_names[2][3] = { { "shadows_H", "midtones_H", "hi
 #define MODULE_LENS_SHAPE (2 | 4) // vignetting and distortion
 // of iop/temperature.c
 #define MODULE_WB_AS_SHOT 0
-#define MODULE_WB_USER 2
 // dt_adaptation_t and dt_illuminant_t of common/
 #define MODULE_LINEAR_BRADFORD 0
 #define MODULE_ILLUMINANT_PIPE 0
@@ -652,7 +651,7 @@ int dt_app_part_encode(const dt_app_part_t part,
       _real(&w, "green", m[1]);
       _real(&w, "blue", m[2]);
       _whole(&w, "preset", dt_app_part_is_neutral(part, s, camera) ? MODULE_WB_AS_SHOT
-                                                                  : MODULE_WB_USER);
+                                                                  : DT_APP_WB_USER);
       break;
     }
     case DT_APP_PART_WARMTH:
