@@ -21,6 +21,7 @@
 #include "common/collection.h"
 #include "control/conf.h"
 #include "control/control.h"
+#include "gui/app/versions/versions_compare.h"
 #include "gui/gtk.h"
 #include "libs/lib.h"
 
@@ -33,7 +34,8 @@ static struct
 {
   GtkWidget *search, *undo, *redo, *export;
   GtkWidget *grid, *photo, *stars, *keep, *reject, *advance;
-  GtkWidget *in_photo, *fit, *detail, *film, *before_after;
+  GtkWidget *in_photo, *fit, *detail, *film, *before_after, *against;
+  int plain;
   GtkWidget *in_grid, *sort, *size;
   guint search_id;
   int rating;
@@ -52,6 +54,7 @@ static GtkWidget *_command_button(const char *icon,
                                   const char *name)
 {
   GtkWidget *button = dt_app_icon_button_new(icon, tooltip, _run, (gpointer)command);
+  dt_app_command_tooltip(button, command);
   gtk_widget_set_name(button, name);
   return button;
 }
@@ -221,8 +224,24 @@ static GtkWidget *_word_button(const char *label,
   dt_gui_remove_class(button, "app-outlined");
   dt_gui_add_class(button, "app-word");
   gtk_widget_set_tooltip_text(button, tooltip);
+  dt_app_command_tooltip(button, "detail");
   gtk_widget_set_name(button, name);
   return button;
+}
+
+static void _against_chosen(const int index,
+                            gpointer data)
+{
+  if(index == _b.plain) return;
+  // the first one ends it, the second one begins the other
+  dt_app_command_run("avant-apres");
+  _b.plain = index;
+  dt_app_command_run("avant-apres");
+}
+
+gboolean dt_app_bars_compare_plain(void)
+{
+  return _b.plain;
 }
 
 GtkWidget *dt_app_bottom_bar_new(void)
@@ -232,8 +251,10 @@ GtkWidget *dt_app_bottom_bar_new(void)
   _b.stars = _stars_new();
   _b.keep = dt_app_icon_button_new(DT_APP_ICON_FLAG_KEEP, "Retenir (P)", _keep_clicked, NULL);
   gtk_widget_set_name(_b.keep, "app-keep");
+  dt_app_command_tooltip(_b.keep, "retenir");
   _b.reject = dt_app_icon_button_new(DT_APP_ICON_FLAG_REJECT, "Rejeter (X)", _reject_clicked, NULL);
   gtk_widget_set_name(_b.reject, "app-reject");
+  dt_app_command_tooltip(_b.reject, "rejeter");
   _b.advance = dt_app_icon_button_new(DT_APP_ICON_NEXT, "Avancer après une note",
                                       _advance_clicked, NULL);
   gtk_widget_set_name(_b.advance, "app-advance");
@@ -244,8 +265,12 @@ GtkWidget *dt_app_bottom_bar_new(void)
   gtk_widget_set_name(_b.film, "app-film");
   _b.before_after = _command_button(DT_APP_ICON_BEFORE_AFTER, "Avant / après (Y)",
                                     "avant-apres", "app-before-after");
+  static const char *const sides[] = { "Original", "Sans la retouche" };
+  _b.against = dt_app_list_new(sides, G_N_ELEMENTS(sides), 0, _against_chosen, NULL);
+  gtk_widget_set_name(_b.against, "app-compare-with");
+  gtk_widget_set_tooltip_text(_b.against, "Comparer avec");
   _b.in_photo = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
-  dt_gui_box_add(_b.in_photo, _b.fit, _b.detail, _b.film, _b.before_after);
+  dt_gui_box_add(_b.in_photo, _b.fit, _b.detail, _b.film, _b.before_after, _b.against);
 
   static const char *const orders[] = { "Ordre de l’album", "Nom", "Note" };
   _b.sort = dt_app_list_new(orders, G_N_ELEMENTS(orders), dt_app_sort_get(), _sort_chosen, NULL);
@@ -269,6 +294,7 @@ GtkWidget *dt_app_bottom_bar_new(void)
   gtk_box_pack_end(GTK_BOX(bar), _b.in_grid, FALSE, FALSE, 0);
   gtk_widget_show_all(bar);
   gtk_widget_set_no_show_all(_b.in_photo, TRUE);
+  gtk_widget_set_no_show_all(_b.against, TRUE);
   gtk_widget_set_no_show_all(_b.in_grid, TRUE);
   return bar;
 }
@@ -309,7 +335,10 @@ void dt_app_bars_update(void)
   dt_app_button_set_active(_b.fit, !detail);
   dt_app_button_set_active(_b.detail, detail);
   dt_app_button_set_active(_b.film, dt_app_shell_get_film());
-  dt_app_button_set_active(_b.before_after, dt_app_comparing());
+  if(!photo && dt_app_compares_without_retouch()) dt_app_versions_compare_end();
+  const gboolean compares = dt_app_comparing() || dt_app_compares_without_retouch();
+  dt_app_button_set_active(_b.before_after, compares);
+  gtk_widget_set_visible(_b.against, compares);
   dt_app_list_set(_b.sort, dt_app_sort_get());
 }
 

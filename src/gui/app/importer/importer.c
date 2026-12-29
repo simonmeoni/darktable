@@ -47,6 +47,7 @@ static struct
   GtkWidget *cancel, *go;
 
   char *source;        // the folder shown, NULL: none
+  char *album_given;   // the name of the album that the sheet proposes
   char *camera;        // or the model of the camera plugged in
   GPtrArray *sources;  // what each line of the list is: "/folder", "camera:model", ""
   gboolean scanning;
@@ -268,6 +269,25 @@ static void _source_chosen(const int index,
                   g_strdup(g_ptr_array_index(_s.sources, index)), g_free);
 }
 
+// that of the folder, or the day for a card, whose folders say nothing. What
+// was typed stays
+static void _name_album(void)
+{
+  const char *now = gtk_entry_get_text(GTK_ENTRY(_s.album));
+  if(_s.album_given && strcmp(now, _s.album_given)) return;
+  g_free(_s.album_given);
+  if(_s.source && !_is_card(_s.source))
+    _s.album_given = g_filename_display_basename(_s.source);
+  else
+  {
+    GDateTime *today = g_date_time_new_now_local();
+    _s.album_given = dt_app_import_album_of_day(g_date_time_get_month(today),
+                                                g_date_time_get_day_of_month(today));
+    g_date_time_unref(today);
+  }
+  gtk_entry_set_text(GTK_ENTRY(_s.album), _s.album_given);
+}
+
 // "/a/folder", "camera:model" or NULL
 static void _set_source(const char *path)
 {
@@ -279,6 +299,7 @@ static void _set_source(const char *path)
   _s.source = source;
   _s.camera = model;
   if(camera) _s.copy = TRUE;
+  _name_album();
   _fill_sources();
   _scan_source();
 }
@@ -959,18 +980,24 @@ static char *_state_text(const dt_app_import_state_t *state)
                            one ? "a" : "ont", one ? "" : "s",
                            order->card ? " N’efface pas la carte." : "");
   if(state->unsure || state->unread || state->elsewhere) return _doubt_text(state, order);
-  if(!order->copy) return g_strdup("Terminé.");
-  if(!order->card) return g_strdup("Terminé, fichiers vérifiés.");
+  GString *text = g_string_new(order->copy ? "Terminé, fichiers vérifiés." : "Terminé.");
   // which card, now that another one came or went?
-  if(_s.old) return g_strdup("Terminé, fichiers vérifiés.");
-  const int left = order->left_behind + state->others;
-  if(!left)
-    return g_strdup("Terminé, fichiers vérifiés. Tu peux éjecter la carte.");
-  return g_strdup_printf("Terminé, fichiers vérifiés. Tu peux éjecter la carte. "
-                         "%d autre%s fichier%s n’%s que sur elle : ne l’efface pas encore.",
-                         left, left > 1 ? "s" : "",
-                         left > 1 ? "s" : "",
-                         left > 1 ? "sont" : "est");
+  if(order->copy && order->card && !_s.old)
+  {
+    const int left = order->left_behind + state->others;
+    g_string_append(text, " Tu peux éjecter la carte.");
+    if(left)
+      g_string_append_printf(text, " %d autre%s fichier%s n’%s que sur elle : ne l’efface pas encore.",
+                             left, left > 1 ? "s" : "",
+                             left > 1 ? "s" : "",
+                             left > 1 ? "sont" : "est");
+  }
+  if(state->plain)
+    g_string_append_printf(text, "\n%d photo%s arrivée%s sans le préréglage : fichier%s illisible%s.",
+                           state->plain, state->plain > 1 ? "s sont" : " est",
+                           state->plain > 1 ? "s" : "", state->plain > 1 ? "s" : "",
+                           state->plain > 1 ? "s" : "");
+  return g_string_free(text, FALSE);
 }
 
 static gboolean _is_trouble(const dt_app_import_state_t *state)
@@ -1068,7 +1095,7 @@ static void _tell_below(void)
   char *what = _state_text(&state);
   // two messages may be about two cards
   char *text = _message_text(order->card, _s.name, what);
-  _s.said = dt_app_message(text, trouble,
+  _s.said = dt_app_message(text, trouble || state.plain,
                            !finished ? "Ouvrir" : order->paths ? "Voir les photos" : NULL,
                            finished ? _show_photos : _open_sheet, NULL);
   g_free(text);
@@ -1384,10 +1411,9 @@ static void _set_day(void)
   g_date_time_unref(now);
   char *path = dt_app_import_folder_of_day(_pictures(), year, month, day);
   char *folder = dt_app_import_folder_text(path, _pictures());
-  char *album = dt_app_import_album_of_day(month, day);
   gtk_entry_set_text(GTK_ENTRY(_s.folder), folder);
-  gtk_entry_set_text(GTK_ENTRY(_s.album), album);
-  g_free(album);
+  g_clear_pointer(&_s.album_given, g_free);
+  _name_album();
   g_free(folder);
   g_free(path);
 }
@@ -1437,6 +1463,23 @@ static void _closed(void)
     if(warning->reading && !dt_app_message_is_open(warning->message)) _show_warning(warning);
     warning->reading = FALSE;
   }
+}
+
+static gboolean _open_on(gpointer data)
+{
+  dt_app_sheet_open("importer", NULL);
+  // what an import still says or has to do comes first
+  if(dt_app_import_state().phase == DT_APP_IMPORT_NONE && g_strcmp0(_s.source, data)) _set_source(data);
+  return G_SOURCE_REMOVE;
+}
+
+gboolean dt_app_import_from_card(const char *path)
+{
+  if(!dt_app_shell_active() || dt_app_import_disk(path) != DT_APP_DISK_CARD) return FALSE;
+  char *folder = g_file_test(path, G_FILE_TEST_IS_DIR) ? g_strdup(path) : g_path_get_dirname(path);
+  // the window may not be shown yet
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _open_on, folder, g_free);
+  return TRUE;
 }
 
 /* ---- for the tests ---- */

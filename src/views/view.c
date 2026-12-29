@@ -1916,6 +1916,10 @@ static void _paint_surface(cairo_t *cr,
   memcpy(pts + 6, pg->zoom_pos, sizeof(dt_dev_zoom_pos_t));
   pts[12] = port->zoom_x; pts[13] = port->zoom_y;
   dt_dev_distort_transform_plus(dev, port->pipe, 0, DT_DEV_TRANSFORM_DIR_ALL_GEOMETRY, pts, 7);
+  // nodes without a size yet, while an image loads: cairo would refuse to draw
+  // the whole window
+  for(int i = 0; i < 14; i++)
+    if(!dt_isfinite(pts[i])) return;
 
   const float offset_x  = pts[0] / processed_width  - 0.5f;
   const float offset_y  = pts[1] / processed_height - 0.5f;

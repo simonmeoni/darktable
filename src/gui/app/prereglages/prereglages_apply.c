@@ -26,6 +26,7 @@
 #include "common/mipmap_cache.h"
 #include "common/tags.h"
 #include "gui/app/reglages/reglages_modules.h"
+#include "gui/app/versions/versions_hand.h"
 
 #include <math.h>
 #include <string.h>
@@ -94,6 +95,7 @@ static dt_iop_module_t *_make(dt_develop_t *dev,
   _put_in_order(dev, module, base, part);
   g_strlcpy(module->multi_name, info->name, sizeof(module->multi_name));
   module->multi_name_hand_edited = TRUE;
+  dt_app_negative_order(dev);
   module->enabled = FALSE;
   return module;
 }
@@ -111,6 +113,7 @@ static void _read_camera(const dt_develop_t *dev,
   if(as_shot[0] > 0.0 && as_shot[1] > 0.0 && as_shot[2] > 0.0)
     for(int c = 0; c < 3; c++) shot[c] = as_shot[c];
   dt_app_camera_init(camera, known ? (const double (*)[3])xyz_to_cam : NULL, shot);
+  dt_app_negative_camera(dev, camera);
 }
 
 // where a section with a closed eye keeps its white balance, see _keep_balance()
@@ -160,7 +163,7 @@ static void _read(const dt_develop_t *dev,
     if(part == DT_APP_PART_LENS && !module->enabled && !_in_history(dev, module)) continue;
     if(part == DT_APP_PART_WHITE_BALANCE && !module->enabled) continue;
     dt_app_part_from_params(part, module->so, module->params, camera, s);
-    if(part == DT_APP_PART_COLOR && _take_kept_balance(module, camera, s))
+    if(part == DT_APP_PART_COLOR && !camera->positive && _take_kept_balance(module, camera, s))
       *hidden |= DT_APP_PART_BIT(part) | DT_APP_PART_BIT(DT_APP_PART_WHITE_BALANCE);
     if(!module->enabled && !dt_app_part_is_neutral(part, s, camera))
       *hidden |= DT_APP_PART_BIT(part);
@@ -230,8 +233,10 @@ void dt_app_translation_put(dt_develop_t *dev,
     const guint32 all = dt_app_group_parts(g);
     if(parts & all) parts |= hidden & all;
   }
+  if(parts & DT_APP_PART_BIT(DT_APP_PART_WHITE_BALANCE)) parts |= DT_APP_PART_BIT(DT_APP_PART_WARMTH);
   for(int part = 0; part < DT_APP_PARTS; part++)
     if(parts & DT_APP_PART_BIT(part)) _write(dev, part, &s, &camera);
+  dt_app_negative_order(dev);
 }
 
 /* ---- photos of the library ---- */
@@ -299,6 +304,7 @@ gboolean dt_app_preset_put(const dt_imgid_t imgid,
   dt_develop_t *dev = dt_app_develop_open(imgid);
   if(!dev) return FALSE;
   dt_app_translation_put(dev, preset->t, 100.0);
+  dt_app_hand_pause();
   dt_app_develop_write(dev);
   dt_app_develop_close(dev);
   return TRUE;

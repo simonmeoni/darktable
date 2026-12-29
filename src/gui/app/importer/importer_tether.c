@@ -123,7 +123,7 @@ static int32_t _add(dt_job_t *job)
     g_free(journal);
   }
   dt_app_preset_run_t *presets = NULL;
-  if(dt_app_import_add(photo->path, photo->path, order->album, order->style, &presets))
+  if(dt_app_import_add(photo->path, photo->path, order->album, order->style, &presets, NULL))
     g_atomic_int_inc(&_t.received);
   // here each photo is a step of its own
   dt_app_preset_record(presets);

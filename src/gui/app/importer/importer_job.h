@@ -74,6 +74,7 @@ typedef struct dt_app_import_state_t
   int total, done;     // done: copied, verified and in the library
   int failed;
   int unsure;          // photos known to the library that has no such file
+  int plain;           // in the library, without the preset: they cannot be read
   int unread;          // files and folders that could not be read
   // at the last look at the card, before it may go
   int elsewhere;       // photos the user did not see, that the library has not
@@ -121,12 +122,14 @@ void dt_app_import_order_free(dt_app_import_order_t *order);
 
 /** adds a file to the library, with its album and its preset (or NULL). From
  *  another thread than the GUI's. FALSE if it cannot be opened. run: the
- *  photos whose presets are undone together. */
+ *  photos whose presets are undone together. *plain, may be NULL: whether it
+ *  could not be read for its preset. */
 gboolean dt_app_import_add(const char *path,
                            const char *source,
                            const char *album,
                            const char *style,
-                           dt_app_preset_run_t **run);
+                           dt_app_preset_run_t **run,
+                           gboolean *plain);
 
 /** where dt_app_copy_t.journal is for one kind of import. To free. */
 char *dt_app_import_journal(const char *kind);

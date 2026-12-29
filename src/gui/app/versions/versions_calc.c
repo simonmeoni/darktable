@@ -89,6 +89,8 @@ void dt_app_copy_onto(const dt_app_settings_t *from,
 const char *dt_app_moment_label(const dt_app_moment_t *before,
                                 const dt_app_moment_t *after)
 {
+  // it changes what temperature and tint are, and some modules of darktable
+  if(before->negative != after->negative) return "Négatif";
   int count = 0, last = 0;
   guint groups = 0;
   gboolean zero = TRUE;
@@ -115,6 +117,10 @@ const char *dt_app_moment_label(const dt_app_moment_t *before,
     if(before->spots != after->spots)
       return before->spots < after->spots ? "Tache corrigée" : "Correction supprimée";
     if(before->retouch != after->retouch) return "Correction modifiée";
+    if(before->mask_count != after->mask_count)
+      return before->mask_count < after->mask_count ? "Masque ajouté" : "Masque supprimé";
+    if(before->masks != after->masks) return "Masque modifié";
+    if(before->skin != after->skin) return "Peau";
     return "Réglé dans darktable";
   }
   if(groups & (groups - 1)) return "Plusieurs réglages";

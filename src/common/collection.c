@@ -27,6 +27,7 @@
 #include "common/datetime.h"
 #include "control/conf.h"
 #include "control/control.h"
+#include "gui/app/app_shell.h"
 #include "imageio/imageio_rawspeed.h"
 
 #include <assert.h>
@@ -732,7 +733,7 @@ static gchar *_dt_collection_get_sort_text(const dt_collection_sort_t sort,
       break;
 
     case DT_COLLECTION_SORT_FILENAME:
-      sq = g_strdup_printf("filename%s", (sortorder) ? " DESC" : "");
+      sq = g_strdup_printf("filename%s%s", dt_app_name_order(), (sortorder) ? " DESC" : "");
       break;
 
     case DT_COLLECTION_SORT_ID:
@@ -830,7 +831,7 @@ gchar *dt_collection_get_sort_query(const dt_collection_t *collection)
 
   // complete the query with fallback if needed
   if(!filename)
-    dt_util_str_cat(&query, ", filename%s",
+    dt_util_str_cat(&query, ", filename%s%s", dt_app_name_order(),
                             (first_order) ? " DESC" : "");
 
   dt_util_str_cat(&query, ", version ASC");

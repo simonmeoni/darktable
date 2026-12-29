@@ -76,8 +76,8 @@ typedef struct dt_app_key_t
   /** its line in the list of shortcuts, in French. Lines of the same label
    *  and group are one line with several keys. NULL: not listed. */
   const char *label;
-  /** the lines of a group stay together, in the order of the first ones.
-   *  NULL: after the others. */
+  /** the screen they are for, a heading in the list: "Masques". The lines of
+   *  a group stay together, in the order of the first ones. */
   const char *group;
   /** TRUE: done. FALSE: not for me now, the next one with that key is asked.
    *  NULL for a line about the mouse: see shown */
@@ -327,6 +327,15 @@ void dt_app_show(const dt_app_view_t view);
 
 void dt_app_open_photo(const dt_imgid_t imgid);
 
+/** darktable remembers for good that it could not read a photo: forgets it, and
+ *  reads it again if its file is there. From any thread. */
+void dt_app_photo_retry(const dt_imgid_t imgid);
+
+/** a file or a folder that another program asks to open. TRUE if it is on the
+ *  card of a camera: the import sheet opens on its folder instead, soon. The
+ *  library would have a photo that goes with the card, and its .xmp on it. */
+gboolean dt_app_import_from_card(const char *path);
+
 /** the photo on screen, or the first selected one of the grid; NO_IMGID */
 dt_imgid_t dt_app_photo(void);
 
@@ -337,6 +346,14 @@ GList *dt_app_photos(void);
 
 /** next (1) or previous (-1) photo; stops at both ends */
 void dt_app_step_photo(const int step);
+
+/** what follows "filename" where photos are sorted by it: photo_2 before
+ *  photo_10 in the app, nothing in the interface of darktable */
+const char *dt_app_name_order(void);
+
+/** in the grid only: a row, a page, to an end. FALSE in the photo view.
+ *  move: a dt_thumbtable_move_t (dtgtk/thumbtable.h) */
+gboolean dt_app_grid_move(const int move);
 
 /** full photo or 1:1 around the middle of the view */
 void dt_app_set_detail(const gboolean detail);
@@ -429,6 +446,17 @@ gchar *dt_app_font_css(void);
 
 /** wraps the main window, once darktable's widgets are all made */
 void dt_app_shell_init(void);
+
+/** the darkroom has written its photo and asks for another one, that comes once
+ *  the pipes are free */
+void dt_app_shell_photo_asked(void);
+
+/** it is about to forget it: what was done to it since is written too */
+void dt_app_shell_photo_leaves(void);
+
+/** a job is writing the settings of that photo: it is not to be read before the
+ *  end. Any thread. */
+gboolean dt_app_shell_photo_waits(const dt_imgid_t imgid);
 
 /** the photo view has just read a photo, the same one again included: to call
  *  before anybody is told, and before any key can come */

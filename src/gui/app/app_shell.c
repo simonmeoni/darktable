@@ -536,6 +536,14 @@ void dt_app_shell_photo_read(void)
   // darktable records the settings it gives to a photo it opens as a step:
   // nobody asked for it, and undoing it would take all of them away
   if(dt_app_shell_active()) dt_undo_clear(darktable.undo, DT_UNDO_HISTORY);
+  // keys and clicks that came during the reading pass before _update(): with
+  // the values of the photo before, what they set would be refused and lost
+  const _tool_t *settings = _tool("reglages");
+  if(settings && settings->content && dt_app_in_darkroom())
+    settings->def.photo_changed(darktable.develop->image_storage.id);
+  // the values alone: the focus of its module waits for _update()
+  if(_s.live && !strcmp(_s.live->def.id, "recadrer") && dt_app_in_darkroom())
+    _s.live->def.history_changed();
 }
 
 static void _image_changed(gpointer instance,
@@ -825,6 +833,7 @@ static GtkWidget *_rail_new(const gboolean right,
     _tool_t *t = l->data;
     if(t->def.place == DT_APP_GRID_PANEL || _is_right(t) != right) continue;
     t->button = dt_app_icon_button_new(t->def.icon, t->def.tooltip, _rail_clicked, t);
+    dt_app_command_tooltip(t->button, t->def.id);
     gtk_widget_set_halign(t->button, GTK_ALIGN_CENTER);
     dt_gui_add_class(t->button, "app-rail-button");
     gchar *button_name = g_strdup_printf("app-tool-%s", t->def.id);
@@ -905,6 +914,7 @@ void dt_app_shell_init(void)
 {
   if(dt_gimpmode()) return;
 
+  dt_app_backup_library();
   _s.window = dt_ui_main_window(darktable.gui->ui);
   _s.film = !dt_conf_key_exists("app/film_strip") || dt_conf_get_bool("app/film_strip");
   _s.shown_photo = NO_IMGID;

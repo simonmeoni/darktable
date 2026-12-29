@@ -393,7 +393,8 @@ def test_sheet_and_menu(app, check):
     app.capture("raccourcis")
     app.key("d")
     check.equal("keys do nothing behind it", app.state()["view"], "grid")
-    app.key("Tab", "Tab", "Return")
+    # the keys are buttons too: the last button is one step back
+    app.key("shift+Tab", "Return")
     check.equal("Tab reaches its buttons", app.wait(lambda s: not s["sheet"])["sheet"], "")
     app.click_on("app-tool-raccourcis")
     app.key("Escape")

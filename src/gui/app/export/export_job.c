@@ -315,6 +315,7 @@ const char *dt_app_export_original_problem(const dt_imgid_t imgid,
   if(f)
   {
     fclose(f);
+    dt_app_photo_retry(imgid);
     return NULL;
   }
   *detail = g_strdup_printf("%s: %s", path, g_strerror(error));
@@ -890,6 +891,9 @@ static struct
 static void _quit_anyway(gpointer data)
 {
   _quit.yes = TRUE;
+#ifdef DT_APP_PRINT
+  dt_app_print_stop_all();
+#endif
   gtk_window_close(GTK_WINDOW(dt_ui_main_window(darktable.gui->ui)));
 }
 

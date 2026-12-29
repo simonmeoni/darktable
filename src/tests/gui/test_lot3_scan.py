@@ -168,7 +168,7 @@ def test_one_set_of_sliders(app, check):
     names = ["app-retouche-" + n for n in ("size", "soft", "opacity")]
     places = [app.where(n) for n in names]
     check("three sliders, nothing chosen", all(places), places)
-    check("no row", not app.where("app-retouche-other") and not app.where("app-retouche-reset"))
+    check("no row", not app.where("app-retouche-other"))
     _click(app, *DUSTS[1][:2])
     _settle(app)
     check.equal("they stay where they are", [app.where(n) for n in names], places)

@@ -48,6 +48,7 @@
 #include "gui/app/masques/masques_probe.h"
 
 #include "gui/app/app_probe.h"
+#include "gui/app/app_shell.h"
 #include "gui/app/masques/masques.h"
 #include "gui/app/masques/masques_find.h"
 #include "gui/app/masques/masques_look.h"
@@ -304,6 +305,7 @@ static void _run(const char *argument,
     _s.state = MAX(0, atoi(w[1]));
     _s.fails = count > 2;
     dt_app_model_replace(atoi(w[1]) < 0 ? NULL : &stub);
+    dt_app_photo_changed();
     g_string_append_printf(answer, "%d", _s.looks);
   }
   else if(!strcmp(what, "slow") && count > 1)

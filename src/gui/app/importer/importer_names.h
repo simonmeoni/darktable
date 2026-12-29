@@ -40,7 +40,7 @@ char *dt_app_import_folder_of_day(const char *pictures,
                                   const int month,
                                   const int day);
 
-/** "Import du 26 décembre" */
+/** "26 déc.": the panel shows a dozen letters */
 char *dt_app_import_album_of_day(const int month,
                                  const int day);
 

@@ -4435,6 +4435,10 @@ start:
   }
   sqlite3_finalize(stmt);
 
+  // another program that reads the library, a backup for instance, would make
+  // the write of the moment fail: wait for it instead
+  sqlite3_busy_timeout(db->handle, 3000);
+
   // some sqlite3 config
   sqlite3_exec(db->handle, "PRAGMA synchronous = OFF", NULL, NULL, NULL);
   sqlite3_exec(db->handle, "PRAGMA journal_mode = MEMORY", NULL, NULL, NULL);

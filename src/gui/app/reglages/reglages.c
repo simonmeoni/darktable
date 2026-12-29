@@ -29,6 +29,7 @@
 static void _closed(void)
 {
   dt_app_reglages_pick(FALSE);
+  dt_app_negative_pick_end();
   dt_app_reglages_end();
 }
 

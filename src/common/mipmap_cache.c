@@ -1226,6 +1226,8 @@ void dt_mipmap_cache_get_with_caller(dt_mipmap_buffer_t *buf,
           __sync_fetch_and_add(&(_get_cache(cache, mip)->stats_standin), 1);
         return;
       }
+      // empty, for a file that cannot be read: locked for good otherwise
+      dt_mipmap_cache_release(buf);
       // didn't succeed the first time? prefetch for later!
       if(mip == k)
       {
@@ -1247,6 +1249,7 @@ void dt_mipmap_cache_get_with_caller(dt_mipmap_buffer_t *buf,
         __sync_fetch_and_add(&(_get_cache(cache, mip)->stats_standin), 1);
         return;
       }
+      dt_mipmap_cache_release(buf);
     }
     __sync_fetch_and_add(&(_get_cache(cache, mip)->stats_misses), 1);
     // in case we don't even have a disk cache for our requested thumbnail,

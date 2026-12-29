@@ -19,6 +19,7 @@
 #pragma once
 
 #include "develop/imageop.h"
+#include "gui/app/reglages/negatif_modules.h"
 #include "gui/app/reglages/reglages_calc.h"
 
 G_BEGIN_DECLS
@@ -38,6 +39,9 @@ G_BEGIN_DECLS
 
 #define DT_APP_PART_BIT(part) (1u << (part))
 #define DT_APP_ALL_PARTS ((1u << DT_APP_PARTS) - 1)
+/** with the parts: the conversion of a negative. It is no part, for it changes
+ *  what temperature and tint are: read the settings again after it */
+#define DT_APP_NEGATIVE_BIT (1u << DT_APP_PARTS)
 
 typedef struct dt_app_photo_settings_t
 {
@@ -50,6 +54,7 @@ typedef struct dt_app_photo_settings_t
   /** "Réglé dans darktable": the module holds what our sliders cannot show, or
    *  another instance of it is at work */
   gboolean elsewhere[DT_APP_PARTS];
+  dt_app_negative_state_t negative;
 } dt_app_photo_settings_t;
 
 /** FALSE when there is no photo open, p is not touched */
@@ -58,7 +63,7 @@ gboolean dt_app_photo_settings_read(dt_app_photo_settings_t *p);
 /** writes the parts given by their bits, if they are not so already. The
  *  modules are made when they are first needed. FALSE: nothing to change. */
 gboolean dt_app_photo_settings_write(const dt_app_photo_settings_t *p,
-                                     const guint32 parts);
+                                     guint32 parts);
 
 /** the parts of a section */
 guint32 dt_app_group_parts(const dt_app_group_t group);

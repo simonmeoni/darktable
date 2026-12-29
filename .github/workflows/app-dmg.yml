@@ -28,8 +28,9 @@ jobs:
       ECO: -DBINARY_PACKAGE_BUILD=ON -DBUILD_CURVE_TOOLS=ON -DBUILD_NOISE_TOOLS=ON -DUSE_GRAPHICSMAGICK=ON -DUSE_IMAGEMAGICK=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       CMAKE_BUILD_TYPE: Release
       GENERATOR: Ninja
-      # builds and runs the unit tests
-      TARGET: build
+      # the unit tests come last: a release is built once, and one of them that
+      # fails must not cost the DMG
+      TARGET: skiptest
     steps:
       # full history: the version in the file name comes from git describe
       - uses: actions/checkout@v7
@@ -79,6 +80,11 @@ jobs:
         run: |
           cmake -E make_directory "$BUILD_DIR"
           cmake -E make_directory "$INSTALL_PREFIX"
+          # the last USE_AI of the command line wins over that of ci-script.sh
+          if ! brew list --versions onnxruntime; then
+            echo "::warning::onnxruntime manquant : app sans Sujet ni Objet"
+            export ECO="$ECO -DUSE_AI=OFF"
+          fi
           ./src/.ci/ci-script.sh
       - name: Save the compiler cache
         uses: actions/cache/save@v5
@@ -105,3 +111,10 @@ jobs:
           name: essai-app
           path: ${{ runner.temp }}/essai
           retention-days: 30
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: |
+          cmake -DBUILD_TESTING=ON "$BUILD_DIR"
+          cmake --build "$BUILD_DIR" -- -k0
+          cd "$BUILD_DIR"
+          ctest --output-on-failure || ctest --rerun-failed --output-on-failure

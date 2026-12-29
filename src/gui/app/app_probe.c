@@ -26,6 +26,7 @@
 #include "develop/develop.h"
 #include "develop/masks.h"
 #include "dtgtk/thumbtable.h"
+#include "gui/app/versions/versions_compare.h"
 #include "gui/gtk.h"
 
 #include <errno.h>
@@ -275,6 +276,9 @@ static void _state(const char *argument, GString *answer)
      photo && dev->form_visible && dev->form_visible->points ? "true" : "false",
      photo && dev->gui_module ? dev->gui_module->op : "", photo ? dev->history_end : 0);
   g_list_free(photos);
+  g_string_append_printf(answer, "\"compare\":\"%s\",", dt_app_comparing() ? "original"
+                         : !dt_app_compares_without_retouch() ? ""
+                         : dt_app_versions_compare_ready() ? "retouche" : "calcul");
   g_string_append(answer, "\"zoom\":[");
   dt_app_probe_number(answer, photo ? dev->full.zoom_x : 0.0f);
   g_string_append_c(answer, ',');
@@ -304,6 +308,8 @@ static void _state(const char *argument, GString *answer)
     const dt_app_key_row_t *row = l->data;
     g_string_append(answer, l == rows ? "{\"label\":" : ",{\"label\":");
     dt_app_probe_string(answer, row->label);
+    g_string_append(answer, ",\"group\":");
+    dt_app_probe_string(answer, row->group ? row->group : "");
     g_string_append(answer, ",\"keys\":[");
     for(const GList *k = row->keys; k; k = g_list_next(k))
     {
@@ -342,6 +348,14 @@ static void _text(const char *argument, GString *answer)
 {
   GtkWidget *widget = _widget(argument);
   if(widget) _add_text(widget, answer);
+}
+
+static void _tooltip(const char *argument, GString *answer)
+{
+  GtkWidget *widget = _widget(argument);
+  gchar *text = widget ? gtk_widget_get_tooltip_text(widget) : NULL;
+  g_string_append(answer, text ? text : "");
+  g_free(text);
 }
 
 static void _log(const char *argument, GString *answer)
@@ -608,6 +622,7 @@ void dt_app_probe_start(void)
     { "press", _press }, { "where", _where }, { "capture", _capture },
     { "cairo", _cairo }, { "font", _font }, { "text", _text }, { "log", _log }, { "toast", _toast },
     { "progress", _progress }, { "error", _error }, { "quit", _quit },
+    { "tooltip", _tooltip },
 #ifndef _WIN32
     { "kill-at-row", _kill_at_row },
 #endif

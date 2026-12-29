@@ -32,6 +32,8 @@
 static struct
 {
   dt_imgid_t version;
+  gboolean plain;     // it is the open photo, without the retouch
+  uint64_t history;   // that one follows the settings
   char *name;
   double split; // 0 to 1 over the view
   gboolean dragging;
@@ -48,6 +50,7 @@ typedef struct _work_t
 {
   int number;
   dt_imgid_t version;
+  gboolean plain;
   int width, height;
   dt_view_context_t context;
   dt_display_output_t output;
@@ -79,7 +82,13 @@ static gboolean _computed(gpointer data)
 static int32_t _run(dt_job_t *job)
 {
   _work_t *work = g_memdup(dt_control_job_get_params(job), sizeof(_work_t));
-  work->frame = dt_dev_image(work->version, work->width, work->height, FALSE, -1, -1, NULL,
+  // the smoothing of the skin, "atrous" in the app, is done in the same panel.
+  // The list is freed by dt_dev_image(), not its words
+  GList *without = NULL;
+  static const char *const retouch[] = { "retouch", "spots", "atrous" };
+  for(int i = 0; work->plain && i < G_N_ELEMENTS(retouch); i++)
+    without = g_list_prepend(without, (gpointer)retouch[i]);
+  work->frame = dt_dev_image(work->version, work->width, work->height, FALSE, -1, -1, without,
                              DT_DEVICE_NONE, FALSE, &work->output);
   g_idle_add(_computed, work);
   return 0;
@@ -91,9 +100,12 @@ static void _compute(void)
   // one at a time: the next one starts when it ends
   if(_p.computing || _p.width < 1) return;
   _p.computing = TRUE;
+  // it is read from the library
+  if(_p.plain) dt_dev_write_history(darktable.develop);
   _work_t *work = g_new0(_work_t, 1);
   work->number = _p.asked;
   work->version = _p.version;
+  work->plain = _p.plain;
   work->width = _p.width;
   work->height = _p.height;
   work->context = _p.seen;
@@ -130,8 +142,10 @@ static void _draw(cairo_t *cr,
     return;
   }
   const dt_view_context_t context = dt_view_get_context_hash();
-  if(context != _p.seen || width != _p.width || height != _p.height)
+  const uint64_t history = _p.plain ? dt_app_history_hash() : 0;
+  if(context != _p.seen || width != _p.width || height != _p.height || history != _p.history)
   {
+    _p.history = history;
     _p.seen = context;
     _p.width = width;
     _p.height = height;
@@ -225,15 +239,17 @@ gboolean dt_app_versions_compare_end(void)
   return TRUE;
 }
 
-void dt_app_versions_compare(const dt_imgid_t version,
-                             const char *name)
+static void _compare(const dt_imgid_t version,
+                     const gboolean plain,
+                     const char *name)
 {
-  const gboolean again = version == _p.version;
+  const gboolean again = version == _p.version && plain == _p.plain;
   dt_app_versions_compare_end();
   if(again || !dt_app_in_darkroom()) return;
   // two lines on one photo would not say what is compared
   if(dt_app_comparing()) dt_app_command_run("avant-apres");
   _p.version = version;
+  _p.plain = plain;
   g_free(_p.name);
   _p.name = g_strdup(name);
   _p.split = 0.5;
@@ -243,9 +259,25 @@ void dt_app_versions_compare(const dt_imgid_t version,
   dt_app_refresh();
 }
 
+void dt_app_versions_compare(const dt_imgid_t version,
+                             const char *name)
+{
+  _compare(version, FALSE, name);
+}
+
+void dt_app_compare_without_retouch(void)
+{
+  _compare(darktable.develop->image_storage.id, TRUE, "Sans la retouche");
+}
+
+gboolean dt_app_compares_without_retouch(void)
+{
+  return dt_is_valid_imgid(_p.version) && _p.plain;
+}
+
 dt_imgid_t dt_app_versions_compared(void)
 {
-  return _p.version;
+  return _p.plain ? NO_IMGID : _p.version;
 }
 
 gboolean dt_app_versions_compare_ready(void)

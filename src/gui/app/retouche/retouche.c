@@ -17,9 +17,11 @@
 */
 
 #include "gui/app/retouche/retouche.h"
+#include "common/undo.h"
 #include "control/control.h"
 #include "develop/develop.h"
 #include "develop/pixelpipe_hb.h"
+#include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
@@ -59,6 +61,9 @@ static struct
   // the panel
   GtkWidget *tiles, *size, *soft, *opacity, *reveal, *threshold;
   GtkWidget *place, *help, *row, *off, *doubt, *reset, *elsewhere, *elsewhere_text;
+  guint reset_message; // what "Tout réinitialiser" says, 0 without it
+  uint64_t reset_hash; // the history it left
+  int reset_steps; // the steps that could be undone then
   GSList *sections;
 
   dt_app_correction_tool_t tool;
@@ -133,7 +138,7 @@ static void _show_panel(void)
     : g_strdup_printf("%d correction%s", count, count > 1 ? "s" : "");
   gtk_label_set_text(GTK_LABEL(_r.help), text);
   g_free(text);
-  gtk_widget_set_visible(_r.reset, count > 0);
+  gtk_widget_set_sensitive(_r.reset, count > 0);
 
   const int elsewhere = dt_app_corrections_elsewhere();
   gtk_widget_set_visible(_r.elsewhere, elsewhere > 0);
@@ -370,12 +375,54 @@ static void _remove_clicked(gpointer data)
   _remove();
 }
 
+static void _count_step(gpointer data,
+                        const dt_undo_type_t type,
+                        const dt_undo_data_t item)
+{
+  (*(int *)data)++;
+}
+
+static int _undo_steps(void)
+{
+  int count = 0;
+  dt_undo_iterate(darktable.undo, DT_UNDO_ALL, &count, _count_step);
+  return count;
+}
+
+static void _reset_undone(gpointer data)
+{
+  _r.reset_message = 0;
+  // a rating or a flag is a step too, and the history does not show it
+  if(_undo_steps() == _r.reset_steps)
+    dt_app_undo();
+  else
+    dt_app_toast("Autre chose a changé depuis : annule pas à pas");
+}
+
+// "Annuler" takes the last step back: once there is another one, or another
+// photo, it would not be that one
+static void _check_reset(void)
+{
+  if(!_r.reset_message || dt_app_history_hash() == _r.reset_hash) return;
+  dt_app_message_end(_r.reset_message);
+  _r.reset_message = 0;
+}
+
 static void _reset_clicked(gpointer data)
 {
   _finish();
+  const int count = dt_app_corrections_count(NULL);
+  if(!count) return;
   _r.chosen = NO_MASKID;
   dt_app_corrections_remove_all(FALSE);
   _reload();
+  dt_app_message_end(_r.reset_message);
+  gchar *text = count > 1 ? g_strdup_printf("%d corrections supprimées", count)
+                          : g_strdup("Correction supprimée");
+  _r.reset_hash = dt_app_history_hash();
+  _r.reset_steps = _undo_steps();
+  _r.reset_message = dt_app_message(text, FALSE, "Annuler", _reset_undone, NULL);
+  g_free(text);
 }
 
 static void _elsewhere_clicked(gpointer data)
@@ -461,14 +508,17 @@ static GtkWidget *_build(void)
   GtkWidget *pad = dt_app_pad_new();
   dt_gui_add_class(pad, "app-retouche");
   dt_gui_box_add(pad, _r.tiles, _r.size, _r.soft, _r.opacity, _r.reveal, _r.threshold, _r.place,
-                 _r.reset, _r.elsewhere);
+                 _r.elsewhere);
   GtkWidget *panel = dt_gui_vbox(pad);
   for(const GSList *l = _r.sections; l; l = g_slist_next(l))
     dt_gui_box_add(panel, ((GtkWidget *(*)(void))l->data)());
+  GtkWidget *bottom = dt_app_pad_new();
+  dt_gui_box_add(bottom, _r.reset);
+  dt_gui_box_add(panel, bottom);
   gtk_widget_show_all(panel);
 
   // shown by _show_panel() and _set_reveal() only
-  GtkWidget *alone[] = { _r.threshold, _r.size, _r.soft, _r.reset, _r.elsewhere };
+  GtkWidget *alone[] = { _r.threshold, _r.size, _r.soft, _r.elsewhere };
   for(int i = 0; i < G_N_ELEMENTS(alone); i++) gtk_widget_set_no_show_all(alone[i], TRUE);
   gtk_widget_set_visible(_r.threshold, FALSE);
   _show_panel();
@@ -1406,10 +1456,12 @@ static void _photo_changed(const dt_imgid_t imgid)
     if(dt_app_tool_is_open("retouche") && gtk_widget_get_visible(_r.threshold)) _set_reveal(TRUE);
   }
   _reload();
+  _check_reset();
 }
 
 static void _history_changed(void)
 {
+  _check_reset();
   if(!_r.live) _reload();
 }
 
@@ -1551,20 +1603,20 @@ void dt_app_retouche_register(void)
 {
   static const dt_app_key_t keys[] =
   {
-    { "retouche/balayer", "space", "Balayer la photo zoomée", "retouche", _sweep },
-    { "retouche/autre-source", "slash", "Autre source", "retouche", _other_source },
-    { "retouche/supprimer", "BackSpace", "Supprimer la correction", "retouche", _remove },
+    { "retouche/balayer", "space", "Balayer la photo zoomée", "Retouche", _sweep },
+    { "retouche/autre-source", "slash", "Autre source", "Retouche", _other_source },
+    { "retouche/supprimer", "BackSpace", "Supprimer la correction", "Retouche", _remove },
     { "retouche/supprimer-2", "Delete", NULL, NULL, _remove },
-    { "retouche/sans", "v", "Voir sans cette correction", "retouche", _leave_out, _put_back },
-    { "retouche/original", "o", "Voir l’original", "retouche", _original, _original_end },
-    { "retouche/taches", "a", "Visualiser les taches", "retouche", _reveal },
+    { "retouche/sans", "v", "Voir sans cette correction", "Retouche", _leave_out, _put_back },
+    { "retouche/original", "o", "Voir l’original", "Retouche", _original, _original_end },
+    { "retouche/taches", "a", "Visualiser les taches", "Retouche", _reveal },
     // listed by the frame, that has it for the other tools
     { "retouche/reperes", "h", NULL, NULL, _hide_marks },
-    { "retouche/taille", "", "Taille", "retouche", .shown = "[ ]" },
-    { "retouche/taille-2", "", "Taille", "retouche", .shown = "Option + molette" },
-    { "retouche/douceur", "", "Douceur du bord", "retouche", .shown = "Maj + [ ]" },
-    { "retouche/douceur-2", "", "Douceur du bord", "retouche", .shown = "Maj + molette" },
-    { "retouche/supprimer-3", "", "Supprimer une ou plusieurs corrections", "retouche",
+    { "retouche/taille", "", "Taille", "Retouche", .shown = "[ ]" },
+    { "retouche/taille-2", "", "Taille", "Retouche", .shown = "Option + molette" },
+    { "retouche/douceur", "", "Douceur du bord", "Retouche", .shown = "Maj + [ ]" },
+    { "retouche/douceur-2", "", "Douceur du bord", "Retouche", .shown = "Maj + molette" },
+    { "retouche/supprimer-3", "", "Supprimer une ou plusieurs corrections", "Retouche",
       .shown = "Option + clic ou glisser" },
     { NULL }
   };

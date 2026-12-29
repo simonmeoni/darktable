@@ -1324,6 +1324,7 @@ gboolean try_enter(dt_view_t *self)
   // we want to wait for terminated backthumbs crawler for pipeline memory
   dt_stop_backthumbs_crawler(TRUE);
 
+  dt_app_photo_retry(imgid);
   // this loads the image from db if needed:
   const dt_image_t *img = dt_image_cache_get(imgid, 'r');
   // get image and check if it has been deleted from disk first!
@@ -1493,6 +1494,7 @@ static void _dev_change_image(dt_develop_t *dev,
 
   // commit image ops to db
   dt_dev_write_history(dev);
+  dt_app_shell_photo_asked();
   dt_dtdata_sweep(dev->image_storage.id);
 
   dev->requested_id = imgid;
@@ -1526,6 +1528,13 @@ static gboolean _dev_load_requested_image(gpointer user_data)
     return G_SOURCE_REMOVE;
   }
 
+  if(dt_app_shell_photo_waits(imgid))
+  {
+    // an idle that comes back at once takes a whole core
+    g_usleep(2000);
+    return G_SOURCE_CONTINUE;
+  }
+
   // make sure we can destroy and re-setup the pixel pipes.
   // we acquire the pipe locks, which will block the processing threads
   // in darkroom mode before they touch the pipes (init buffers etc).
@@ -1549,6 +1558,7 @@ static gboolean _dev_load_requested_image(gpointer user_data)
   }
 
   _load_id = 0;
+  dt_app_shell_photo_leaves();
   const dt_imgid_t old_imgid = dev->image_storage.id;
 
   dt_overlay_add_from_history(old_imgid);
@@ -3993,6 +4003,8 @@ void enter(dt_view_t *self)
 
   // take a copy of the image struct for convenience.
 
+  // the job that writes it asks nothing of this thread before its end
+  while(dt_app_shell_photo_waits(dev->image_storage.id)) g_usleep(2000);
   dt_dev_load_image(darktable.develop, dev->image_storage.id);
 
   // seed the rowid tracker with the initial image's position so that, if the

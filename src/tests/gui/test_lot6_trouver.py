@@ -78,9 +78,27 @@ def test_sky_without_model(app, check):
 
 def test_no_model_in_this_app(app, check):
     before = _state(app)["masks"]
+    app.move(700, 20)
+    app.send("sleep 0.6")
+    x, y, width, height = app.where("app-masques-outils")
+    light = []
+    for tile in (SKY_TILE, SUBJECT_TILE, 2, 3, 4):
+        pixels = app.pixels("tuiles", x + width * (tile % 3) // 3 + 4, y + height * (tile // 3) // 3 + 4,
+                            width // 3 - 12, height // 3 - 12)
+        light.append(max(map(sum, pixels)))
+    check("sky and brush are lit", min(light[0], light[4]) > 450, light)
+    check("subject, background and object are not", max(light[1:4]) < 350, light)
     _tile(app, SUBJECT_TILE)
     app.send("sleep 0.3")
-    check("it says so", app.where("app-masques-modele-texte") is not None)
+    check("a click does nothing", not _state(app)["model_asked"])
+    app.move(x + width // 6 + 3, y + height // 6)
+    app.send("sleep 1.5")
+    app.screenshot("sans-modele-bulle")
+    check.equal("the bubble says why", app.send("tooltip app-masques-sujet"),
+                "Cette version de l’app a été faite sans Sujet, Fond et Objet")
+    app.key("s")
+    app.send("sleep 0.3")
+    check("the key says so too", app.where("app-masques-modele-texte") is not None)
     check("nothing to download", not app.where("app-masques-modele-telecharger"))
     app.capture("sans-modele")
     check.equal("no mask, no guess", _state(app)["masks"], before)

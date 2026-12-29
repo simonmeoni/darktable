@@ -23,6 +23,9 @@ G_BEGIN_DECLS
 
 /* what the other tools may ask to the masks. Their own files are private. */
 
+/** all the instances of the masks have a name that starts so */
+#define DT_APP_MASK_PREFIX "Masque · "
+
 /** an instance of a module that belongs to a mask of the app, whatever its name
  *  is now. The settings of the whole photo must leave it alone. GUI thread,
  *  photo view. */

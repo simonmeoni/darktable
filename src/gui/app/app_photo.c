@@ -16,6 +16,7 @@
     along with darktable.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "gui/app/app_format.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
 #include "gui/app/export/export_job.h"
@@ -25,6 +26,7 @@
 #include "common/database.h"
 #include "common/debug.h"
 #include "common/image_cache.h"
+#include "common/mipmap_cache.h"
 #include "common/ratings.h"
 #include "common/selection.h"
 #include "common/undo.h"
@@ -51,6 +53,48 @@ static struct
   struct { char *name, *text; int property; } filters[MAX_FILTERS];
   int n_filters;
 } _p = { .opened = NO_IMGID };
+
+/* ---- a photo that came back ---- */
+
+// the grid has a sign in place of the picture: darktable draws it that small
+static gboolean _is_a_sign(const dt_imgid_t imgid)
+{
+  gboolean found = FALSE;
+  for(dt_mipmap_size_t k = DT_MIPMAP_0; k <= DT_MIPMAP_LDR_MAX && !found; k++)
+  {
+    dt_mipmap_buffer_t buf;
+    dt_mipmap_cache_get(&buf, imgid, k, DT_MIPMAP_TESTLOCK, 'r');
+    found = buf.buf && buf.width <= 30 && buf.height <= 30;
+    dt_mipmap_cache_release(&buf);
+  }
+  return found;
+}
+
+void dt_app_photo_retry(const dt_imgid_t imgid)
+{
+  char path[PATH_MAX] = { 0 };
+  dt_image_full_path(imgid, path, sizeof(path), NULL);
+  if(!g_file_test(path, G_FILE_TEST_IS_REGULAR)) return;
+  const dt_image_t *image = dt_image_cache_get(imgid, 'r');
+  if(!image) return;
+  const gboolean failed = image->load_status != DT_IMAGEIO_OK;
+  dt_image_cache_read_release(image);
+  if(failed)
+  {
+    dt_mipmap_cache_evict_at_size(imgid, DT_MIPMAP_F);
+    dt_mipmap_cache_evict_at_size(imgid, DT_MIPMAP_FULL);
+    dt_mipmap_buffer_t buf;
+    // this writes whether it could be read
+    dt_mipmap_cache_get(&buf, imgid, DT_MIPMAP_FULL, DT_MIPMAP_BLOCKING, 'r');
+    const gboolean read = buf.buf && buf.width > 0;
+    dt_mipmap_cache_release(&buf);
+    if(!read) return;
+  }
+  else if(!_is_a_sign(imgid))
+    return;
+  dt_mipmap_cache_remove(imgid);
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_MIPMAP_UPDATED, imgid);
+}
 
 /* ---- which photo ---- */
 
@@ -221,6 +265,19 @@ void dt_app_step_photo(const int step)
   }
   dt_selection_select_single(darktable.selection, next);
   dt_thumbtable_ensure_imgid_visibility(dt_ui_thumbtable(darktable.gui->ui), next);
+}
+
+gboolean dt_app_grid_move(const int move)
+{
+  if(dt_app_view() != DT_APP_GRID) return FALSE;
+  dt_thumbtable_t *table = dt_ui_thumbtable(darktable.gui->ui);
+  const dt_imgid_t under = dt_control_get_mouse_over_id();
+  // from the photo chosen, whatever way it was
+  table->key_pos = dt_app_photo();
+  dt_thumbtable_key_move(table, move, FALSE);
+  // a click takes the photo under the pointer, that did not move
+  dt_control_set_mouse_over_id(under);
+  return TRUE;
 }
 
 // where the pointer is in the view, FALSE when it is not over the photo
@@ -404,16 +461,22 @@ static void _redo(void)
 
 // an undo lets GTK handle what waits: a second click then comes inside the
 // first undo, and must be done after it
+static gboolean _undoing = FALSE;
+
 static void _one_by_one(void (*step)(void))
 {
   static GQueue steps = G_QUEUE_INIT;
-  static gboolean busy = FALSE;
   g_queue_push_tail(&steps, step);
-  if(busy) return;
-  busy = TRUE;
+  if(_undoing) return;
+  _undoing = TRUE;
   void (*next)(void);
   while((next = g_queue_pop_head(&steps))) next();
-  busy = FALSE;
+  _undoing = FALSE;
+}
+
+gboolean dt_app_undoing(void)
+{
+  return _undoing;
 }
 
 void dt_app_undo(void)
@@ -474,6 +537,29 @@ gboolean dt_app_shape_cancel(void)
 }
 
 /* ---- order, filters, size of the grid ---- */
+
+static int _collate(void *data,
+                    const int length_a,
+                    const void *a,
+                    const int length_b,
+                    const void *b)
+{
+  return dt_app_compare_names(a, length_a, b, length_b);
+}
+
+const char *dt_app_name_order(void)
+{
+  if(!dt_app_shell_active()) return "";
+  // of this connection only: nothing of it goes in the library
+  static sqlite3 *known = NULL;
+  sqlite3 *db = dt_database_get(darktable.db);
+  if(known != db)
+  {
+    if(sqlite3_create_collation(db, "app_names", SQLITE_UTF8, NULL, _collate) != SQLITE_OK) return "";
+    known = db;
+  }
+  return " COLLATE app_names";
+}
 
 void dt_app_sort_set(const dt_app_sort_t sort)
 {
@@ -569,8 +655,11 @@ static gboolean _apply_thumb_size(gpointer data)
   if(width > 1 && per_row != dt_view_lighttable_get_zoom(darktable.view_manager))
     dt_view_lighttable_set_zoom(darktable.view_manager, per_row);
   // set_zoom() forgets the old value before it tells the table, that then sees
-  // no change (libs/tools/lighttable.c, _lib_lighttable_set_zoom)
-  if(width > 1 && table->thumbs_per_row != per_row)
+  // no change (libs/tools/lighttable.c, _lib_lighttable_set_zoom).
+  // it divides by its width over the columns (thumbtable.c:1047), and has no
+  // width yet when the app quits just after the grid came: it then takes the
+  // zoom with its first allocation
+  if(table->view_width >= per_row && table->thumbs_per_row != per_row)
     dt_thumbtable_zoom_changed(table, table->thumbs_per_row, per_row);
   return G_SOURCE_REMOVE;
 }

@@ -90,7 +90,8 @@
 @define-color scroll_bar_active #7a7a7a;
 @define-color scroll_bar_bg transparent;
 
-window
+window,
+tooltip
 {
   font-size: 13px;
 }
@@ -372,6 +373,17 @@ window
   padding: 2px 18px 12px 18px;
 }
 
+#app .app-negatif > .app-row,
+#app .app-negatif > .app-segmented
+{
+  margin: 4px 0;
+}
+
+#app .app-negatif > .app-muted
+{
+  margin-bottom: 6px;
+}
+
 #app .app-eye
 {
   min-width: 28px;
@@ -557,6 +569,24 @@ popover.app-menu .app-menu-line
   padding: 2px 7px;
 }
 
+#app button.app-key
+{
+  min-height: 0;
+  min-width: 0;
+}
+
+#app button.app-key:hover,
+#app .app-key-waits
+{
+  background-color: #dbdbdb;
+}
+
+#app button.app-key:hover label,
+#app .app-key-waits label
+{
+  color: #151515;
+}
+
 /* ---- messages ---- */
 
 #app .app-message
@@ -662,9 +692,11 @@ popover.app-menu .app-menu-line
   opacity: 0;
 }
 
-#thumb-main.dt_thumbnail_rating_6 #thumb-image
+#thumb-main.dt_thumbnail_rating_6 #thumb-image,
+#thumb-main.dt_thumbnail_rating_6:hover #thumb-image
 {
-  opacity: 0.35;
+  /* darktable draws the photo with this transparency */
+  color: rgba(0,0,0,0.42);
 }
 
 /* ---- a darktable module borrowed by a tool ---- */

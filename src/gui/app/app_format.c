@@ -114,6 +114,42 @@ double dt_app_snap_value(const double value,
     : value <= min || snapped < min ? min : snapped;
 }
 
+int dt_app_compare_names(const char *a,
+                         const int length_a,
+                         const char *b,
+                         const int length_b)
+{
+  int i = 0, j = 0;
+  while(i < length_a && j < length_b)
+  {
+    if(g_ascii_isdigit(a[i]) && g_ascii_isdigit(b[j]))
+    {
+      while(i < length_a && a[i] == '0') i++;
+      while(j < length_b && b[j] == '0') j++;
+      int digits_a = 0, digits_b = 0;
+      while(i + digits_a < length_a && g_ascii_isdigit(a[i + digits_a])) digits_a++;
+      while(j + digits_b < length_b && g_ascii_isdigit(b[j + digits_b])) digits_b++;
+      // the longer one is the bigger one, whatever it is made of
+      if(digits_a != digits_b) return digits_a - digits_b;
+      const int digits = memcmp(a + i, b + j, digits_a);
+      if(digits) return digits;
+      i += digits_a;
+      j += digits_b;
+    }
+    else if(a[i] != b[j])
+      return (guchar)a[i] - (guchar)b[j];
+    else
+    {
+      i++;
+      j++;
+    }
+  }
+  if(i < length_a || j < length_b) return (i < length_a) - (j < length_b);
+  // 007 and 7: two names all the same
+  const int same = memcmp(a, b, MIN(length_a, length_b));
+  return same ? same : length_a - length_b;
+}
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent

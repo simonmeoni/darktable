@@ -392,6 +392,13 @@ int dt_app_choice_get(GtkWidget *choice)
   return c->active;
 }
 
+GtkWidget *dt_app_choice_button(GtkWidget *choice,
+                                const int index)
+{
+  const _choice_t *c = g_object_get_data(G_OBJECT(choice), "app-choice");
+  return c->buttons[index];
+}
+
 typedef struct _toggle_t
 {
   dt_app_choice_t chosen;

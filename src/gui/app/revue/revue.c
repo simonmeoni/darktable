@@ -23,6 +23,7 @@
 #include "gui/app/app_commands.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/reglages/negatif_modules.h"
 #include "gui/app/retouche/retouche.h"
 #include "gui/app/revue/revue_batch.h"
 #include "gui/app/revue/revue_peau.h"
@@ -52,6 +53,7 @@ static struct
   dt_imgid_t imgid;
   dt_app_search_kind_t kind;
   dt_app_proposals_t *proposals;
+  GHashTable *others; // imgid -> proposals: of the photos seen since the start
   dt_app_picture_t *picture;
   dt_app_work_t *work;
   gboolean searching;
@@ -64,6 +66,7 @@ static struct
   dt_hash_t corrections;
   guint soon;
   gboolean hidden;
+  gboolean turned; // as in the proposals, when the search began
 
   // the review: where each one is, and what was done
   gboolean reviewing;
@@ -136,6 +139,25 @@ static void _forget(void)
   g_array_set_size(_v.waiting, 0);
 }
 
+// the photo goes, what was found and refused on it stays. Not its picture: that
+// one is large, and is read again when a correction needs it
+static void _put_aside(void)
+{
+  if(_v.reviewing) _review_end(FALSE);
+  if(_v.proposals && dt_is_valid_imgid(_v.imgid))
+    g_hash_table_insert(_v.others, GINT_TO_POINTER(_v.imgid), g_steal_pointer(&_v.proposals));
+  _forget();
+}
+
+static void _take_back(void)
+{
+  _v.proposals = g_hash_table_lookup(_v.others, GINT_TO_POINTER(_v.imgid));
+  if(!_v.proposals) return;
+  g_hash_table_steal(_v.others, GINT_TO_POINTER(_v.imgid));
+  _v.kind = _v.proposals->kind;
+  _v.picture = dt_app_picture_empty(_v.kind);
+}
+
 /* ---- the search ---- */
 
 static void _search(gpointer data);
@@ -161,6 +183,7 @@ static void _searched(dt_app_work_t *w)
     const dt_image_t *image = &darktable.develop->image_storage;
     _v.proposals = dt_app_proposals_new(w->found, w->order.kind, dt_app_picture_is_negative(w->picture),
                                         image->width, image->height);
+    _v.proposals->turned = _v.turned;
     _v.picture = w->picture;
     w->found = NULL;
     w->picture = NULL;
@@ -176,6 +199,7 @@ static void _search(gpointer data)
   if(_v.work || !dt_is_valid_imgid(_v.imgid) || dt_app_photo() != _v.imgid) return;
   _forget();
   _v.searching = TRUE;
+  _v.turned = dt_app_negative_is_on(darktable.develop);
   _v.work = dt_app_work_search(_v.imgid, _v.kind, _searched);
   _update(FALSE);
 }
@@ -631,6 +655,8 @@ static float _ring(const dt_app_defect_t *d,
   return MAX(5.0f, d->cover * scale + 3.0f);
 }
 
+// a click in the frame, as _draw() makes it, is for it. Where frames lie over
+// each other, for the line that is nearest
 static int _under(const dt_app_pointer_t *p)
 {
   if(!p || !_v.proposals || _v.hidden || !_v.proposals->shown) return -1;
@@ -644,8 +670,13 @@ static int _under(const dt_app_pointer_t *p)
   {
     const dt_app_defect_t *d = _v.proposals->list[index[i]].defect;
     const float reach = MAX(NEAR, _ring(d, scale));
+    float x0 = q[0], y0 = q[1], x1 = x0, y1 = y0, far = FLT_MAX;
     for(int k = 0; k < d->count; k++, q += 2)
     {
+      x0 = MIN(x0, q[0]);
+      x1 = MAX(x1, q[0]);
+      y0 = MIN(y0, q[1]);
+      y1 = MAX(y1, q[1]);
       float x = q[0] - p->x, y = q[1] - p->y;
       if(k)
       {
@@ -655,12 +686,13 @@ static int _under(const dt_app_pointer_t *p)
         x += t * dx;
         y += t * dy;
       }
-      const float far = hypotf(x, y);
-      if(far <= reach && far < nearest)
-      {
-        nearest = far;
-        best = index[i];
-      }
+      far = MIN(far, hypotf(x, y));
+    }
+    const float out = hypotf(p->x - CLAMP(p->x, x0, x1), p->y - CLAMP(p->y, y0, y1));
+    if(out <= reach && far < nearest)
+    {
+      nearest = far;
+      best = index[i];
     }
   }
   g_free(at);
@@ -861,7 +893,15 @@ static gboolean _look_again(gpointer data)
   if(_v.section && _v.proposals)
   {
     const dt_hash_t now = _corrections_hash();
-    if(now != _v.corrections)
+    const gboolean turned =
+      dt_app_proposals_turn(_v.proposals, dt_app_negative_is_on(darktable.develop));
+    if(turned && _v.picture && !_v.patches)
+    {
+      // it knows the colors of the other side: it is read again when needed
+      dt_app_picture_free(_v.picture);
+      _v.picture = dt_app_picture_empty(_v.kind);
+    }
+    if(now != _v.corrections || turned)
     {
       _v.corrections = now;
       _update(TRUE);
@@ -907,9 +947,10 @@ static void _photo_changed(gpointer instance,
     if(_v.work) dt_app_work_leave(_v.work);
     _v.work = NULL;
     _v.searching = FALSE;
-    _forget();
+    _put_aside();
     _v.imgid = imgid;
     _v.kind = dt_is_valid_imgid(imgid) ? dt_app_search_kind_for(imgid) : DT_APP_SEARCH_SCAN;
+    _take_back();
     if(_v.section) dt_app_choice_set(_v.kinds, _v.kind);
   }
   _soon();
@@ -1106,16 +1147,17 @@ void dt_app_revue_register(void)
 {
   static const dt_app_key_t keys[] =
   {
-    { "retouche/revue-suivante", "n", "Revoir les défauts trouvés, le suivant", "revue", _review_next },
-    { "retouche/revue-avant", "<Shift>n", "Le défaut d’avant", "revue", _review_before },
-    { "retouche/revue-corriger", "Return", "Corriger ce défaut", "revue", _review_accept },
-    { "retouche/revue-refuser", "BackSpace", "Refuser ce défaut", "revue", _review_refuse },
+    { "retouche/revue-suivante", "n", "Revoir les défauts trouvés, le suivant", "Revue des défauts", _review_next },
+    { "retouche/revue-avant", "<Shift>n", "Le défaut d’avant", "Revue des défauts", _review_before },
+    { "retouche/revue-corriger", "Return", "Corriger ce défaut", "Revue des défauts", _review_accept },
+    { "retouche/revue-refuser", "BackSpace", "Refuser ce défaut", "Revue des défauts", _review_refuse },
     { NULL }
   };
   dt_app_pairs_register();
   dt_app_series_register();
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_VIEWMANAGER_VIEW_CHANGED, _started, NULL);
   _v.waiting = g_array_new(FALSE, FALSE, sizeof(int));
+  _v.others = g_hash_table_new_full(NULL, NULL, NULL, (GDestroyNotify)dt_app_proposals_free);
   dt_app_retouche_add_section(_build);
   dt_app_command_register(keys, "retouche");
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_ACTIVE_IMAGES_CHANGE, _photo_leaves, NULL);

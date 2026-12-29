@@ -987,8 +987,8 @@ static void _homography(float *homograph,
   // no negative coordinates occur in output vector
   float umin = FLT_MAX, vmin = FLT_MAX;
   // visit all four corners
-  for(int y = 0; y < height; y += height - 1)
-    for(int x = 0; x < width; x += width - 1)
+  for(int y = 0; y < height; y += MAX(1, height - 1))
+    for(int x = 0; x < width; x += MAX(1, width - 1))
     {
       float pi[3], po[3];
       pi[0] = x;
@@ -1216,9 +1216,9 @@ void modify_roi_out(dt_iop_module_t *self,
   float xm = FLT_MAX, xM = -FLT_MAX, ym = FLT_MAX, yM = -FLT_MAX;
 
   // go through all four vertices of input roi and convert coordinates to output
-  for(int y = 0; y < roi_in->height; y += roi_in->height - 1)
+  for(int y = 0; y < roi_in->height; y += MAX(1, roi_in->height - 1))
   {
-    for(int x = 0; x < roi_in->width; x += roi_in->width - 1)
+    for(int x = 0; x < roi_in->width; x += MAX(1, roi_in->width - 1))
     {
       float DT_ALIGNED_PIXEL pin[3], DT_ALIGNED_PIXEL pout[3];
 
@@ -1296,9 +1296,9 @@ void modify_roi_in(dt_iop_module_t *self,
   float xm = FLT_MAX, xM = -FLT_MAX, ym = FLT_MAX, yM = -FLT_MAX;
 
   // go through all four vertices of output roi and convert coordinates to input
-  for(int y = 0; y < roi_out->height; y += roi_out->height - 1)
+  for(int y = 0; y < roi_out->height; y += MAX(1, roi_out->height - 1))
   {
-    for(int x = 0; x < roi_out->width; x += roi_out->width - 1)
+    for(int x = 0; x < roi_out->width; x += MAX(1, roi_out->width - 1))
     {
       float DT_ALIGNED_PIXEL pin[3], DT_ALIGNED_PIXEL pout[3];
 

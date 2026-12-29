@@ -466,6 +466,11 @@ static void _stop(gpointer data)
   if(g_list_find(_runs, data)) g_atomic_int_set(&((_run_t *)data)->stop, 1);
 }
 
+void dt_app_print_stop_all(void)
+{
+  for(const GList *l = _runs; l; l = g_list_next(l)) _stop(l->data);
+}
+
 void dt_app_print_start(const dt_app_print_t *print)
 {
   if(dt_view_get_current() == DT_VIEW_DARKROOM) dt_dev_write_history(darktable.develop);

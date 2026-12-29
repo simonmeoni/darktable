@@ -119,7 +119,7 @@ static void _thumb_update_tooltip_text(dt_thumbnail_t *thumb)
 {
   // and the tooltip
   gchar *pattern = dt_conf_get_string("plugins/lighttable/thumbnail_tooltip_pattern");
-  if(!thumb->tooltip || strcmp(pattern, "") == 0)
+  if(!thumb->tooltip || strcmp(pattern, "") == 0 || dt_app_shell_active())
   {
     gtk_widget_set_has_tooltip(thumb->w_main, FALSE);
   }

@@ -74,6 +74,9 @@ void dt_app_print_start(const dt_app_print_t *print);
 /** those that wait too. GUI thread */
 gboolean dt_app_print_is_running(void);
 
+/** what the printer does not have yet never goes there. GUI thread */
+void dt_app_print_stop_all(void);
+
 /** for the tests */
 void dt_app_print_describe(GString *json);
 

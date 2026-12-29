@@ -25,7 +25,7 @@
 G_BEGIN_DECLS
 
 /* the panel "Réglages", in pieces: reglages_panel.c keeps the values shown,
-   reglages_curve.c draws the curves, reglages_picker.c is the white balance
+   negatif_panel.c is the first section, reglages_curve.c draws the curves, reglages_picker.c is the white balance
    picker, reglages_auto.c the button "Auto". */
 
 GtkWidget *dt_app_reglages_build(void);
@@ -52,6 +52,16 @@ void dt_app_reglages_add_action(GtkWidget *button);
 void dt_app_reglages_auto(gpointer data);
 /** it waits for the photo without them; its undo step must stay open */
 gboolean dt_app_reglages_auto_waits(void);
+
+/** the section "Négatif" */
+GtkWidget *dt_app_negative_new(void);
+/** the photo changed: it folds or unfolds */
+void dt_app_negative_photo_changed(void);
+/** the section follows the settings shown */
+void dt_app_negative_show(void);
+void dt_app_negative_pick_end(void);
+void dt_app_negative_describe(GString *json);
+void dt_app_negative_connect_probe(void);
 
 /** the drawing of the curves, with the choice of the channel above */
 GtkWidget *dt_app_curve_new(void);

@@ -53,6 +53,8 @@ GtkWidget *dt_app_bottom_bar_new(void);
 void dt_app_bars_update(void);
 /** before / after is on */
 gboolean dt_app_comparing(void);
+/** and it was asked to be without the retouch rather than with the original */
+gboolean dt_app_bars_compare_plain(void);
 
 /** app_header.c: histogram and capture data, above every photo tool */
 GtkWidget *dt_app_header_new(void);
@@ -69,6 +71,10 @@ gboolean dt_app_sheet_tab(const gboolean backwards);
 /** a click made while the sheet opens still reaches what is behind, that takes
  *  the focus: gives it back to the sheet. Nothing when none is open */
 void dt_app_sheet_keep_focus(void);
+
+/** app_backup.c: a copy of the library, the first time a version of the app opens
+ *  it. The window is not there yet */
+void dt_app_backup_library(void);
 
 /** app_photo.c */
 void dt_app_photo_init(void);
@@ -87,6 +93,8 @@ typedef enum dt_app_flag_t { DT_APP_FLAG_NONE = 0, DT_APP_FLAG_KEPT, DT_APP_FLAG
 void dt_app_flag(const dt_app_flag_t flag);
 dt_app_flag_t dt_app_flag_of(const dt_imgid_t imgid);
 void dt_app_undo(void);
+/** an undo or a redo is under way, and lets GTK handle what waits */
+gboolean dt_app_undoing(void);
 void dt_app_redo(void);
 gboolean dt_app_can_undo(void);
 gboolean dt_app_can_redo(void);

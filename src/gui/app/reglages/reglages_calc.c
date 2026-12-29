@@ -79,6 +79,7 @@ static const dt_app_part_info_t _parts[DT_APP_PARTS] =
   [DT_APP_PART_CURVE] = { DT_APP_GROUP_CURVE, "rgbcurve", "Courbe" },
   [DT_APP_PART_CURVES_RGB] = { DT_APP_GROUP_CURVE, "rgbcurve", "Courbes RVB" },
   [DT_APP_PART_WHITE_BALANCE] = { DT_APP_GROUP_COLOR, "temperature", NULL },
+  [DT_APP_PART_WARMTH] = { DT_APP_GROUP_COLOR, "channelmixerrgb", "Couleur" },
   [DT_APP_PART_COLOR] = { DT_APP_GROUP_COLOR, "colorbalancergb", "Couleur" },
   [DT_APP_PART_MIXER] = { DT_APP_GROUP_MIXER, "colorequal", "Mélangeur" },
   [DT_APP_PART_GRADING] = { DT_APP_GROUP_GRADING, "colorbalancergb", "Étalonnage" },
@@ -348,11 +349,18 @@ void dt_app_camera_init(dt_app_camera_t *camera,
   memcpy(camera->xyz_to_cam, raw ? xyz_to_cam : cones, sizeof(camera->xyz_to_cam));
   if(!raw) _invert(cones, camera->cam_to_xyz);
   camera->raw = raw;
+  camera->positive = FALSE;
   camera->tint_stops = raw ? TINT_STOPS : TINT_STOPS_NOT_RAW;
   for(int c = 0; c < 3; c++) camera->as_shot[c] = as_shot[c] / as_shot[1];
   _kelvin(camera, camera->as_shot, &camera->kelvin, &camera->tint);
   const dt_app_setting_info_t *info = &_info[DT_APP_SET_TEMPERATURE];
   camera->shown = CLAMP(round(camera->kelvin / info->step) * info->step, info->min, info->max);
+}
+
+void dt_app_camera_positive(dt_app_camera_t *camera)
+{
+  dt_app_camera_init(camera, NULL, (const double[3]){ 1.0, 1.0, 1.0 });
+  camera->positive = TRUE;
 }
 
 void dt_app_wb_multipliers(const dt_app_camera_t *camera,
@@ -388,6 +396,30 @@ gboolean dt_app_wb_from_gray(const double rgb[3],
     if(!(rgb[c] > 0.001)) return FALSE;
   for(int c = 0; c < 3; c++) multipliers[c] = CLAMP(rgb[1] / rgb[c], 0.0, 8.0);
   return TRUE;
+}
+
+// how much each cone of Bradford counts in the luminance of a D50 white
+static const double _cone_light[3] = { 0.4307, 0.5290, 0.0403 };
+
+gboolean dt_app_warmth_from_gray(const double XYZ[3],
+                                 double multipliers[3])
+{
+  static const double bradford[3][3] = { { 0.8951, 0.2664, -0.1614 },
+                                         { -0.7502, 1.7135, 0.0367 },
+                                         { 0.0389, -0.0685, 1.0296 } };
+  static const double white[3] = { 0.9642, 1.0, 0.8249 };
+  double cones[3];
+  for(int c = 0; c < 3; c++)
+  {
+    double seen = 0.0, usual = 0.0;
+    for(int k = 0; k < 3; k++)
+    {
+      seen += bradford[c][k] * XYZ[k];
+      usual += bradford[c][k] * white[k];
+    }
+    cones[c] = seen / usual;
+  }
+  return dt_app_wb_from_gray(cones, multipliers);
 }
 
 /* ---- the hues of the grading ---- */
@@ -498,7 +530,10 @@ static const char *const _grade_names[2][3] = { { "shadows_H", "midtones_H", "hi
 #define MODULE_LENS_SHAPE (2 | 4) // vignetting and distortion
 // of iop/temperature.c
 #define MODULE_WB_AS_SHOT 0
-#define MODULE_WB_USER 2
+// dt_adaptation_t and dt_illuminant_t of common/
+#define MODULE_LINEAR_BRADFORD 0
+#define MODULE_ILLUMINANT_PIPE 0
+static const char *const _cone_names[3] = { "red", "green", "blue" };
 
 static double _two_sides(const double v,
                          const double left,
@@ -616,7 +651,23 @@ int dt_app_part_encode(const dt_app_part_t part,
       _real(&w, "green", m[1]);
       _real(&w, "blue", m[2]);
       _whole(&w, "preset", dt_app_part_is_neutral(part, s, camera) ? MODULE_WB_AS_SHOT
-                                                                  : MODULE_WB_USER);
+                                                                  : DT_APP_WB_USER);
+      break;
+    }
+    case DT_APP_PART_WARMTH:
+    {
+      // each cone by its own number, and a gray stays as light as it was
+      double m[3] = { 1.0, 1.0, 1.0 }, light = 0.0;
+      if(camera->positive)
+        dt_app_wb_multipliers(camera, v[DT_APP_SET_TEMPERATURE], v[DT_APP_SET_TINT], m);
+      for(int c = 0; c < 3; c++) light += _cone_light[c] * m[c];
+      _whole(&w, "adaptation", MODULE_LINEAR_BRADFORD);
+      _whole(&w, "illuminant", MODULE_ILLUMINANT_PIPE);
+      _real(&w, "gamut", 0.0);
+      _whole(&w, "clip", FALSE);
+      for(int c = 0; c < 3; c++)
+        for(int k = 0; k < 3; k++)
+          _put(&w, _cone_names[c], k, FALSE, k == c ? m[c] / light : 0.0);
       break;
     }
     case DT_APP_PART_COLOR:
@@ -790,6 +841,8 @@ gboolean dt_app_part_decode(const dt_app_part_t part,
       break;
     case DT_APP_PART_WHITE_BALANCE:
     {
+      // it stays as the camera wants it, whatever is there
+      if(camera->positive) return TRUE;
       const double m[3] = { f[0].value, f[1].value, f[2].value };
       const gboolean as_shot = f[3].value == MODULE_WB_AS_SHOT;
       if(as_shot || !(m[1] > 0.0))
@@ -800,6 +853,21 @@ gboolean dt_app_part_decode(const dt_app_part_t part,
         return as_shot;
       }
       dt_app_wb_sliders(camera, m, &v[DT_APP_SET_TEMPERATURE], &v[DT_APP_SET_TINT]);
+      break;
+    }
+    case DT_APP_PART_WARMTH:
+    {
+      if(!camera->positive) return TRUE;
+      double m[3];
+      if(!(f[8].value > 0.0)) return FALSE;
+      for(int c = 0; c < 3; c++) m[c] = f[4 + 4 * c].value / f[8].value;
+      dt_app_wb_sliders(camera, m, &v[DT_APP_SET_TEMPERATURE], &v[DT_APP_SET_TINT]);
+      for(int i = DT_APP_SET_TEMPERATURE; i <= DT_APP_SET_TINT; i++)
+      {
+        const double near = round(v[i] / _info[i].step) * _info[i].step;
+        if(fabs(v[i] - near) < 0.05 * _info[i].step) v[i] = near;
+        v[i] = CLAMP(v[i], _info[i].min, _info[i].max);
+      }
       break;
     }
     case DT_APP_PART_COLOR:
@@ -901,6 +969,11 @@ gboolean dt_app_part_is_neutral(const dt_app_part_t part,
                                 const dt_app_settings_t *s,
                                 const dt_app_camera_t *camera)
 {
+  if(part == DT_APP_PART_WHITE_BALANCE && camera->positive) return TRUE;
+  if(part == DT_APP_PART_WARMTH)
+    return !camera->positive
+           || (fabs(s->v[DT_APP_SET_TEMPERATURE] - camera->shown) < 1e-6
+               && fabs(s->v[DT_APP_SET_TINT]) < 1e-6);
   if(part == DT_APP_PART_CURVE) return dt_app_curve_is_straight(&s->curve[DT_APP_CURVE_ALL]);
   if(part == DT_APP_PART_CURVES_RGB)
     return dt_app_curve_is_straight(&s->curve[DT_APP_CURVE_RED])

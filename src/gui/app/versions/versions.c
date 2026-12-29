@@ -21,18 +21,20 @@
 #include "control/control.h"
 #include "control/signal.h"
 #include "develop/develop.h"
+#include "gui/app/app_commands.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/reglages/reglages_panel.h"
 #include "gui/app/versions/versions_compare.h"
 #include "gui/app/versions/versions_copy.h"
+#include "gui/app/versions/versions_hand.h"
 #include "gui/app/versions/versions_paste.h"
 #include "gui/app/versions/versions_session.h"
 #include "gui/app/versions/versions_store.h"
 #include "views/view.h"
 
 #define SHOWN_STEPS 14
-#define NAME_LENGTH 40
+#define NAME_LENGTH 200
 #define THUMB_WIDTH 48
 #define THUMB_HEIGHT 32
 
@@ -215,6 +217,7 @@ static GtkWidget *_row(const dt_app_version_t *version,
   gtk_entry_set_max_length(GTK_ENTRY(entry), NAME_LENGTH);
   gtk_entry_set_width_chars(GTK_ENTRY(entry), 8);
   gtk_entry_set_text(GTK_ENTRY(entry), version->name);
+  gtk_widget_set_tooltip_text(entry, version->name);
   gtk_widget_set_hexpand(entry, TRUE);
   gtk_widget_set_valign(entry, GTK_ALIGN_CENTER);
   atk_object_set_name(gtk_widget_get_accessible(entry), "Nom de la version");
@@ -424,6 +427,8 @@ static void _follow_reglages(void)
     _s.paste = dt_app_icon_button_new(DT_APP_ICON_PASTE, "Coller les réglages (Cmd Maj V)",
                                       dt_app_paste_clicked, NULL);
     gtk_widget_set_name(_s.paste, "app-reglages-coller");
+    dt_app_command_tooltip(copy, "versions/copier");
+    dt_app_command_tooltip(_s.paste, "versions/coller");
     dt_app_reglages_add_action(copy);
     dt_app_reglages_add_action(_s.paste);
   }
@@ -492,13 +497,19 @@ static gboolean _paste_key(void)
   return TRUE;
 }
 
+static void _slowly(const char *argument,
+                    GString *answer)
+{
+  dt_app_hand_slowly(atoi(argument));
+}
+
 void dt_app_versions_register(void)
 {
   static const dt_app_key_t keys[] =
   {
-    { "versions/copier", "<Primary><Shift>c", "Copier / coller les réglages", "app", _copy_key,
+    { "versions/copier", "<Primary><Shift>c", "Copier / coller les réglages", "Partout", _copy_key,
       .everywhere = TRUE },
-    { "versions/coller", "<Primary><Shift>v", "Copier / coller les réglages", "app", _paste_key,
+    { "versions/coller", "<Primary><Shift>v", "Copier / coller les réglages", "Partout", _paste_key,
       .everywhere = TRUE },
     { NULL }
   };
@@ -521,6 +532,7 @@ void dt_app_versions_register(void)
   dt_app_versions_store_register(_update_later);
   dt_app_session_register(_update_later);
   dt_app_probe_connect("versions-state", _state);
+  dt_app_probe_connect("paste-slowly", _slowly);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_MIPMAP_UPDATED, _thumb_updated, NULL);
 }
 

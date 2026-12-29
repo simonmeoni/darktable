@@ -286,6 +286,9 @@ static gboolean _dev_pixelpipe_init_cached(dt_dev_pixelpipe_t *pipe,
   pipe->status = DT_DEV_PIXELPIPE_DIRTY;
   pipe->processed_width = pipe->backbuf_width = pipe->iwidth = pipe->final_width = 0;
   pipe->processed_height = pipe->backbuf_height = pipe->iheight = pipe->final_height = 0;
+  // the first nodes are made before the first input: equalizer.c, init_pipe(),
+  // never ends on a scale that is not a number
+  pipe->iscale = 1.0f;
   pipe->nodes = NULL;
   pipe->cache_obsolete_order = INT_MAX;
   pipe->backbuf = NULL;
