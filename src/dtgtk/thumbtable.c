@@ -1604,7 +1604,7 @@ static void _event_button_press_cb(GtkGestureSingle *gesture,
           return;
 
         case DT_THUMBTABLE_MODE_FILMSTRIP:
-          if(dt_view_get_current() == DT_VIEW_DARKROOM)
+          if(dt_view_get_current() == DT_VIEW_DARKROOM && !dt_app_shell_active())
           {
             if(table->sel_single_cb != 0)
             {
@@ -1791,7 +1791,17 @@ static void _event_button_release_cb(GtkGestureSingle *gesture,
     else
     {
       if(table->mode == DT_THUMBTABLE_MODE_FILMSTRIP
-         && cv == DT_VIEW_DARKROOM)
+         && cv == DT_VIEW_DARKROOM && dt_app_shell_active())
+      {
+        // the strip may have moved under the second click of two
+        if(n_press == 1)
+        {
+          dt_selection_select_single(darktable.selection, id);
+          dt_app_open_photo(id);
+        }
+      }
+      else if(table->mode == DT_THUMBTABLE_MODE_FILMSTRIP
+              && cv == DT_VIEW_DARKROOM)
       {
         // if there is more than one selected image then we have at least
         // one picture selected not counting the currently edited one.
