@@ -132,6 +132,13 @@ gboolean dt_app_negative_look_start(const dt_app_negative_look_t *look,
                                     gpointer data);
 gboolean dt_app_negative_looking(void);
 
+/** whether a photo looks like a negative, from the small image darktable has of it:
+ *  neither the library nor the history is read. done runs on the GUI thread */
+typedef void (*dt_app_negative_guessed_t)(const dt_imgid_t imgid,
+                                          const gboolean likely);
+void dt_app_negative_guess(const dt_imgid_t imgid,
+                           dt_app_negative_guessed_t done);
+
 G_END_DECLS
 
 

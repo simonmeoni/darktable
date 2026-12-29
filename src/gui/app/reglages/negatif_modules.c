@@ -18,6 +18,7 @@
 
 #include "gui/app/reglages/negatif_modules.h"
 
+#include "common/image_cache.h"
 #include "common/iop_profile.h"
 #include "common/mipmap_cache.h"
 #include "control/control.h"
@@ -739,6 +740,70 @@ gboolean dt_app_negative_look_start(const dt_app_negative_look_t *look,
   _asked = g_list_append(_asked, w);
   if(first) _next();
   return TRUE;
+}
+
+/* ---- is it a negative ---- */
+
+typedef struct _guess_t
+{
+  dt_imgid_t imgid;
+  gboolean linear, likely;
+  dt_app_negative_guessed_t done;
+} _guess_t;
+
+static gboolean _guessed(gpointer data)
+{
+  const _guess_t *g = data;
+  g->done(g->imgid, g->likely);
+  return G_SOURCE_REMOVE;
+}
+
+static int32_t _guess(dt_job_t *job)
+{
+  const _guess_t *asked = dt_control_job_get_params(job);
+  _guess_t *g = g_new(_guess_t, 1);
+  *g = *asked;
+  dt_mipmap_buffer_t small;
+  dt_mipmap_cache_get(&small, g->imgid, DT_MIPMAP_F, DT_MIPMAP_BLOCKING, 'r');
+  const size_t values = small.buf ? (size_t)4 * small.width * small.height : 0;
+  float *rgba = values ? dt_alloc_align_float(values) : NULL;
+  if(rgba)
+  {
+    // the profile of the file is not worth its reading here: nearly all of them
+    // are close to sRGB in their tones
+    const float *in = (const float *)small.buf;
+    for(size_t k = 0; k < values; k++)
+      rgba[k] = g->linear ? in[k]
+                : in[k] <= 0.04045f ? in[k] / 12.92f
+                                    : powf((in[k] + 0.055f) / 1.055f, 2.4f);
+    const dt_app_negative_ask_t ask = { .film = -1 };
+    dt_app_negative_film_t film;
+    const dt_app_negative_doubt_t doubt =
+      dt_app_negative_analyse(rgba, small.width, small.height, &ask, &film);
+    g->likely = dt_app_negative_is_likely(doubt, &film);
+    dt_free_align(rgba);
+  }
+  dt_mipmap_cache_release(&small);
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _guessed, g, g_free);
+  return 0;
+}
+
+void dt_app_negative_guess(const dt_imgid_t imgid,
+                           dt_app_negative_guessed_t done)
+{
+  const dt_image_t *image = dt_image_cache_get(imgid, 'r');
+  const gboolean raw = !image || (image->flags & DT_IMAGE_RAW);
+  const gboolean linear = image && dt_image_is_hdr(image);
+  dt_image_cache_read_release(image);
+  // the small image of a raw has no colors yet
+  if(raw) return;
+  _guess_t *g = g_new0(_guess_t, 1);
+  g->imgid = imgid;
+  g->linear = linear;
+  g->done = done;
+  dt_job_t *job = dt_control_job_create(_guess, "app is it a negative");
+  dt_control_job_set_params(job, g, g_free);
+  dt_control_add_job(DT_JOB_QUEUE_USER_FG, job);
 }
 
 

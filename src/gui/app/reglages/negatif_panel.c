@@ -55,6 +55,7 @@ static struct
   GtkWidget *section, *start, *controls, *film, *pick_film, *pick_gray, *gray_row;
   GtkWidget *doubt, *elsewhere, *sliders[DT_APP_NEGATIVE_SLIDERS];
   GHashTable *doubts; // photo -> its text, as long as the app runs
+  GHashTable *likely; // photo -> it looks like a negative; asked, FALSE until known
   _pick_t picking;
   guint message;
   int asked;          // scans being looked at
@@ -298,11 +299,28 @@ void dt_app_negative_show(void)
   gtk_widget_set_visible(_n.doubt, doubt != NULL);
 }
 
+static void _guessed(const dt_imgid_t imgid,
+                     const gboolean likely)
+{
+  if(!likely) return;
+  g_hash_table_insert(_n.likely, GINT_TO_POINTER(imgid), GINT_TO_POINTER(TRUE));
+  const dt_app_photo_settings_t *p = dt_app_reglages_state();
+  if(p && p->imgid == imgid && !p->negative.converted) dt_app_section_set_open(_n.section, TRUE);
+}
+
 void dt_app_negative_photo_changed(void)
 {
   const dt_app_photo_settings_t *p = dt_app_reglages_state();
   if(!p) return;
-  dt_app_section_set_open(_n.section, p->negative.converted);
+  const gpointer key = GINT_TO_POINTER(p->imgid);
+  gpointer likely = NULL;
+  const gboolean asked = g_hash_table_lookup_extended(_n.likely, key, NULL, &likely);
+  dt_app_section_set_open(_n.section, p->negative.converted || likely);
+  if(!asked)
+  {
+    g_hash_table_insert(_n.likely, key, NULL);
+    dt_app_negative_guess(p->imgid, _guessed);
+  }
   dt_app_negative_show();
 }
 
@@ -354,6 +372,7 @@ GtkWidget *dt_app_negative_new(void)
   static const GdkRGBA green_magenta[] = { { 0.290, 0.604, 0.345, 1.0 }, { 0.541, 0.541, 0.541, 1.0 },
                                            { 0.659, 0.345, 0.690, 1.0 } };
   _n.doubts = g_hash_table_new(NULL, NULL);
+  _n.likely = g_hash_table_new(NULL, NULL);
   _n.section = _named(dt_app_section_new("reglages/negatif", "Négatif", FALSE), "app-reglages-negatif");
   dt_app_section_connect_eye(_n.section, _eye, NULL);
 

@@ -195,6 +195,11 @@ def test_full_disk(app, check):
         app.send("importer source " + os.path.dirname(source))
         check.equal("the folders inside are read",
                     until(app, lambda s: s["chosen"] == 3)["chosen"], 3)
+        # a folder stays where it is unless copies are asked for
+        app.send("sleep 0.5")
+        app.click_on("app-import-files")
+        app.key("Up", "Return")
+        app.send("sleep 0.3")
         app.click_on("app-import-to")
         app.key("ctrl+a")
         app.xdotool("type", os.path.join(small, "photos"))

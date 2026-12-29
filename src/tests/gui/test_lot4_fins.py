@@ -259,6 +259,11 @@ def test_quit_during_an_import(app, check):
     app.wait(lambda s: s["sheet"] == "importer")
     app.send("importer source " + card)
     _import.until(app, lambda s: not s["scanning"] and len(s["cells"]) == CARD, 60)
+    # nothing says here that it is a card: copies have to be asked for
+    app.send("sleep 0.5")
+    app.click_on("app-import-files")
+    app.key("Up", "Return")
+    app.send("sleep 0.3")
     app.click_on("app-import-go")
     _import.until(app, lambda s: s["phase"] == "running" and s["done"] > 3)
     app.key("ctrl+q")

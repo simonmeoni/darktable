@@ -101,6 +101,11 @@ dt_app_negative_doubt_t dt_app_negative_analyse(const float *rgb,
                                                 const dt_app_negative_ask_t *ask,
                                                 dt_app_negative_film_t *film);
 
+/** what an analysis says of a photo that nobody called a negative. Better to miss
+ *  one than to take a photo for one: those in black and white are missed */
+gboolean dt_app_negative_is_likely(dt_app_negative_doubt_t doubt,
+                                   const dt_app_negative_film_t *film);
+
 /** the same bare film scanned lighter or darker, enough to matter */
 gboolean dt_app_negative_same_film(const float a[3], const float b[3]);
 

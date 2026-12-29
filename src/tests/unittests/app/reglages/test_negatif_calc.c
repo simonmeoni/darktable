@@ -128,6 +128,7 @@ static void _test_base(void **state)
         dt_app_negative_film_t film;
         assert_int_equal(_look(&s, NULL, &film), DT_APP_NEGATIVE_SURE);
         assert_int_equal(film.color, color);
+        assert_int_equal(dt_app_negative_is_likely(DT_APP_NEGATIVE_SURE, &film), color);
         for(int c = 0; c < 3; c++) assert_float_equal(film.base[c] / s.base[c], 1.0, 0.04);
       }
 }
@@ -163,6 +164,7 @@ static void _test_base_guessed(void **state)
     dt_app_negative_film_t film;
     assert_int_equal(_look(&s, NULL, &film), DT_APP_NEGATIVE_NO_EDGE);
     assert_true(film.color);
+    assert_true(dt_app_negative_is_likely(DT_APP_NEGATIVE_NO_EDGE, &film));
     for(int c = 0; c < 3; c++) assert_float_equal(film.base[c] / s.base[c], 0.9, 0.16);
   }
 }
@@ -291,6 +293,12 @@ static void _test_doubts(void **state)
       for(int c = 0; c < 3; c++) scan[4 * (y * W + x) + c] = p[c];
     }
   assert_int_equal(dt_app_negative_analyse(scan, W, H, &any, &film), DT_APP_NEGATIVE_POSITIVE);
+  assert_false(dt_app_negative_is_likely(DT_APP_NEGATIVE_POSITIVE, &film));
+  // the same under a warm light: as orange as a film, not its contrasts
+  const float warm[3] = { 0.60f, 0.35f, 0.21f };
+  for(int i = 0; i < W * H * 4; i++)
+    if(i % 4 < 3) scan[i] *= warm[i % 4];
+  assert_false(dt_app_negative_is_likely(dt_app_negative_analyse(scan, W, H, &any, &film), &film));
   free(scan);
 }
 
