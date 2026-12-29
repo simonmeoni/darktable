@@ -69,3 +69,20 @@ def test_another_step(app, check):
     app.send("ready")
     app.send("sleep 0.5")
     check("another photo: the same", "supprimée" not in _said(app), _said(app))
+
+
+def test_a_note_in_between(app, check):
+    _click(app, 0.6, 0.6)
+    check.equal("a correction", corrections(app), 1)
+    app.click_on("app-retouche-reset")
+    settle(app)
+    app.send("sleep 0.4")
+    app.key("3")
+    app.send("sleep 0.3")
+    check.equal("noted", app.state()["stars"], 3)
+    app.click_on("app-message-button")
+    settle(app)
+    app.send("sleep 0.4")
+    check.equal("the note is not what is undone", app.state()["stars"], 3)
+    check.equal("nothing else moved", corrections(app), 0)
+    check("it says why", "pas à pas" in _said(app), _said(app))

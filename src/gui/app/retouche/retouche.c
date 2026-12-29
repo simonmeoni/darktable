@@ -17,6 +17,7 @@
 */
 
 #include "gui/app/retouche/retouche.h"
+#include "common/undo.h"
 #include "control/control.h"
 #include "develop/develop.h"
 #include "develop/pixelpipe_hb.h"
@@ -62,6 +63,7 @@ static struct
   GtkWidget *place, *help, *row, *off, *doubt, *reset, *elsewhere, *elsewhere_text;
   guint reset_message; // what "Tout réinitialiser" says, 0 without it
   uint64_t reset_hash; // the history it left
+  int reset_steps; // the steps that could be undone then
   GSList *sections;
 
   dt_app_correction_tool_t tool;
@@ -373,10 +375,28 @@ static void _remove_clicked(gpointer data)
   _remove();
 }
 
+static void _count_step(gpointer data,
+                        const dt_undo_type_t type,
+                        const dt_undo_data_t item)
+{
+  (*(int *)data)++;
+}
+
+static int _undo_steps(void)
+{
+  int count = 0;
+  dt_undo_iterate(darktable.undo, DT_UNDO_ALL, &count, _count_step);
+  return count;
+}
+
 static void _reset_undone(gpointer data)
 {
   _r.reset_message = 0;
-  dt_app_undo();
+  // a rating or a flag is a step too, and the history does not show it
+  if(_undo_steps() == _r.reset_steps)
+    dt_app_undo();
+  else
+    dt_app_toast("Autre chose a changé depuis : annule pas à pas");
 }
 
 // "Annuler" takes the last step back: once there is another one, or another
@@ -400,6 +420,7 @@ static void _reset_clicked(gpointer data)
   gchar *text = count > 1 ? g_strdup_printf("%d corrections supprimées", count)
                           : g_strdup("Correction supprimée");
   _r.reset_hash = dt_app_history_hash();
+  _r.reset_steps = _undo_steps();
   _r.reset_message = dt_app_message(text, FALSE, "Annuler", _reset_undone, NULL);
   g_free(text);
 }
