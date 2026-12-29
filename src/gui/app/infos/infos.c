@@ -363,6 +363,7 @@ static GtkWidget *_build(void)
     gtk_grid_attach(GTK_GRID(grid), _values[i], 1, i, 1, 1);
   }
   gtk_widget_set_name(_values[_ALBUMS], "app-infos-albums");
+  gtk_widget_set_name(_values[_DATE], "app-infos-date");
   dt_gui_box_add(pad, grid);
   _f.title = _entry_new(pad, "Titre", "Sans titre", "app-infos-title");
   _f.words = _entry_new(pad, "Mots-clés", "plage, voilier", "app-infos-words");
@@ -409,7 +410,9 @@ static void _photo_changed(const dt_imgid_t imgid)
 
   GTimeZone *utc = g_time_zone_new_utc();
   GDateTime *taken = dt_datetime_img_to_gdatetime(&image, utc);
-  _set(_DATE, taken ? g_date_time_format(taken, "%d/%m/%Y %H:%M") : NULL);
+  // 0: the file has none
+  _set(_DATE, taken && image.exif_datetime_taken ? g_date_time_format(taken, "%d/%m/%Y %H:%M")
+                                                 : g_strdup("Inconnue"));
   if(taken) g_date_time_unref(taken);
   g_time_zone_unref(utc);
 
