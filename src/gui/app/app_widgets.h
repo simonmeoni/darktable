@@ -135,6 +135,10 @@ void dt_app_choice_set(GtkWidget *choice,
 
 int dt_app_choice_get(GtkWidget *choice);
 
+/** one of its buttons */
+GtkWidget *dt_app_choice_button(GtkWidget *choice,
+                                const int index);
+
 /** a drop-down list */
 GtkWidget *dt_app_list_new(const char *const *labels,
                            const int n,

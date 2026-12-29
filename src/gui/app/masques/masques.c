@@ -43,6 +43,8 @@
 #define COLOR_KEY "app/masques/couleur" // of the zone, for all the photos
 #define TOUCH 12.0     // pixels around a handle that take it
 #define KNOB 6.0
+#define OBJECT_TOOLTIP "Objet (S)"
+#define WITHOUT "Cette version de l’app a été faite sans Sujet, Fond et Objet"
 
 typedef enum _tool_t
 {
@@ -318,11 +320,19 @@ static void _show_rows(void)
 
 static void _show_model(void)
 {
+  static const struct { int tool; const char *tooltip; } all[] =
+    { { _SUBJECT, NULL }, { _BACKGROUND, NULL }, { _OBJECT, OBJECT_TOOLTIP } };
+  const gboolean none = dt_app_model_state() == DT_APP_MODEL_NONE;
+  for(int i = 0; i < G_N_ELEMENTS(all); i++)
+  {
+    GtkWidget *tile = dt_app_choice_button(_m.tiles, all[i].tool);
+    gtk_widget_set_sensitive(tile, !none);
+    gtk_widget_set_tooltip_text(tile, none ? WITHOUT : all[i].tooltip);
+  }
   gtk_widget_set_visible(_m.model, _m.model_for != _NO_TOOL);
   if(_m.model_for == _NO_TOOL) return;
-  const gboolean none = dt_app_model_state() == DT_APP_MODEL_NONE;
   gtk_label_set_text(GTK_LABEL(_m.model_text), none
-    ? "Cette version de l’app a été faite sans Sujet, Fond et Objet. Les autres outils marchent."
+    ? WITHOUT ". Les autres outils marchent."
     : "Sujet, Fond et Objet ont besoin d’un modèle, à télécharger une seule fois. Il travaille sur "
       "ton ordinateur : tes photos ne partent nulle part.");
   gchar *size = _m.measuring ? g_strdup("Taille : un instant…")
@@ -1178,7 +1188,7 @@ static GtkWidget *_build(void)
     [_SUBJECT] = { DT_APP_ICON_SUBJECT, "Sujet" },
     [_SKY] = { DT_APP_ICON_SKY, "Ciel" },
     [_BACKGROUND] = { DT_APP_ICON_BACKGROUND, "Fond" },
-    [_OBJECT] = { DT_APP_ICON_OBJECT, "Objet", "Objet (S)" },
+    [_OBJECT] = { DT_APP_ICON_OBJECT, "Objet", OBJECT_TOOLTIP },
     [_BRUSH] = { DT_APP_ICON_BRUSH, "Pinceau", "Pinceau (B)" },
     [_LINEAR] = { DT_APP_ICON_GRADIENT_LINEAR, "Dégradé droit", "Dégradé droit (L)" },
     [_RADIAL] = { DT_APP_ICON_GRADIENT_RADIAL, "Dégradé rond", "Dégradé rond (R)" },
@@ -1186,6 +1196,7 @@ static GtkWidget *_build(void)
     [_COLOR] = { DT_APP_ICON_PICKER, "Couleur", "Plage de couleur" },
   };
   _m.tiles = _named(dt_app_tiles_new(tiles, _TOOLS, -1, _tool_chosen, NULL), "outils");
+  _named(dt_app_choice_button(_m.tiles, _SUBJECT), "sujet");
   _m.model_text = _named(dt_app_text_new("", DT_APP_TEXT_NORMAL), "modele-texte");
   _m.model_size = _named(dt_app_text_new("", DT_APP_TEXT_MUTED), "modele-taille");
   _m.model_get = _named(dt_app_button_new("Télécharger", _get_model, NULL), "modele-telecharger");
