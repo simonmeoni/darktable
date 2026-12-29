@@ -23,6 +23,7 @@
 #include "common/mipmap_cache.h"
 #include "develop/blend.h"
 #include "develop/develop.h"
+#include "gui/app/reglages/reglages_panel.h"
 #include "gui/app/versions/versions_calc.h"
 #include "gui/app/versions/versions_hand.h"
 #include "gui/app/versions/versions_state.h"
@@ -188,10 +189,28 @@ static void _read(dt_develop_t *dev,
     p->off[g] = off[g] && !on[g] && g != DT_APP_GROUP_PROFILE;
 }
 
+typedef struct _open_t
+{
+  dt_app_photo_settings_t *p;
+  guint32 *masked;
+} _open_t;
+
+static gboolean _read_open(gpointer data)
+{
+  _open_t *open = data;
+  dt_app_reglages_end();
+  if(!dt_app_photo_settings_read(open->p)) return FALSE;
+  *open->masked = dt_app_masked_parts();
+  return TRUE;
+}
+
 gboolean dt_app_dev_read(const dt_imgid_t imgid,
                          dt_app_photo_settings_t *p,
                          guint32 *masked)
 {
+  // opened since it was asked for
+  _open_t open = { p, masked };
+  if(dt_app_hand_wait(imgid, _read_open, &open) == DT_APP_HAND_OPEN) return TRUE;
   // reading a photo that was never opened gives it darktable's first modules
   dt_app_state_t before = dt_app_state_read(imgid);
   dt_develop_t dev;
@@ -201,9 +220,11 @@ gboolean dt_app_dev_read(const dt_imgid_t imgid,
     _read(&dev, imgid, p);
     *masked = _masked(&dev);
     dt_dev_cleanup(&dev);
+    dt_app_hand_pause();
     if(before.settings != dt_app_state_hash(imgid)) dt_app_state_write(imgid, &before);
   }
   dt_app_state_clear(imgid, &before);
+  dt_app_hand_back(imgid);
   return read;
 }
 

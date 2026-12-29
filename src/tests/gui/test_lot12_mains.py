@@ -1,6 +1,6 @@
 """Lot 12: a photo is opened while another job than a paste writes it: a preset
-on the photos of the grid. What the job does and what the hand does are both
-kept, and quitting then loses nothing."""
+on the photos of the grid, the reading of the settings to copy. What the job
+does and what the hand does are both kept, and quitting then loses nothing."""
 
 import glob
 import os
@@ -131,6 +131,35 @@ def test_undone_while_open(app, check):
         wrong = {name: _wrong(app, name, wanted[name]) for name in wanted}
         check("undone, %s" % ("but for the one that was changed" if edited else "all of them"),
               not any(wrong.values()), wrong)
+
+
+def test_copy_read(app, check):
+    """a photo that was never opened is given back as it was once it is read: not
+    over what was done to it meanwhile"""
+    app.quit()
+    names = ["q%02d.png" % i for i in range(ROUNDS)]
+    for i, name in enumerate(names):
+        gui._png(os.path.join(app.photos, name), 900, 600, 20 + i)
+    _start(app)
+    for i, name in enumerate(names):
+        app.send("show grid")
+        app.send("sleep 0.5")
+        app.click(*cell(app, len(PHOTOS) + i))
+        app.send("paste-slowly 2500")
+        app.key("ctrl+shift+c")
+        app.send("sleep 0.3")
+        app.send("show photo")
+        _title(app, name)
+        _edit(app, 0.05)
+        app.key("Left")
+        app.send("ready")
+        app.wait(lambda s: "Lecture" not in app.send("text app-messages"), 20)
+        app.send("sleep 0.5")
+        app.send("paste-slowly 0")
+        if app.state()["sheet"]:
+            app.key("Escape")
+        wrong = _wrong(app, name, EDITS)
+        check("%s: its settings are kept" % name, not wrong, wrong)
 
 
 def test_quit(app, check):
