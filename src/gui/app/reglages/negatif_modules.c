@@ -282,6 +282,9 @@ typedef enum _kind_t
   _CLOSED      // what waited behind the closed eye of the section, below
 } _kind_t;
 
+// added to the kind: that color calibration was on before the conversion
+#define _WAS_ON 4
+
 // see _keep_balance() in reglages_modules.c
 static const char *const _closed_name[3] = { "shadows_weight", "white_fulcrum",
                                              "highlights_weight" };
@@ -399,22 +402,27 @@ static void _set_balance(dt_develop_t *dev,
   dt_app_camera_positive(&camera);
   dt_app_settings_t s;
   dt_app_settings_neutral(&s, &camera);
-  // of the module, all is ours: made only to keep a balance, it says nothing yet
-  if(anew) dt_app_part_to_params(DT_APP_PART_WARMTH, &s, &camera, warmth->so, params);
+  // made only to keep a balance, it still adapts to the usual light of darktable
+  const gboolean made = !memcmp(params, warmth->default_params, warmth->params_size);
+  if(anew && made) dt_app_part_to_params(DT_APP_PART_WARMTH, &s, &camera, warmth->so, params);
   gboolean neutral = TRUE;
   static const char *const cones[3] = { "red", "green", "blue" };
   for(int c = 0; c < 3; c++)
   {
-    const float *row = warmth->so->get_p(params, cones[c]);
+    float *row = warmth->so->get_p(params, cones[c]);
+    // of one that was there before, the rest is not ours
+    if(anew && row) row[c] = 1.0f;
     neutral = neutral && (!row || fabsf(row[c] - 1.0f) < 1e-4f);
   }
   float *place = warmth->so->get_p(params, "checker_box");
   gboolean *drawn = warmth->so->get_p(params, "checker_box_set");
+  gboolean was_on = FALSE;
   if(place && drawn)
   {
     float kept[_PLACES] = { 0.0f };
     if(!*drawn) memcpy(kept, place, sizeof(kept));
-    *drawn = FALSE;
+    was_on = anew && on ? warmth->enabled : kept[_KIND] >= _WAS_ON;
+    if(kept[_KIND] >= _WAS_ON) kept[_KIND] -= _WAS_ON;
     if(on)
       _put_aside(dev, kept);
     else if(kept[_KIND] != _NOTHING)
@@ -422,9 +430,15 @@ static void _set_balance(dt_develop_t *dev,
       _bring_back(dev, kept);
       memset(kept, 0, sizeof(kept));
     }
-    memcpy(place, kept, sizeof(kept));
+    if(was_on && (on || !anew)) kept[_KIND] += _WAS_ON;
+    // a checker that was drawn there stays, if nothing needs its place
+    if(!*drawn || kept[_KIND] != _NOTHING)
+    {
+      memcpy(place, kept, sizeof(kept));
+      *drawn = FALSE;
+    }
   }
-  _set(dev, warmth, params, on && !neutral);
+  _set(dev, warmth, params, on ? !neutral : anew && was_on);
   g_free(params);
 }
 

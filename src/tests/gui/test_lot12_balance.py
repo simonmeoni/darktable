@@ -1,10 +1,13 @@
 """Lot 12: the white balance set on the scan before its conversion comes back
 with the negative, on a TIFF and on a raw."""
 
+import glob
 import os
+import sqlite3
+import struct
 
 import negatifs
-from test_lot10_coller import choose_all, pasted, versions
+from test_lot10_coller import choose_all, pasted, rows, versions
 from test_lot12_ailleurs import _far, _photo
 from test_lot12_negatif import _all, _neg, _settle
 from test_lot12_suite import _fold
@@ -205,6 +208,7 @@ def test_version(app, check):
         app.click_on("app-version-enregistrer")
         app.send("sleep 0.6")
         app.send("tool reglages")
+        app.send("ready")
         _revert(app)
         app.send("reglages-set tmp 4000 tin 0")
         app.send("sleep 0.6")
@@ -213,6 +217,54 @@ def test_version(app, check):
         app.click_on("app-version-revenir-0")
         app.send("sleep 0.6")
         app.send("tool reglages")
+        app.send("ready")
         check("the version is converted", _neg(app)["converted"])
         _revert(app)
         check.equal(name + ": back from the version", _balance(app), balance)
+
+
+CALIBRATION = ("select h.num, h.enabled, h.op_params, h.imgid from history h join images i on i.id = h.imgid"
+               " where i.filename = 'b.tif' and h.operation = 'channelmixerrgb'"
+               " and h.multi_name = 'Couleur' order by h.num desc")
+
+
+def test_calibration_already_there(app, check):
+    """what darktable set in it is not ours: it goes through a conversion"""
+    _go(app, "b.tif")
+    if _neg(app)["converted"]:
+        _revert(app)
+    app.send("reglages-set tmp 7500 tin 0")
+    app.send("sleep 0.6")
+    _convert(app)
+    _revert(app)
+    app.send("reglages-save")
+    app.send("sleep 0.5")
+    app.quit()
+    base = sqlite3.connect(glob.glob(app.home + "/.config/*/library.db")[0])
+    num, _, blob, imgid = base.execute(CALIBRATION).fetchone()
+    values = list(struct.unpack("<24f10i4f3i8f", blob))
+    # the gamut compression, and a cone that takes from another
+    values[37], values[1] = 1.48, 0.05
+    base.execute("update history set op_params = ?, enabled = 1 where imgid = ? and num = ?",
+                 (struct.pack("<24f10i4f3i8f", *values), imgid, num))
+    base.commit()
+    base.close()
+    for path in glob.glob(app.photos + "/b*.xmp"):
+        os.unlink(path)
+    _start(app)
+    _go(app, "b.tif")
+    before = _photo(app, "calibre")
+    for eye in (False, True):
+        _convert(app)
+        if eye:
+            _eye(app, "negatif")
+            _eye(app, "negatif")
+        _revert(app)
+        app.send("reglages-save")
+        app.send("sleep 0.5")
+        _, enabled, blob, _ = rows(app, CALIBRATION)[0]
+        now = struct.unpack("<24f10i4f3i8f", blob)
+        changed = [(i, a, b) for i, (a, b) in enumerate(zip(values, now)) if abs(a - b) > 1e-6]
+        check("the calibration is as it was", not changed and enabled, (changed, enabled))
+        check.equal("the balance too", _balance(app)[0], 7500)
+        check("the same picture", _far(_photo(app, "calibre2"), before) == 0, _far(_photo(app, "calibre2"), before))
