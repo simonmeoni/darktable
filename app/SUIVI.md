@@ -276,7 +276,7 @@ Lots 11 et 12 réunis, sous Linux, sur `a37fc10` : 88 tests unitaires sans éche
 
 Demandée par l'utilisateur. Avis : agréable, cohérente, aucun plantage, aucun travail perdu, l'export est ce que montre l'écran, retouche proche de Lightroom (0,2 à 0,5 s par poussière). Seize points corrigés, `test_lot13_*.py` : un clic ouvre une photo dans la bande, touches de la grille, tri `photo_2` avant `photo_10`, photos rejetées plus lisibles, « Tout réinitialiser » avec « Annuler », boutons sans IA grisés avec leur raison, albums nommés d'après le dossier, noms des masques dans l'historique.
 
-Ajoutés ensuite, l'utilisateur ayant répondu « Go » à la proposition (29 décembre 2026) :
+Ajoutés ensuite, l'utilisateur ayant choisi la version avec ces deux changements (29 décembre 2026) :
 
 - Un dossier du disque reste sur place à l'import ; une carte, une clé, un boîtier ou un disque inconnu est toujours copié. `test_lot14_import.py`, `test_lot9_surete.py`.
 - « Négatif » s'ouvre seul sur un scan qui ressemble à un négatif couleur, sans rien convertir. `test_lot14_negatif.py`. Sur des images réelles : 6 négatifs sur 13 et aucune des 63 photos ou scans déjà positifs.
@@ -399,3 +399,4 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 - 28 décembre 2026, demandé par l'utilisateur : une fois tous les lots réunis et l'app compilée, un agent du modèle Fable passe toute l'app en revue avant la livraison : ergonomie, agrément, défauts. Prévu sur l'app Linux, avant l'unique fabrication du DMG, pour que ses corrections soient dans le DMG.
 - 28 décembre 2026, l'utilisateur est d'accord pour une fabrication du DMG final, quand tous les lots sont terminés. Une deuxième demande un nouvel accord.
 - 28 décembre 2026 : l'inversion des négatifs scannés, notée « Existe » dans `DESIGN.md` mais sans lot ni écran, manquait à l'app. L'utilisateur demande cet outil dans cette version : lot 12, fait avec le module `negadoctor` de darktable, avant la revue de toute l'app et le DMG.
+- 29 décembre 2026 : le [passage 52497934028](https://github.com/simonmeoni/darktable/actions/runs/52497934028), tag `app-v1.0`, n'a rien compilé : aucun Mac libre chez GitHub, 0 minute facturée. La version finale est `app-v1.1`, publiée par l'utilisateur : la session ne peut pas pousser de tag.
