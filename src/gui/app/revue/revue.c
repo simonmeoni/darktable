@@ -655,6 +655,8 @@ static float _ring(const dt_app_defect_t *d,
   return MAX(5.0f, d->cover * scale + 3.0f);
 }
 
+// a click in the frame, as _draw() makes it, is for it. Where frames lie over
+// each other, for the line that is nearest
 static int _under(const dt_app_pointer_t *p)
 {
   if(!p || !_v.proposals || _v.hidden || !_v.proposals->shown) return -1;
@@ -668,8 +670,13 @@ static int _under(const dt_app_pointer_t *p)
   {
     const dt_app_defect_t *d = _v.proposals->list[index[i]].defect;
     const float reach = MAX(NEAR, _ring(d, scale));
+    float x0 = q[0], y0 = q[1], x1 = x0, y1 = y0, far = FLT_MAX;
     for(int k = 0; k < d->count; k++, q += 2)
     {
+      x0 = MIN(x0, q[0]);
+      x1 = MAX(x1, q[0]);
+      y0 = MIN(y0, q[1]);
+      y1 = MAX(y1, q[1]);
       float x = q[0] - p->x, y = q[1] - p->y;
       if(k)
       {
@@ -679,12 +686,13 @@ static int _under(const dt_app_pointer_t *p)
         x += t * dx;
         y += t * dy;
       }
-      const float far = hypotf(x, y);
-      if(far <= reach && far < nearest)
-      {
-        nearest = far;
-        best = index[i];
-      }
+      far = MIN(far, hypotf(x, y));
+    }
+    const float out = hypotf(p->x - CLAMP(p->x, x0, x1), p->y - CLAMP(p->y, y0, y1));
+    if(out <= reach && far < nearest)
+    {
+      nearest = far;
+      best = index[i];
     }
   }
   g_free(at);
