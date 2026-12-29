@@ -276,15 +276,22 @@ Lots 11 et 12 réunis, sous Linux, sur `a37fc10` : 88 tests unitaires sans éche
 
 Demandée par l'utilisateur. Avis : agréable, cohérente, aucun plantage, aucun travail perdu, l'export est ce que montre l'écran, retouche proche de Lightroom (0,2 à 0,5 s par poussière). Seize points corrigés, `test_lot13_*.py` : un clic ouvre une photo dans la bande, touches de la grille, tri `photo_2` avant `photo_10`, photos rejetées plus lisibles, « Tout réinitialiser » avec « Annuler », boutons sans IA grisés avec leur raison, albums nommés d'après le dossier, noms des masques dans l'historique.
 
+Ajoutés ensuite, l'utilisateur ayant répondu « Go » à la proposition (29 décembre 2026) :
+
+- Un dossier du disque reste sur place à l'import ; une carte, une clé, un boîtier ou un disque inconnu est toujours copié. `test_lot14_import.py`, `test_lot9_surete.py`.
+- « Négatif » s'ouvre seul sur un scan qui ressemble à un négatif couleur, sans rien convertir. `test_lot14_negatif.py`. Sur des images réelles : 6 négatifs sur 13 et aucune des 63 photos ou scans déjà positifs.
+
+Un agent neuf a trouvé que la section s'ouvrait aussi sur un tirage à bord clair, et qu'un dossier de raccourcis vers une carte restait sur la carte : corrigés, avec un test chacun, sans nouveau contrôle par un autre agent. Seuls les tests des parties touchées ont été repassés.
+
 Non fait :
 
-- « Négatif » qui s'ouvre seul sur un négatif, et import d'un dossier du disque sans copie : proposés à l'utilisateur, sans réponse pour l'instant.
-- Curseurs de même nom dans « Négatif » et « Lumière », feuilles qui ne se ferment pas au clic dehors, « Peau » replié au départ.
+- Curseur de même nom dans « Négatif » et « Lumière », feuilles qui ne se ferment pas au clic dehors, « Peau » replié au départ.
 
 Limites connues :
 
 - Voile à 100 % : jusqu'à 22 niveaux d'écart sur une bande d'environ 15 px au bord visible après un zoom. L'export est juste. `lot11_voile` échoue environ une fois sur quatre pour cela.
 - Ouvrir une photo que l'app est en train d'écrire attend la fin de l'écriture.
+- Sous Linux, un disque monté ailleurs que dans les dossiers habituels est laissé sur place à l'import. Sur Mac, un partage réseau n'a pas été essayé.
 - Deux dossiers de même nom vont dans le même album. Une virgule dans le nom d'un dossier devient « - » dans celui de l'album.
 - Une coupure pendant l'écriture même de la base peut l'abîmer : réglage de darktable, d'où les copies.
 - Au démarrage après un arrêt brutal, le journal peut dire « history seems to be corrupted! » ; aucune perte constatée.
@@ -306,6 +313,7 @@ Limites connues :
 
 Limites connues :
 
+- « Négatif » ne s'ouvre pas seul sur un film noir et blanc ni sur un RAW, et manque environ la moitié des négatifs. Une photo sous une lumière très orange peut l'ouvrir pour rien ; un clic la replie.
 - Un film noir et blanc teinté peut être pris pour un film couleur : un clic sur le type corrige. Le type noir et blanc sur un film couleur garde des couleurs.
 - Un TIFF 16 bits linéaire sans profil donne des tons moyens trop clairs.
 - Une diapositive n'est pas toujours reconnue comme déjà positive.
