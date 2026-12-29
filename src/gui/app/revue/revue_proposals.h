@@ -59,6 +59,7 @@ typedef struct dt_app_proposals_t
   int count;
   dt_app_proposal_t *list; // the surest first
   dt_app_defects_t *defects;
+  gboolean turned;     // the photo was converted from a negative then
 
   int shown, refused;      // of those shown
   int done;                // kept by the filter, and corrected
@@ -101,6 +102,11 @@ gboolean dt_app_place_is_covered(const GList *corrections,
  *  of them in number. To free. */
 int *dt_app_proposals_walk(const dt_app_proposals_t *p,
                            int *number);
+
+/** the photo was converted from a negative since, or is one again: what was
+ *  light is dark. TRUE if that is new */
+gboolean dt_app_proposals_turn(dt_app_proposals_t *p,
+                               const gboolean turned);
 
 G_END_DECLS
 

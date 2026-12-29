@@ -106,6 +106,7 @@ static dt_app_camera_t _camera(dt_develop_t *dev)
     for(int c = 0; c < 3; c++) shot[c] = seen[c];
   dt_app_camera_t camera;
   dt_app_camera_init(&camera, known ? (const double (*)[3])xyz_to_cam : NULL, shot);
+  dt_app_negative_camera(dev, &camera);
   return camera;
 }
 
@@ -157,6 +158,7 @@ static void _read(dt_develop_t *dev,
   p->imgid = imgid;
   p->camera = _camera(dev);
   dt_app_settings_neutral(&p->s, &p->camera);
+  dt_app_negative_read(dev, &p->negative);
   gboolean on[DT_APP_GROUPS] = { FALSE }, off[DT_APP_GROUPS] = { FALSE };
   for(int part = 0; part < DT_APP_PARTS; part++)
   {
@@ -168,7 +170,8 @@ static void _read(dt_develop_t *dev,
     p->elsewhere[part] =
       !dt_app_part_from_params(part, module->so, module->params, &p->camera, &p->s);
     double kept[3];
-    const gboolean waits = part == DT_APP_PART_COLOR && _kept_balance(module, kept);
+    const gboolean waits = part == DT_APP_PART_COLOR && !p->camera.positive
+                           && _kept_balance(module, kept);
     if(waits)
       for(int i = DT_APP_SET_TEMPERATURE; i <= DT_APP_SET_TINT; i++)
       {
@@ -247,6 +250,7 @@ static dt_iop_module_t *_make(dt_develop_t *dev,
   if(!module) return NULL;
   _put_in_order(dev, module, base, part);
   g_strlcpy(module->multi_name, info->name, sizeof(module->multi_name));
+  dt_app_negative_order(dev);
   // or darktable would replace the name by the one of a preset
   module->multi_name_hand_edited = TRUE;
   dt_iop_reload_defaults(module);
@@ -301,16 +305,56 @@ static void _write_part(dt_develop_t *dev,
   g_free(params);
 }
 
-gboolean dt_app_dev_write(const dt_imgid_t imgid,
-                          const dt_app_copied_t *copied)
+/* the photos of a roll share their film: the base, the balance and the sliders
+   are those of the photo copied. How dense each one is belongs to it alone, and
+   is looked for again. TRUE: this is no negative */
+static gboolean _paste_negative(dt_develop_t *dev,
+                                const dt_app_negative_state_t *from)
 {
+  // looking converts it too, for good
+  const dt_app_negative_state_t turned = { .converted = TRUE };
+  if(dt_app_negative_needs_place(dev, &turned)) _make(dev, DT_APP_PART_WARMTH);
+  const dt_app_negative_look_t look = dt_app_negative_roll(from);
+  dt_app_negative_seen_t seen;
+  dt_app_negative_look(dev, &look, &seen);
+  dt_app_negative_state_t to;
+  dt_app_negative_read(dev, &to);
+  to.converted = TRUE;
+  to.off = from->off;
+  to.n = dt_app_negative_for_roll(from, &seen);
+  dt_app_negative_write(dev, &to);
+  return seen.positive;
+}
+
+static void _turn(dt_develop_t *dev,
+                  const dt_app_copied_t *copied)
+{
+  dt_app_negative_state_t to;
+  dt_app_negative_read(dev, &to);
+  if(!dt_app_negative_apply(&to, copied->reason, &copied->seen)) return;
+  if(dt_app_negative_needs_place(dev, &to)) _make(dev, DT_APP_PART_WARMTH);
+  dt_app_negative_write(dev, &to);
+}
+
+gboolean dt_app_dev_write(const dt_imgid_t imgid,
+                          const dt_app_copied_t *copied,
+                          gboolean *positive)
+{
+  *positive = FALSE;
   dt_develop_t dev;
   if(!_open(&dev, imgid)) return FALSE;
+  if(copied->turned)
+    _turn(&dev, copied);
+  else if(copied->parts & DT_APP_NEGATIVE_BIT)
+    *positive = _paste_negative(&dev, &copied->negative);
   dt_app_photo_settings_t p;
   _read(&dev, imgid, &p);
   dt_app_copy_onto(&copied->s, &copied->camera, copied->parts, &p.camera, &p.s);
+  guint32 parts = copied->parts;
+  if(parts & DT_APP_PART_BIT(DT_APP_PART_WHITE_BALANCE)) parts |= DT_APP_PART_BIT(DT_APP_PART_WARMTH);
   for(int part = 0; part < DT_APP_PARTS; part++)
-    if(copied->parts & DT_APP_PART_BIT(part)) _write_part(&dev, &p, part);
+    if(parts & DT_APP_PART_BIT(part)) _write_part(&dev, &p, part);
+  dt_app_negative_order(&dev);
   dt_database_start_transaction(darktable.db);
   dt_dev_write_history_ext(&dev, imgid);
   dt_database_release_transaction(darktable.db);

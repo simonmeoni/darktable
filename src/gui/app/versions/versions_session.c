@@ -109,6 +109,11 @@ static dt_app_moment_t _moment(void)
   {
     const dt_iop_module_t *module = l->data;
     if(!module->enabled) continue;
+    if(dt_iop_module_is(module, "negadoctor"))
+    {
+      m.negative = dt_hash(DT_INITHASH, module->params, module->params_size);
+      continue;
+    }
     const gboolean ours = _is_ours(module);
     guint64 *hash = _is_one_of(module, frame) ? &m.frame
       : _is_one_of(module, retouch) ? &m.retouch : &m.others;

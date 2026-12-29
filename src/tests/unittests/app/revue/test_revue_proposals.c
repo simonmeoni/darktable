@@ -113,6 +113,14 @@ static void _test_negative(void **state)
   assert_false(p->list[0].light);
   assert_true(p->list[2].light);
   dt_app_proposals_free(p);
+  // converted since: what is light on screen is not the same any more
+  p = _new(TRUE);
+  const gboolean light = p->list[0].light;
+  assert_false(dt_app_proposals_turn(p, FALSE));
+  assert_true(dt_app_proposals_turn(p, TRUE));
+  assert_int_equal(p->list[0].light, !light);
+  assert_false(dt_app_proposals_turn(p, TRUE));
+  dt_app_proposals_free(p);
 }
 
 static void _test_corrected(void **state)

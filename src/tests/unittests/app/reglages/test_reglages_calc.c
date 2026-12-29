@@ -43,13 +43,15 @@ static const double _matrix[4][3] = { { 0.4716, 0.0603, -0.0830 },
                                       { 0.0, 0.0, 0.0 } };
 static const double _shot[3] = { 2.1, 1.0, 1.55 };
 
-static dt_app_camera_t _raw, _jpeg;
+static dt_app_camera_t _raw, _jpeg, _positive;
 
 static int _setup(void **state)
 {
   const double one[3] = { 1.0, 1.0, 1.0 };
   dt_app_camera_init(&_raw, _matrix, _shot);
   dt_app_camera_init(&_jpeg, NULL, one);
+  dt_app_camera_init(&_positive, _matrix, _shot);
+  dt_app_camera_positive(&_positive);
   return 0;
 }
 
@@ -138,8 +140,8 @@ static void _test_contract(void **state)
 
 static void _test_neutral(void **state)
 {
-  const dt_app_camera_t *cameras[] = { &_raw, &_jpeg };
-  for(int c = 0; c < 2; c++)
+  const dt_app_camera_t *cameras[] = { &_raw, &_jpeg, &_positive };
+  for(int c = 0; c < 3; c++)
   {
     dt_app_settings_t s, back;
     dt_app_settings_neutral(&s, cameras[c]);
@@ -161,8 +163,8 @@ static void _test_neutral(void **state)
 // own part stops being neutral
 static void _test_each_round_trip(void **state)
 {
-  const dt_app_camera_t *cameras[] = { &_raw, &_jpeg };
-  for(int c = 0; c < 2; c++)
+  const dt_app_camera_t *cameras[] = { &_raw, &_jpeg, &_positive };
+  for(int c = 0; c < 3; c++)
     for(int i = 0; i < DT_APP_SETTINGS; i++)
     {
       const dt_app_setting_info_t *info = dt_app_setting_info(i);
@@ -172,6 +174,8 @@ static void _test_each_round_trip(void **state)
         dt_app_settings_t s, back;
         dt_app_settings_neutral(&s, cameras[c]);
         const gboolean moved = fabs(v - s.v[i]) > 1e-6;
+        int own = dt_app_setting_part(i);
+        if(own == DT_APP_PART_WHITE_BALANCE && cameras[c]->positive) own = DT_APP_PART_WARMTH;
         s.v[i] = v;
         assert_true(_through_modules(&s, cameras[c], &back));
         _same(&s, &back);
@@ -179,7 +183,7 @@ static void _test_each_round_trip(void **state)
           // the hue of a grading without strength does nothing yet
           if(i < DT_APP_SET_GRADE_HUE || i >= DT_APP_SET_GRADE_STRENGTH)
             assert_int_equal(dt_app_part_is_neutral(p, &s, cameras[c]),
-                             !(moved && p == dt_app_setting_part(i)));
+                             !(moved && p == own));
       }
     }
 }
@@ -342,6 +346,36 @@ static void _test_picker(void **state)
   assert_false(dt_app_wb_from_gray(black, m));
 }
 
+// a negative turned into a positive: the same sliders, on what it became
+static void _test_warmth(void **state)
+{
+  dt_app_settings_t s;
+  dt_app_settings_neutral(&s, &_positive);
+  s.v[DT_APP_SET_TEMPERATURE] = 7000.0;
+  s.v[DT_APP_SET_TINT] = 20.0;
+  assert_true(dt_app_part_is_neutral(DT_APP_PART_WHITE_BALANCE, &s, &_positive));
+  assert_false(dt_app_part_is_neutral(DT_APP_PART_WARMTH, &s, &_positive));
+  assert_false(dt_app_group_is_neutral(DT_APP_GROUP_COLOR, &s, &_positive));
+  assert_true(dt_app_part_is_neutral(DT_APP_PART_WARMTH, &s, &_raw));
+
+  dt_app_field_t f[DT_APP_FIELDS];
+  assert_int_equal(dt_app_part_encode(DT_APP_PART_WARMTH, &s, &_positive, f), 13);
+  // warmer: the long waves over the short ones, and nothing across
+  assert_true(f[4].value > f[12].value);
+  assert_float_equal(f[5].value, 0.0, 0.0);
+  assert_float_equal(0.4307 * f[4].value + 0.5290 * f[8].value + 0.0403 * f[12].value, 1.0, 1e-9);
+
+  // the picker: what was gray needs nothing, what was blue has to be warmed
+  double m[3], temperature, tint;
+  assert_true(dt_app_warmth_from_gray((const double[3]){ 0.19284, 0.2, 0.16498 }, m));
+  dt_app_wb_sliders(&_positive, m, &temperature, &tint);
+  assert_float_equal(temperature, _positive.shown, 1.0);
+  assert_float_equal(tint, 0.0, 0.1);
+  assert_true(dt_app_warmth_from_gray((const double[3]){ 0.19, 0.2, 0.25 }, m));
+  dt_app_wb_sliders(&_positive, m, &temperature, &tint);
+  assert_true(temperature > _positive.shown + 500.0);
+}
+
 static void _test_grading_hues(void **state)
 {
   // the hue of the module turns the same way, all around, without a jump
@@ -452,6 +486,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_set_in_darktable),
     cmocka_unit_test(_test_white_balance),
     cmocka_unit_test(_test_picker),
+    cmocka_unit_test(_test_warmth),
     cmocka_unit_test(_test_grading_hues),
     cmocka_unit_test(_test_curve),
     cmocka_unit_test(_test_auto),

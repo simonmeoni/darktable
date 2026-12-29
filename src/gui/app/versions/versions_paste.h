@@ -28,6 +28,11 @@ G_BEGIN_DECLS
 void dt_app_paste_start(GList *photos,
                         const dt_app_copied_t *copied);
 
+/** the same for one photo that the person has left before the end of what was
+ *  asked for there: it waits for its turn, and is never refused. GUI thread. */
+void dt_app_paste_left(const dt_imgid_t imgid,
+                       const dt_app_copied_t *copied);
+
 gboolean dt_app_paste_running(void);
 
 /** what changes the open photo as a whole waits for the end of a paste, that

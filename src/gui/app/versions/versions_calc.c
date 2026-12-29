@@ -89,6 +89,8 @@ void dt_app_copy_onto(const dt_app_settings_t *from,
 const char *dt_app_moment_label(const dt_app_moment_t *before,
                                 const dt_app_moment_t *after)
 {
+  // it changes what temperature and tint are, and some modules of darktable
+  if(before->negative != after->negative) return "Négatif";
   int count = 0, last = 0;
   guint groups = 0;
   gboolean zero = TRUE;

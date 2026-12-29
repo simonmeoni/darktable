@@ -215,6 +215,7 @@ static void _show(void)
   _show_note(_r.sections[DT_APP_GROUP_CURVE], _r.p.elsewhere[DT_APP_PART_CURVE]
              || _r.p.elsewhere[DT_APP_PART_CURVES_RGB]);
   dt_app_curve_redraw();
+  dt_app_negative_show();
 }
 
 static void _read(void)
@@ -233,6 +234,7 @@ void dt_app_reglages_photo_changed(const dt_imgid_t imgid)
   _r.asked = 0;
   dt_app_reglages_end();
   _read();
+  dt_app_negative_photo_changed();
 }
 
 void dt_app_reglages_history_changed(void)
@@ -587,7 +589,7 @@ GtkWidget *dt_app_reglages_build(void)
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_UI_PIPE_FINISHED, _shown, NULL);
   _r.panel = dt_gui_vbox();
   dt_gui_add_class(_r.panel, "app-reglages");
-  dt_gui_box_add(_r.panel, _top(), _light(), _curve(), _color(), _mixer(), _grading(), _effects(),
+  dt_gui_box_add(_r.panel, _top(), dt_app_negative_new(), _light(), _curve(), _color(), _mixer(), _grading(), _effects(),
                  _detail(), _optics());
 
   GtkWidget *pad = dt_app_pad_new();
@@ -647,6 +649,7 @@ void dt_app_reglages_describe(GString *json)
     if(i > 1) *times[i].ms = 0.0;
   }
   g_string_append_printf(json, ",\"frames\":%d", _r.frames);
+  dt_app_negative_describe(json);
   g_string_append(json, "}");
 }
 
@@ -693,6 +696,7 @@ void dt_app_reglages_connect_probe(void)
 {
   dt_app_probe_connect("reglages-save", _probe_save);
   dt_app_probe_connect("reglages-set", _probe_set);
+  dt_app_negative_connect_probe();
 }
 
 // clang-format off

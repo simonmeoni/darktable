@@ -372,6 +372,17 @@ window
   padding: 2px 18px 12px 18px;
 }
 
+#app .app-negatif > .app-row,
+#app .app-negatif > .app-segmented
+{
+  margin: 4px 0;
+}
+
+#app .app-negatif > .app-muted
+{
+  margin-bottom: 6px;
+}
+
 #app .app-eye
 {
   min-width: 28px;
