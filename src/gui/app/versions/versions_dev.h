@@ -48,9 +48,11 @@ gboolean dt_app_dev_read(const dt_imgid_t imgid,
 
 /** writes them in the library, and nowhere else. The other parts, the frame,
  *  the retouch and the masks of the photo are not touched. FALSE: the file
- *  cannot be read, nothing was done. */
+ *  cannot be read, nothing was done. positive: the negative copied went on a
+ *  photo that does not look like one. */
 gboolean dt_app_dev_write(const dt_imgid_t imgid,
-                          const dt_app_copied_t *copied);
+                          const dt_app_copied_t *copied,
+                          gboolean *positive);
 
 /** the parts of the open photo that work inside a mask, or are blended by
  *  darktable: they are not copied, neither with it nor without */

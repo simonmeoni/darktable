@@ -307,9 +307,9 @@ static void _write_part(dt_develop_t *dev,
 
 /* the photos of a roll share their film: the base, the balance and the sliders
    are those of the photo copied. How dense each one is belongs to it alone, and
-   is looked for again */
-static void _paste_negative(dt_develop_t *dev,
-                            const dt_app_negative_state_t *from)
+   is looked for again. TRUE: this is no negative */
+static gboolean _paste_negative(dt_develop_t *dev,
+                                const dt_app_negative_state_t *from)
 {
   // looking converts it too, for good
   const dt_app_negative_state_t turned = { .converted = TRUE };
@@ -323,6 +323,7 @@ static void _paste_negative(dt_develop_t *dev,
   to.off = from->off;
   to.n = dt_app_negative_for_roll(from, &seen);
   dt_app_negative_write(dev, &to);
+  return seen.positive;
 }
 
 static void _turn(dt_develop_t *dev,
@@ -336,14 +337,16 @@ static void _turn(dt_develop_t *dev,
 }
 
 gboolean dt_app_dev_write(const dt_imgid_t imgid,
-                          const dt_app_copied_t *copied)
+                          const dt_app_copied_t *copied,
+                          gboolean *positive)
 {
+  *positive = FALSE;
   dt_develop_t dev;
   if(!_open(&dev, imgid)) return FALSE;
   if(copied->turned)
     _turn(&dev, copied);
   else if(copied->parts & DT_APP_NEGATIVE_BIT)
-    _paste_negative(&dev, &copied->negative);
+    *positive = _paste_negative(&dev, &copied->negative);
   dt_app_photo_settings_t p;
   _read(&dev, imgid, &p);
   dt_app_copy_onto(&copied->s, &copied->camera, copied->parts, &p.camera, &p.s);

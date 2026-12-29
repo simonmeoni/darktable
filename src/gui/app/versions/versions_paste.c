@@ -54,6 +54,7 @@ typedef struct _run_t
   int count;
   _step_t *step;
   GPtrArray *failed;   // names of the files
+  int positives;       // that a negative was put on
   gint stop;
   guint message;
 } _run_t;
@@ -245,6 +246,10 @@ static void _tell(const _run_t *run)
   g_string_append_printf(text, done + failed < run->count ? "réglages collés sur %d photo%s"
                          : "Réglages collés sur %d photo%s", done, done > 1 ? "s" : "");
   if(done < run->count) g_string_append_printf(text, " sur %d", run->count);
+  if(run->positives)
+    g_string_append_printf(text, run->positives == 1 ? ". %d ne ressemble pas à un négatif"
+                                                     : ". %d ne ressemblent pas à des négatifs",
+                           run->positives);
   if(failed)
   {
     g_string_append(text, failed == 1 ? ". Illisible, laissée comme elle est : "
@@ -305,8 +310,10 @@ static int32_t _work(dt_job_t *job)
     _photo_t *photo = g_new0(_photo_t, 1);
     photo->imgid = imgid;
     photo->before = dt_app_state_read(imgid);
-    if(dt_app_dev_write(imgid, &run->copied))
+    gboolean positive;
+    if(dt_app_dev_write(imgid, &run->copied, &positive))
     {
+      run->positives += positive;
       dt_app_state_changed(imgid);
       photo->after = dt_app_state_read(imgid);
       g_ptr_array_add(run->step->photos, photo);

@@ -89,6 +89,7 @@ typedef struct dt_app_negative_seen_t
 {
   dt_app_negative_doubt_t doubt;
   dt_app_negative_film_t film;
+  gboolean positive;  // the film of another photo was asked for, on no negative
   gboolean colors;    // a film said to be black and white has some
   gboolean sampled;
   float rgb[3];       // the scan at that place, as negadoctor receives it

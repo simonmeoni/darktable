@@ -310,7 +310,9 @@ static void _paste_now(const dt_app_copied_t *copied,
   dt_app_photo_settings_write(&p, copied->parts);
   dt_undo_end_group(darktable.undo);
   dt_app_photo_changed();
-  dt_app_toast("Réglages collés sur 1 photo");
+  dt_app_toast(seen && seen->positive
+               ? "Réglages collés sur 1 photo. Elle ne ressemble pas à un négatif"
+               : "Réglages collés sur 1 photo");
 }
 
 static void _paste_seen(const dt_imgid_t imgid,

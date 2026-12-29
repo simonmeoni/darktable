@@ -585,8 +585,10 @@ void dt_app_negative_look(dt_develop_t *dev,
                                                        ask.frame[2], ask.frame[3] } };
         dt_app_negative_film_t film;
         ask.balance = look->slope;
-        if(dt_app_negative_analyse(rgba, width, height, &own, &film) == DT_APP_NEGATIVE_SURE
-           && dt_app_negative_same_film(look->base, film.base))
+        const dt_app_negative_doubt_t doubt =
+          dt_app_negative_analyse(rgba, width, height, &own, &film);
+        seen->positive = doubt == DT_APP_NEGATIVE_POSITIVE;
+        if(doubt == DT_APP_NEGATIVE_SURE && dt_app_negative_same_film(look->base, film.base))
           ask.base = film.base;
         seen->doubt = dt_app_negative_analyse(rgba, width, height, &ask, &seen->film);
       }
