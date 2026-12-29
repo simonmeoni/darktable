@@ -206,6 +206,18 @@ gboolean dt_app_negative_gray(const dt_app_negative_t *n,
   return TRUE;
 }
 
+gboolean dt_app_negative_is_likely(const dt_app_negative_doubt_t doubt,
+                                   const dt_app_negative_film_t *film)
+{
+  if(doubt == DT_APP_NEGATIVE_EMPTY || doubt == DT_APP_NEGATIVE_POSITIVE || !film->color)
+    return FALSE;
+  // a bare edge is not enough: the paper around a print is one too, so a film in
+  // black and white cannot be told. The orange of the mask, and layers of unequal
+  // contrast: a photo under a warm light has only the first
+  return film->base[0] > 1.41f * film->base[1] && film->base[1] > 1.26f * film->base[2]
+         && film->slope[0] > 1.15f * film->slope[2];
+}
+
 gboolean dt_app_negative_same_film(const float a[3], const float b[3])
 {
   float step[3], mean = 0.0f;

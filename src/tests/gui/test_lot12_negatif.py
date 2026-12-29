@@ -62,16 +62,14 @@ def test_open(app, check):
     app.start()
     app.send("show photo")
     app.send("tool reglages")
+    app.send("sleep 1")
     n = _neg(app)
-    check("nothing is converted, the section is folded", not n["converted"] and not n["open"], n)
+    check("nothing is converted, the section is open", not n["converted"] and n["open"], n)
     app.capture("replie")
 
 
 def test_convert(app, check):
     before = app.state()["history_hash"]
-    x, y, width, height = app.where("app-reglages-negatif")
-    app.click(x + 60, y + 20)
-    app.send("sleep 0.3")
     app.capture("avant")
     dark = _card(app)
     app.click_on("app-negatif-convertir")
