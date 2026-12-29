@@ -93,6 +93,8 @@ typedef enum dt_app_flag_t { DT_APP_FLAG_NONE = 0, DT_APP_FLAG_KEPT, DT_APP_FLAG
 void dt_app_flag(const dt_app_flag_t flag);
 dt_app_flag_t dt_app_flag_of(const dt_imgid_t imgid);
 void dt_app_undo(void);
+/** an undo or a redo is under way, and lets GTK handle what waits */
+gboolean dt_app_undoing(void);
 void dt_app_redo(void);
 gboolean dt_app_can_undo(void);
 gboolean dt_app_can_redo(void);

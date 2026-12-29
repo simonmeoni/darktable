@@ -54,6 +54,12 @@ gboolean dt_app_dev_write(const dt_imgid_t imgid,
                           const dt_app_copied_t *copied,
                           gboolean *positive);
 
+/** what the scan is, for the negative of another photo to go on it. The photo
+ *  does not change. FALSE: the file cannot be read. */
+gboolean dt_app_dev_look(const dt_imgid_t imgid,
+                         const dt_app_negative_state_t *from,
+                         dt_app_negative_seen_t *seen);
+
 /** the parts of the open photo that work inside a mask, or are blended by
  *  darktable: they are not copied, neither with it nor without */
 guint32 dt_app_masked_parts(void);

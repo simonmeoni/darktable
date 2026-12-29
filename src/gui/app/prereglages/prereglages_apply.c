@@ -26,6 +26,7 @@
 #include "common/mipmap_cache.h"
 #include "common/tags.h"
 #include "gui/app/reglages/reglages_modules.h"
+#include "gui/app/versions/versions_hand.h"
 
 #include <math.h>
 #include <string.h>
@@ -303,6 +304,7 @@ gboolean dt_app_preset_put(const dt_imgid_t imgid,
   dt_develop_t *dev = dt_app_develop_open(imgid);
   if(!dev) return FALSE;
   dt_app_translation_put(dev, preset->t, 100.0);
+  dt_app_hand_pause();
   dt_app_develop_write(dev);
   dt_app_develop_close(dev);
   return TRUE;

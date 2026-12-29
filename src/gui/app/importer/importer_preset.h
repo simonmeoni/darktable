@@ -25,7 +25,7 @@ G_BEGIN_DECLS
 
 /* the preset of an import. dt_styles_apply_to_image() records one step to undo
    for each photo: here the photos of an import are one step, that gives back
-   what they were, and the same again. From any thread. */
+   what they were, and the same again. In a job. */
 
 typedef struct dt_app_preset_run_t dt_app_preset_run_t;
 
@@ -33,19 +33,22 @@ typedef struct dt_app_preset_run_t dt_app_preset_run_t;
  *  of a style is expected: a style may have the same name */
 #define DT_APP_PRESET_OWN "\x1f"
 
-/** applies a style, or a preset of the app, to a photo that no view
- *  shows. *run is made when needed. FALSE if the photo cannot be read */
+/** applies a style, or a preset of the app, to a photo. *run is made when
+ *  needed. FALSE if the photo cannot be read */
 gboolean dt_app_preset_apply(dt_app_preset_run_t **run,
                              const char *style,
                              const dt_imgid_t imgid);
 
 /** the same with settings that are not in a style. put() writes the history of
  *  the photo, or answers FALSE before it has changed anything: that photo is
- *  then not in the run. */
+ *  then not in the run. put_open() does it to the open photo as by hand, on the
+ *  GUI thread, FALSE: not now; NULL: put() does that one there too, and the
+ *  photo view reads it again. Not from the GUI thread. */
 gboolean dt_app_preset_apply_with(dt_app_preset_run_t **run,
                                   const dt_imgid_t imgid,
                                   gboolean (*put)(const dt_imgid_t imgid,
                                                   gpointer data),
+                                  gboolean (*put_open)(gpointer data),
                                   gpointer data);
 
 /** makes one step of all the photos of the run, those applied later included */

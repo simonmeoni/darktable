@@ -23,7 +23,9 @@
 #include "common/mipmap_cache.h"
 #include "develop/blend.h"
 #include "develop/develop.h"
+#include "gui/app/reglages/reglages_panel.h"
 #include "gui/app/versions/versions_calc.h"
+#include "gui/app/versions/versions_hand.h"
 #include "gui/app/versions/versions_state.h"
 
 #include <math.h>
@@ -187,10 +189,28 @@ static void _read(dt_develop_t *dev,
     p->off[g] = off[g] && !on[g] && g != DT_APP_GROUP_PROFILE;
 }
 
+typedef struct _open_t
+{
+  dt_app_photo_settings_t *p;
+  guint32 *masked;
+} _open_t;
+
+static gboolean _read_open(gpointer data)
+{
+  _open_t *open = data;
+  dt_app_reglages_end();
+  if(!dt_app_photo_settings_read(open->p)) return FALSE;
+  *open->masked = dt_app_masked_parts();
+  return TRUE;
+}
+
 gboolean dt_app_dev_read(const dt_imgid_t imgid,
                          dt_app_photo_settings_t *p,
                          guint32 *masked)
 {
+  // opened since it was asked for
+  _open_t open = { p, masked };
+  if(dt_app_hand_wait(imgid, _read_open, &open) == DT_APP_HAND_OPEN) return TRUE;
   // reading a photo that was never opened gives it darktable's first modules
   dt_app_state_t before = dt_app_state_read(imgid);
   dt_develop_t dev;
@@ -200,9 +220,11 @@ gboolean dt_app_dev_read(const dt_imgid_t imgid,
     _read(&dev, imgid, p);
     *masked = _masked(&dev);
     dt_dev_cleanup(&dev);
+    dt_app_hand_pause();
     if(before.settings != dt_app_state_hash(imgid)) dt_app_state_write(imgid, &before);
   }
   dt_app_state_clear(imgid, &before);
+  dt_app_hand_back(imgid);
   return read;
 }
 
@@ -305,18 +327,25 @@ static void _write_part(dt_develop_t *dev,
   g_free(params);
 }
 
+// it converts it too, for good
+static void _look_for_roll(dt_develop_t *dev,
+                           const dt_app_negative_state_t *from,
+                           dt_app_negative_seen_t *seen)
+{
+  const dt_app_negative_state_t turned = { .converted = TRUE };
+  if(dt_app_negative_needs_place(dev, &turned)) _make(dev, DT_APP_PART_WARMTH);
+  const dt_app_negative_look_t look = dt_app_negative_roll(from);
+  dt_app_negative_look(dev, &look, seen);
+}
+
 /* the photos of a roll share their film: the base, the balance and the sliders
    are those of the photo copied. How dense each one is belongs to it alone, and
    is looked for again. TRUE: this is no negative */
 static gboolean _paste_negative(dt_develop_t *dev,
                                 const dt_app_negative_state_t *from)
 {
-  // looking converts it too, for good
-  const dt_app_negative_state_t turned = { .converted = TRUE };
-  if(dt_app_negative_needs_place(dev, &turned)) _make(dev, DT_APP_PART_WARMTH);
-  const dt_app_negative_look_t look = dt_app_negative_roll(from);
   dt_app_negative_seen_t seen;
-  dt_app_negative_look(dev, &look, &seen);
+  _look_for_roll(dev, from, &seen);
   dt_app_negative_state_t to;
   dt_app_negative_read(dev, &to);
   to.converted = TRUE;
@@ -334,6 +363,17 @@ static void _turn(dt_develop_t *dev,
   if(!dt_app_negative_apply(&to, copied->reason, &copied->seen)) return;
   if(dt_app_negative_needs_place(dev, &to)) _make(dev, DT_APP_PART_WARMTH);
   dt_app_negative_write(dev, &to);
+}
+
+gboolean dt_app_dev_look(const dt_imgid_t imgid,
+                         const dt_app_negative_state_t *from,
+                         dt_app_negative_seen_t *seen)
+{
+  dt_develop_t dev;
+  if(!_open(&dev, imgid)) return FALSE;
+  _look_for_roll(&dev, from, seen);
+  dt_dev_cleanup(&dev);
+  return TRUE;
 }
 
 gboolean dt_app_dev_write(const dt_imgid_t imgid,
@@ -355,6 +395,7 @@ gboolean dt_app_dev_write(const dt_imgid_t imgid,
   for(int part = 0; part < DT_APP_PARTS; part++)
     if(parts & DT_APP_PART_BIT(part)) _write_part(&dev, &p, part);
   dt_app_negative_order(&dev);
+  dt_app_hand_pause();
   dt_database_start_transaction(darktable.db);
   dt_dev_write_history_ext(&dev, imgid);
   dt_database_release_transaction(darktable.db);

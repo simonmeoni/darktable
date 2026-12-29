@@ -17,7 +17,6 @@
 */
 
 #include "gui/app/versions/versions_copy.h"
-#include "common/undo.h"
 #include "control/jobs.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_probe.h"
@@ -287,29 +286,10 @@ typedef struct _asked_t
   guint message;
 } _asked_t;
 
-// seen: what the scan is, for a copy that has a negative in it
 static void _paste_now(const dt_app_copied_t *copied,
                        const dt_app_negative_seen_t *seen)
 {
-  dt_app_reglages_end();
-  dt_app_photo_settings_t p;
-  if(!dt_app_photo_settings_read(&p)) return;
-  // without a group, what was done half a second before is undone with it
-  dt_undo_start_group(darktable.undo, DT_UNDO_HISTORY);
-  if(seen)
-  {
-    p.negative.converted = TRUE;
-    p.negative.off = copied->negative.off;
-    p.negative.n = dt_app_negative_for_roll(&copied->negative, seen);
-    dt_app_photo_settings_write(&p, DT_APP_NEGATIVE_BIT);
-    // temperature and tint are not the same sliders any more
-    dt_app_photo_settings_read(&p);
-  }
-  dt_app_copy_onto(&copied->s, &copied->camera, copied->parts, &p.camera, &p.s);
-  dt_app_session_label("Réglages collés");
-  dt_app_photo_settings_write(&p, copied->parts);
-  dt_undo_end_group(darktable.undo);
-  dt_app_photo_changed();
+  if(!dt_app_paste_open(copied, seen)) return;
   dt_app_toast(seen && seen->positive
                ? "Réglages collés sur 1 photo. Elle ne ressemble pas à un négatif"
                : "Réglages collés sur 1 photo");

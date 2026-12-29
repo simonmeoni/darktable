@@ -29,6 +29,7 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/prereglages/prereglages_apply.h"
 #include "gui/app/prereglages/prereglages_panel.h"
+#include "gui/app/prereglages/prereglages_photo.h"
 #include "gui/app/revue/revue_batch.h"
 #include "gui/app/versions/versions_paste.h"
 
@@ -140,12 +141,9 @@ static gboolean _finished(gpointer data)
   return G_SOURCE_REMOVE;
 }
 
-// opened while its settings were written: what is on screen is older
-static gboolean _reread(gpointer data)
+static gboolean _put_open(gpointer data)
 {
-  if(dt_app_in_darkroom() && darktable.develop->image_storage.id == GPOINTER_TO_INT(data))
-    dt_dev_reload_history_items(darktable.develop);
-  return G_SOURCE_REMOVE;
+  return dt_app_photo_preset_apply(data);
 }
 
 static void _fail(_batch_t *batch,
@@ -173,11 +171,8 @@ static int32_t _run(dt_job_t *job)
     dt_image_full_path(imgid, path, sizeof(path), NULL);
     if(!g_file_test(path, G_FILE_TEST_IS_REGULAR))
       _fail(batch, imgid, "original introuvable");
-    else if(dt_app_preset_apply_with(&run, imgid, dt_app_preset_put, batch->preset))
-    {
+    else if(dt_app_preset_apply_with(&run, imgid, dt_app_preset_put, _put_open, batch->preset))
       batch->done++;
-      g_idle_add(_reread, GINT_TO_POINTER(imgid));
-    }
     else
       _fail(batch, imgid, "photo illisible");
     _trace(batch);
@@ -337,7 +332,7 @@ gboolean dt_app_preset_apply_named(dt_app_preset_run_t **run,
 {
   dt_app_preset_t *preset = dt_app_presets_find(name);
   if(!preset) return FALSE;
-  const gboolean applied = dt_app_preset_apply_with(run, imgid, dt_app_preset_put, preset);
+  const gboolean applied = dt_app_preset_apply_with(run, imgid, dt_app_preset_put, _put_open, preset);
   if(done) *done = applied;
   dt_app_preset_unref(preset);
   return TRUE;

@@ -461,16 +461,22 @@ static void _redo(void)
 
 // an undo lets GTK handle what waits: a second click then comes inside the
 // first undo, and must be done after it
+static gboolean _undoing = FALSE;
+
 static void _one_by_one(void (*step)(void))
 {
   static GQueue steps = G_QUEUE_INIT;
-  static gboolean busy = FALSE;
   g_queue_push_tail(&steps, step);
-  if(busy) return;
-  busy = TRUE;
+  if(_undoing) return;
+  _undoing = TRUE;
   void (*next)(void);
   while((next = g_queue_pop_head(&steps))) next();
-  busy = FALSE;
+  _undoing = FALSE;
+}
+
+gboolean dt_app_undoing(void)
+{
+  return _undoing;
 }
 
 void dt_app_undo(void)
