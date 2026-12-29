@@ -1527,6 +1527,13 @@ static gboolean _dev_load_requested_image(gpointer user_data)
     return G_SOURCE_REMOVE;
   }
 
+  if(dt_app_shell_photo_waits(imgid))
+  {
+    // an idle that comes back at once takes a whole core
+    g_usleep(2000);
+    return G_SOURCE_CONTINUE;
+  }
+
   // make sure we can destroy and re-setup the pixel pipes.
   // we acquire the pipe locks, which will block the processing threads
   // in darkroom mode before they touch the pipes (init buffers etc).
@@ -3995,6 +4002,8 @@ void enter(dt_view_t *self)
 
   // take a copy of the image struct for convenience.
 
+  // the job that writes it asks nothing of this thread before its end
+  while(dt_app_shell_photo_waits(dev->image_storage.id)) g_usleep(2000);
   dt_dev_load_image(darktable.develop, dev->image_storage.id);
 
   // seed the rowid tracker with the initial image's position so that, if the

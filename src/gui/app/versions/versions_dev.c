@@ -305,18 +305,25 @@ static void _write_part(dt_develop_t *dev,
   g_free(params);
 }
 
+// it converts it too, for good
+static void _look_for_roll(dt_develop_t *dev,
+                           const dt_app_negative_state_t *from,
+                           dt_app_negative_seen_t *seen)
+{
+  const dt_app_negative_state_t turned = { .converted = TRUE };
+  if(dt_app_negative_needs_place(dev, &turned)) _make(dev, DT_APP_PART_WARMTH);
+  const dt_app_negative_look_t look = dt_app_negative_roll(from);
+  dt_app_negative_look(dev, &look, seen);
+}
+
 /* the photos of a roll share their film: the base, the balance and the sliders
    are those of the photo copied. How dense each one is belongs to it alone, and
    is looked for again. TRUE: this is no negative */
 static gboolean _paste_negative(dt_develop_t *dev,
                                 const dt_app_negative_state_t *from)
 {
-  // looking converts it too, for good
-  const dt_app_negative_state_t turned = { .converted = TRUE };
-  if(dt_app_negative_needs_place(dev, &turned)) _make(dev, DT_APP_PART_WARMTH);
-  const dt_app_negative_look_t look = dt_app_negative_roll(from);
   dt_app_negative_seen_t seen;
-  dt_app_negative_look(dev, &look, &seen);
+  _look_for_roll(dev, from, &seen);
   dt_app_negative_state_t to;
   dt_app_negative_read(dev, &to);
   to.converted = TRUE;
@@ -334,6 +341,24 @@ static void _turn(dt_develop_t *dev,
   if(!dt_app_negative_apply(&to, copied->reason, &copied->seen)) return;
   if(dt_app_negative_needs_place(dev, &to)) _make(dev, DT_APP_PART_WARMTH);
   dt_app_negative_write(dev, &to);
+}
+
+gboolean dt_app_dev_look(const dt_imgid_t imgid,
+                         const dt_app_negative_state_t *from,
+                         dt_app_negative_seen_t *seen)
+{
+  dt_develop_t dev;
+  if(!_open(&dev, imgid)) return FALSE;
+  _look_for_roll(&dev, from, seen);
+  dt_dev_cleanup(&dev);
+  return TRUE;
+}
+
+static gint _slowly_ms = 0;
+
+void dt_app_dev_write_slowly(const int ms)
+{
+  g_atomic_int_set(&_slowly_ms, ms);
 }
 
 gboolean dt_app_dev_write(const dt_imgid_t imgid,
@@ -355,6 +380,7 @@ gboolean dt_app_dev_write(const dt_imgid_t imgid,
   for(int part = 0; part < DT_APP_PARTS; part++)
     if(parts & DT_APP_PART_BIT(part)) _write_part(&dev, &p, part);
   dt_app_negative_order(&dev);
+  g_usleep(1000 * g_atomic_int_get(&_slowly_ms));
   dt_database_start_transaction(darktable.db);
   dt_dev_write_history_ext(&dev, imgid);
   dt_database_release_transaction(darktable.db);

@@ -26,7 +26,10 @@
 #include "develop/develop.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/export/export_job.h"
+#include "gui/app/reglages/reglages_panel.h"
 #include "gui/app/revue/revue_batch.h"
+#include "gui/app/versions/versions_calc.h"
+#include "gui/app/versions/versions_session.h"
 #include "gui/app/versions/versions_state.h"
 
 #include <glib/gstdio.h>
@@ -60,6 +63,10 @@ typedef struct _run_t
 } _run_t;
 
 static _run_t *_running = NULL;
+// the photo that the job has to itself, from before it reads it to after it has
+// written it. Given to it by the GUI thread, that opens the photos: the one that
+// is open is never given, and this one is not opened before it is given back
+static gint _given = NO_IMGID;
 // steps that were undone or done again while a paste was stopping
 static GList *_waiting = NULL;
 // photos left before the end of a conversion, to write after what runs: _left_t
@@ -119,18 +126,17 @@ static char *_name(const dt_imgid_t imgid)
   return name;
 }
 
-// the photo view keeps its own copy of the settings, and writes it later
-static void _reload_open(const GPtrArray *photos)
+static gboolean _is_open(const dt_imgid_t imgid)
 {
-  if(!dt_app_in_darkroom()) return;
-  for(guint i = 0; i < photos->len; i++)
-    if(((_photo_t *)g_ptr_array_index(photos, i))->imgid == darktable.develop->image_storage.id)
-    {
-      dt_dev_reload_history_items(darktable.develop);
-      DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_HISTORY_INVALIDATED);
-      dt_app_photo_changed();
-      return;
-    }
+  return dt_app_in_darkroom() && darktable.develop->image_storage.id == imgid;
+}
+
+// the photo view keeps its own copy of the settings, and writes it later
+static void _reload_open(void)
+{
+  dt_dev_reload_history_items(darktable.develop);
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_HISTORY_INVALIDATED);
+  dt_app_photo_changed();
 }
 
 /* ---- the step to undo ---- */
@@ -148,18 +154,23 @@ static void _put(const GPtrArray *photos,
 {
   if(dt_app_in_darkroom()) dt_dev_write_history(darktable.develop);
   int newer = 0;
+  gboolean open = FALSE;
   dt_database_start_transaction(darktable.db);
   for(guint i = 0; i < photos->len; i++)
   {
     const _photo_t *photo = g_ptr_array_index(photos, i);
     if(!dt_image_exists(photo->imgid)) continue;
-    // changed since: that work is not thrown away
-    if(!dt_app_state_replace(photo->imgid, undo ? &photo->after : &photo->before,
-                             undo ? &photo->before : &photo->after))
+    const dt_app_state_t *from = undo ? &photo->after : &photo->before;
+    const dt_app_state_t *to = undo ? &photo->before : &photo->after;
+    if(dt_app_state_replace(photo->imgid, from, to))
+      open |= _is_open(photo->imgid);
+    // changed since: that work is not thrown away. The photo that was open has a
+    // step of its own, that may have been undone already
+    else if(dt_app_state_hash(photo->imgid) != to->settings)
       newer++;
   }
   dt_database_release_transaction(darktable.db);
-  _reload_open(photos);
+  if(open) _reload_open();
   if(newer)
   {
     char *text = newer == 1
@@ -222,6 +233,15 @@ static void _run_free(gpointer data)
   g_free(run);
 }
 
+static void _tell_converted(const dt_imgid_t imgid)
+{
+  char *name = _name(imgid);
+  char *text = g_strdup_printf("Négatif converti : %s", name);
+  dt_app_toast(text);
+  g_free(text);
+  g_free(name);
+}
+
 static void _tell(const _run_t *run)
 {
   const int done = run->step->photos->len, failed = run->failed->len;
@@ -235,10 +255,7 @@ static void _tell(const _run_t *run)
   }
   if(run->copied.turned && done)
   {
-    char *name = _name(GPOINTER_TO_INT(run->asked->data));
-    g_string_printf(text, "Négatif converti : %s", name);
-    dt_app_toast(text->str);
-    g_free(name);
+    _tell_converted(GPOINTER_TO_INT(run->asked->data));
     g_string_free(text, TRUE);
     return;
   }
@@ -274,10 +291,8 @@ static gboolean _finished(gpointer data)
   dt_app_progress_end(run->message);
   _trace(NULL);
   _tell(run);
-  if(run->step->undone)
-    _put(run->step->photos, TRUE);
-  else
-    _reload_open(run->step->photos);
+  if(run->step->undone || _waiting) dt_app_reglages_end();
+  if(run->step->undone) _put(run->step->photos, TRUE);
   while(_waiting)
   {
     _step_t *step = _waiting->data;
@@ -299,6 +314,191 @@ static void _keep_count(const _run_t *run)
   g_free(text);
 }
 
+/* ---- the photo that is open ---- */
+
+gboolean dt_app_paste_open(const dt_app_copied_t *copied,
+                           const dt_app_negative_seen_t *seen)
+{
+  // an undo lets GTK handle what waits, this may come in the middle of it
+  if(dt_app_undoing()) return FALSE;
+  dt_app_reglages_end();
+  dt_app_photo_settings_t p;
+  if(!dt_app_photo_settings_read(&p)) return FALSE;
+  // without a group, what was done half a second before is undone with it
+  dt_undo_start_group(darktable.undo, DT_UNDO_HISTORY);
+  if(copied->turned)
+  {
+    if(dt_app_negative_apply(&p.negative, copied->reason, &copied->seen))
+      dt_app_photo_settings_write(&p, DT_APP_NEGATIVE_BIT);
+  }
+  else
+  {
+    if(seen)
+    {
+      p.negative.converted = TRUE;
+      p.negative.off = copied->negative.off;
+      p.negative.n = dt_app_negative_for_roll(&copied->negative, seen);
+      dt_app_photo_settings_write(&p, DT_APP_NEGATIVE_BIT);
+      // temperature and tint are not the same sliders any more
+      dt_app_photo_settings_read(&p);
+    }
+    dt_app_copy_onto(&copied->s, &copied->camera, copied->parts, &p.camera, &p.s);
+    dt_app_session_label("Réglages collés");
+    dt_app_photo_settings_write(&p, copied->parts);
+  }
+  dt_undo_end_group(darktable.undo);
+  dt_dev_write_history(darktable.develop);
+  dt_app_photo_changed();
+  return TRUE;
+}
+
+/* ---- the job asks the GUI thread for each photo ---- */
+
+typedef enum _answer_t
+{
+  _LATER,  // it cannot be said yet
+  _GIVEN,  // the job writes it
+  _LOOK,   // it is open: its scan has to be looked at first
+  _DONE,   // it was open, and is written
+} _answer_t;
+
+typedef struct _call_t
+{
+  GMutex lock;
+  GCond told;
+  int users;
+  gboolean over;
+  const dt_app_copied_t *copied;
+  dt_imgid_t imgid;
+  gboolean looked;
+  dt_app_negative_seen_t seen;
+  _photo_t *photo;
+  _answer_t answer;
+} _call_t;
+
+static void _call_free(_call_t *call)
+{
+  g_mutex_lock(&call->lock);
+  const gboolean last = !--call->users;
+  g_mutex_unlock(&call->lock);
+  if(!last) return;
+  g_mutex_clear(&call->lock);
+  g_cond_clear(&call->told);
+  g_free(call);
+}
+
+static _answer_t _write_open(_call_t *call)
+{
+  if(dt_app_undoing()) return _LATER;
+  const dt_app_copied_t *copied = call->copied;
+  if(copied->parts & DT_APP_NEGATIVE_BIT && !copied->turned && !call->looked) return _LOOK;
+  dt_app_session_flush();
+  dt_app_state_t before = dt_app_state_read(call->imgid);
+  if(!dt_app_paste_open(copied, call->looked ? &call->seen : NULL))
+  {
+    dt_app_state_clear(call->imgid, &before);
+    return _LATER;
+  }
+  dt_app_state_changed(call->imgid);
+  call->photo->before = before;
+  call->photo->after = dt_app_state_read(call->imgid);
+  return _DONE;
+}
+
+static gboolean _called(gpointer data)
+{
+  _call_t *call = data;
+  g_mutex_lock(&call->lock);
+  // or the job has given up: the app quits
+  if(call->users > 1)
+  {
+    if(_is_open(call->imgid))
+      call->answer = _write_open(call);
+    else
+    {
+      g_atomic_int_set(&_given, call->imgid);
+      call->answer = _GIVEN;
+    }
+  }
+  call->over = TRUE;
+  g_cond_signal(&call->told);
+  g_mutex_unlock(&call->lock);
+  _call_free(call);
+  return G_SOURCE_REMOVE;
+}
+
+// waits for the GUI thread, that may be waiting for this one to quit
+static _answer_t _ask(const dt_app_copied_t *copied,
+                      _photo_t *photo,
+                      const dt_app_negative_seen_t *seen)
+{
+  _call_t *call = g_new0(_call_t, 1);
+  g_mutex_init(&call->lock);
+  g_cond_init(&call->told);
+  call->users = 2;
+  call->copied = copied;
+  call->imgid = photo->imgid;
+  call->photo = photo;
+  call->looked = seen != NULL;
+  if(seen) call->seen = *seen;
+  g_idle_add_full(G_PRIORITY_DEFAULT, _called, call, NULL);
+  g_mutex_lock(&call->lock);
+  while(!call->over && dt_control_running())
+    g_cond_wait_until(&call->told, &call->lock, g_get_monotonic_time() + 100 * G_TIME_SPAN_MILLISECOND);
+  const _answer_t answer = call->answer;
+  g_mutex_unlock(&call->lock);
+  _call_free(call);
+  return answer;
+}
+
+gboolean dt_app_shell_photo_waits(const dt_imgid_t imgid)
+{
+  return dt_is_valid_imgid(imgid) && g_atomic_int_get(&_given) == imgid;
+}
+
+/* ---- one photo after the other ---- */
+
+typedef enum _end_t
+{
+  _WRITTEN,
+  _UNREADABLE,
+  _CUT,        // stopped before anything was done to it
+} _end_t;
+
+static _end_t _write(const _run_t *run,
+                     _photo_t *photo,
+                     gboolean *positive)
+{
+  const dt_imgid_t imgid = photo->imgid;
+  dt_app_negative_seen_t seen;
+  gboolean looked = FALSE;
+  _answer_t answer;
+  while((answer = _ask(&run->copied, photo, looked ? &seen : NULL)) != _GIVEN)
+  {
+    if(answer == _DONE)
+    {
+      *positive = looked && seen.positive;
+      return _WRITTEN;
+    }
+    if(g_atomic_int_get(&run->stop) || !dt_control_running()) return _CUT;
+    if(answer == _LATER)
+      g_usleep(50000);
+    else if(!(looked = dt_app_dev_look(imgid, &run->copied.negative, &seen)))
+      return _UNREADABLE;
+  }
+  photo->before = dt_app_state_read(imgid);
+  const gboolean written = dt_app_dev_write(imgid, &run->copied, positive);
+  if(written)
+  {
+    dt_app_state_changed(imgid);
+    photo->after = dt_app_state_read(imgid);
+  }
+  else
+    dt_app_state_clear(imgid, &photo->before);
+  g_atomic_int_set(&_given, NO_IMGID);
+  return written ? _WRITTEN : _UNREADABLE;
+}
+
 static int32_t _work(dt_job_t *job)
 {
   _run_t *run = dt_control_job_get_params(job);
@@ -309,19 +509,17 @@ static int32_t _work(dt_job_t *job)
     const dt_imgid_t imgid = GPOINTER_TO_INT(l->data);
     _photo_t *photo = g_new0(_photo_t, 1);
     photo->imgid = imgid;
-    photo->before = dt_app_state_read(imgid);
-    gboolean positive;
-    if(dt_app_dev_write(imgid, &run->copied, &positive))
+    gboolean positive = FALSE;
+    const _end_t end = _write(run, photo, &positive);
+    if(end == _WRITTEN)
     {
       run->positives += positive;
-      dt_app_state_changed(imgid);
-      photo->after = dt_app_state_read(imgid);
       g_ptr_array_add(run->step->photos, photo);
     }
     else
     {
-      dt_app_state_clear(imgid, &photo->before);
       g_free(photo);
+      if(end == _CUT) break;
       g_ptr_array_add(run->failed, _name(imgid));
     }
     _keep_count(run);
@@ -363,8 +561,32 @@ static void _go(GList *photos,
   dt_control_add_job(DT_JOB_QUEUE_USER_BG, job);
 }
 
+// those that are open again: at once, even if a paste is running, that never
+// writes the open photo itself
+static void _write_left_open(void)
+{
+  for(GList *l = _left, *next; l; l = next)
+  {
+    next = g_list_next(l);
+    _left_t *t = l->data;
+    if(!t->copied.turned || !_is_open(t->imgid)) continue;
+    if(!dt_app_paste_open(&t->copied, NULL)) return;
+    dt_app_state_changed(t->imgid);
+    _tell_converted(t->imgid);
+    _left = g_list_delete_link(_left, l);
+    g_free(t);
+    dt_app_export_question_ends();
+  }
+}
+
 static gboolean _try_left(gpointer data)
 {
+  if(!_held) _write_left_open();
+  if(!_left)
+  {
+    _left_id = 0;
+    return G_SOURCE_REMOVE;
+  }
   if(_running || _held) return G_SOURCE_CONTINUE;
   _left_t *t = _left->data;
   _left = g_list_delete_link(_left, _left);

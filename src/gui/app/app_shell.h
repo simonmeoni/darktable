@@ -442,6 +442,10 @@ void dt_app_shell_photo_asked(void);
 /** it is about to forget it: what was done to it since is written too */
 void dt_app_shell_photo_leaves(void);
 
+/** a job is writing the settings of that photo: it is not to be read before the
+ *  end. Any thread. */
+gboolean dt_app_shell_photo_waits(const dt_imgid_t imgid);
+
 /** the photo view has just read a photo, the same one again included: to call
  *  before anybody is told, and before any key can come */
 void dt_app_shell_photo_read(void);

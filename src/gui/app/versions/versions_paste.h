@@ -33,6 +33,13 @@ void dt_app_paste_start(GList *photos,
 void dt_app_paste_left(const dt_imgid_t imgid,
                        const dt_app_copied_t *copied);
 
+/** the same at once for the open photo, as an ordinary step of its own after
+ *  what was done to it: in the library too when it returns. seen: what the scan
+ *  is, for a copy that has the negative of another photo in it. FALSE: that
+ *  photo is not ready, nothing was done. GUI thread. */
+gboolean dt_app_paste_open(const dt_app_copied_t *copied,
+                           const dt_app_negative_seen_t *seen);
+
 gboolean dt_app_paste_running(void);
 
 /** what changes the open photo as a whole waits for the end of a paste, that

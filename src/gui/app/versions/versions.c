@@ -495,6 +495,12 @@ static gboolean _paste_key(void)
   return TRUE;
 }
 
+static void _slowly(const char *argument,
+                    GString *answer)
+{
+  dt_app_dev_write_slowly(atoi(argument));
+}
+
 void dt_app_versions_register(void)
 {
   static const dt_app_key_t keys[] =
@@ -524,6 +530,7 @@ void dt_app_versions_register(void)
   dt_app_versions_store_register(_update_later);
   dt_app_session_register(_update_later);
   dt_app_probe_connect("versions-state", _state);
+  dt_app_probe_connect("paste-slowly", _slowly);
   DT_CONTROL_SIGNAL_CONNECT(DT_SIGNAL_DEVELOP_MIPMAP_UPDATED, _thumb_updated, NULL);
 }
 
