@@ -506,6 +506,29 @@ static int _sides(const _scan_t *s, const float base[3])
   return sides;
 }
 
+/* the bare film goes around the picture, or is a strip beside it. A shadow of the
+   picture is as even and as light, but it is in the picture too, and touches
+   one side of it or two */
+static gboolean _is_edge(const _scan_t *s, const float base[3], const float middle[4])
+{
+  const int sides = _sides(s, base);
+  if(sides == 4) return TRUE;
+  if(sides < 2) return FALSE;
+  const size_t n = (size_t)s->w * s->h;
+  size_t all = 0, inside = 0;
+  for(size_t k = 0; k < n; k++)
+  {
+    if(s->outside[k]
+       || fabsf(s->d[3 * k] - base[0]) >= 0.05f
+       || fabsf(s->d[3 * k + 1] - base[1]) >= 0.05f
+       || fabsf(s->d[3 * k + 2] - base[2]) >= 0.05f)
+      continue;
+    all++;
+    inside += _in_frame(s, middle, k);
+  }
+  return inside < (sides == 3 ? 0.3 : 0.15) * all;
+}
+
 /* the light of the scanner seen beside the film or through its holes: it is
    burnt, or it lacks the orange of the film, or there is another plateau, the
    film, below it */
@@ -690,7 +713,7 @@ dt_app_negative_doubt_t dt_app_negative_analyse(const float *rgb,
   film->color = ask->film < 0 ? !gray : ask->film > 0;
   _develop(base, seen[2], seen[1], ask->balance, film);
 
-  const gboolean edge = found && (orange || _sides(&s, plateau[first]) >= 2);
+  const gboolean edge = found && _is_edge(&s, plateau[first], middle_frame);
   doubt = ask->base || edge ? DT_APP_NEGATIVE_SURE
           : !gray && !orange && _spread(base) < 0.12f ? DT_APP_NEGATIVE_POSITIVE
                                                       : DT_APP_NEGATIVE_NO_EDGE;

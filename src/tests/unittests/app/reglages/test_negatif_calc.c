@@ -64,6 +64,7 @@ typedef struct _scan_t
   gboolean dust;
   gboolean gray;
   gboolean sky;    // even, as far as the border
+  gboolean shadow; // black at the foot of the picture, as light as the bare film
 } _scan_t;
 
 static float *_negative(const _scan_t *s)
@@ -79,6 +80,7 @@ static float *_negative(const _scan_t *s)
       double p[3];
       _scene(x, y, s->gray, p);
       if(s->sky && y < H / 2) p[0] = p[1] = p[2] = 0.3;
+      if(s->shadow && y > 2 * H / 3) p[0] = p[1] = p[2] = 0.0;
       for(int c = 0; c < 3; c++)
       {
         const double grain = 1.0 + 0.004 * (rand() / (double)RAND_MAX - 0.5);
@@ -147,15 +149,19 @@ static void _test_even_sky(void **state)
   }
 }
 
-// without any bare film the brightest of the picture is close to the base
+// without any bare film the brightest of the picture is close to the base. It is
+// a guess, and said to be one: a shadow of the picture is not the edge
 static void _test_base_guessed(void **state)
 {
   const float holders[] = { -1.0f, 0.0005f, 1.0f };
-  for(int h = 0; h < 3; h++)
+  for(int h = 0; h < 6; h++)
   {
-    const _scan_t s = { .base = _orange, .gamma = _color_gamma, .holder = holders[h] };
+    const _scan_t s = { .base = _orange,
+                        .gamma = _color_gamma,
+                        .holder = holders[h % 3],
+                        .shadow = h > 2 };
     dt_app_negative_film_t film;
-    assert_true(_look(&s, NULL, &film) <= DT_APP_NEGATIVE_NO_EDGE);
+    assert_int_equal(_look(&s, NULL, &film), DT_APP_NEGATIVE_NO_EDGE);
     assert_true(film.color);
     for(int c = 0; c < 3; c++) assert_float_equal(film.base[c] / s.base[c], 0.9, 0.16);
   }
