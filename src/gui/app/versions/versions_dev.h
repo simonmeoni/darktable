@@ -60,9 +60,6 @@ gboolean dt_app_dev_look(const dt_imgid_t imgid,
                          const dt_app_negative_state_t *from,
                          dt_app_negative_seen_t *seen);
 
-/** for the tests: how long each photo waits between its reading and its writing */
-void dt_app_dev_write_slowly(const int ms);
-
 /** the parts of the open photo that work inside a mask, or are blended by
  *  darktable: they are not copied, neither with it nor without */
 guint32 dt_app_masked_parts(void);

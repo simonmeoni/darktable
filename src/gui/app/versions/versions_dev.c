@@ -24,6 +24,7 @@
 #include "develop/blend.h"
 #include "develop/develop.h"
 #include "gui/app/versions/versions_calc.h"
+#include "gui/app/versions/versions_hand.h"
 #include "gui/app/versions/versions_state.h"
 
 #include <math.h>
@@ -354,13 +355,6 @@ gboolean dt_app_dev_look(const dt_imgid_t imgid,
   return TRUE;
 }
 
-static gint _slowly_ms = 0;
-
-void dt_app_dev_write_slowly(const int ms)
-{
-  g_atomic_int_set(&_slowly_ms, ms);
-}
-
 gboolean dt_app_dev_write(const dt_imgid_t imgid,
                           const dt_app_copied_t *copied,
                           gboolean *positive)
@@ -380,7 +374,7 @@ gboolean dt_app_dev_write(const dt_imgid_t imgid,
   for(int part = 0; part < DT_APP_PARTS; part++)
     if(parts & DT_APP_PART_BIT(part)) _write_part(&dev, &p, part);
   dt_app_negative_order(&dev);
-  g_usleep(1000 * g_atomic_int_get(&_slowly_ms));
+  dt_app_hand_pause();
   dt_database_start_transaction(darktable.db);
   dt_dev_write_history_ext(&dev, imgid);
   dt_database_release_transaction(darktable.db);

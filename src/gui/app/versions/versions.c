@@ -27,6 +27,7 @@
 #include "gui/app/reglages/reglages_panel.h"
 #include "gui/app/versions/versions_compare.h"
 #include "gui/app/versions/versions_copy.h"
+#include "gui/app/versions/versions_hand.h"
 #include "gui/app/versions/versions_paste.h"
 #include "gui/app/versions/versions_session.h"
 #include "gui/app/versions/versions_store.h"
@@ -498,7 +499,7 @@ static gboolean _paste_key(void)
 static void _slowly(const char *argument,
                     GString *answer)
 {
-  dt_app_dev_write_slowly(atoi(argument));
+  dt_app_hand_slowly(atoi(argument));
 }
 
 void dt_app_versions_register(void)

@@ -925,7 +925,7 @@ dt_app_resumed_t *dt_app_resume_photo(const char *path,
   }
   settings.file = file;
   settings.t = dt_app_lr_translate(file, TRUE);
-  if(dt_app_preset_apply_with(run, imgid, _put, &settings))
+  if(dt_app_preset_apply_with(run, imgid, _put, NULL, &settings))
     resumed->t = settings.t;
   else
   {
