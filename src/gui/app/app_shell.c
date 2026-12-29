@@ -541,6 +541,9 @@ void dt_app_shell_photo_read(void)
   const _tool_t *settings = _tool("reglages");
   if(settings && settings->content && dt_app_in_darkroom())
     settings->def.photo_changed(darktable.develop->image_storage.id);
+  // the values alone: the focus of its module waits for _update()
+  if(_s.live && !strcmp(_s.live->def.id, "recadrer") && dt_app_in_darkroom())
+    _s.live->def.history_changed();
 }
 
 static void _image_changed(gpointer instance,
