@@ -308,6 +308,8 @@ static void _state(const char *argument, GString *answer)
     const dt_app_key_row_t *row = l->data;
     g_string_append(answer, l == rows ? "{\"label\":" : ",{\"label\":");
     dt_app_probe_string(answer, row->label);
+    g_string_append(answer, ",\"group\":");
+    dt_app_probe_string(answer, row->group ? row->group : "");
     g_string_append(answer, ",\"keys\":[");
     for(const GList *k = row->keys; k; k = g_list_next(k))
     {

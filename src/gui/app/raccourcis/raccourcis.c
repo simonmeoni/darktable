@@ -89,16 +89,29 @@ static GtkWidget *_keys_new(const dt_app_key_row_t *row)
   return box;
 }
 
-static GtkWidget *_grid_new(void)
+// one screen after the other: the same key does another thing in each
+static GtkWidget *_groups_new(void)
 {
-  GtkWidget *grid = gtk_grid_new();
-  gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
-  gtk_grid_set_column_spacing(GTK_GRID(grid), 28);
+  GtkWidget *all = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_set_name(all, "app-keys");
+  GtkWidget *grid = NULL;
+  const char *group = NULL;
   GList *rows = dt_app_command_rows();
   int i = 0;
   for(const GList *l = rows; l; l = g_list_next(l), i++)
   {
     const dt_app_key_row_t *r = l->data;
+    if(!grid || g_strcmp0(group, r->group))
+    {
+      group = r->group;
+      i = 0;
+      grid = gtk_grid_new();
+      gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
+      gtk_grid_set_column_spacing(GTK_GRID(grid), 28);
+      GtkWidget *title = dt_app_text_new(group ? group : "", DT_APP_TEXT_SECTION);
+      if(l != rows) gtk_widget_set_margin_top(title, 10);
+      dt_gui_box_add(all, title, grid);
+    }
     GtkWidget *name = gtk_label_new(r->label);
     gtk_widget_set_hexpand(name, TRUE);
     gtk_widget_set_halign(name, GTK_ALIGN_START);
@@ -108,7 +121,7 @@ static GtkWidget *_grid_new(void)
     gtk_grid_attach(GTK_GRID(grid), row, i % 2, i / 2, 1, 1);
   }
   dt_app_command_rows_free(rows);
-  return grid;
+  return all;
 }
 
 // out of the handler of a button that is about to go
@@ -117,7 +130,7 @@ static gboolean _fill(gpointer data)
   _s.fill_id = 0;
   GtkWidget *old = gtk_bin_get_child(GTK_BIN(_s.place));
   if(old) gtk_widget_destroy(old);
-  gtk_container_add(GTK_CONTAINER(_s.place), _grid_new());
+  gtk_container_add(GTK_CONTAINER(_s.place), _groups_new());
   gtk_widget_show_all(_s.place);
   gtk_widget_set_visible(_s.reset, dt_app_command_any_changed());
   return G_SOURCE_REMOVE;
@@ -138,9 +151,11 @@ static GtkWidget *_build(void)
   gtk_widget_set_name(_s.reset, "app-keys-reset");
   gtk_widget_show_all(_s.reset);
   gtk_widget_set_no_show_all(_s.reset, TRUE);
-  gtk_widget_set_halign(_s.reset, GTK_ALIGN_START);
+  gtk_widget_set_valign(_s.reset, GTK_ALIGN_CENTER);
+  gtk_widget_set_hexpand(_s.note, TRUE);
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-  dt_gui_box_add(box, _s.note, _s.place, _s.reset);
+  // above the list, that is longer than the window
+  dt_gui_box_add(box, dt_gui_hbox(_s.note, _s.reset), _s.place);
   _fill(NULL);
   return box;
 }

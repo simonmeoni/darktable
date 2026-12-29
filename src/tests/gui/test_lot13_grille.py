@@ -1,4 +1,4 @@
-"""the grid by the keys, the photos rejected, the film strip by one click."""
+"""the grid by the keys, and the photos rejected in it."""
 
 APP = {"pictures": 40, "raw": False}
 

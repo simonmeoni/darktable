@@ -1147,10 +1147,10 @@ void dt_app_revue_register(void)
 {
   static const dt_app_key_t keys[] =
   {
-    { "retouche/revue-suivante", "n", "Revoir les défauts trouvés, le suivant", "revue", _review_next },
-    { "retouche/revue-avant", "<Shift>n", "Le défaut d’avant", "revue", _review_before },
-    { "retouche/revue-corriger", "Return", "Corriger ce défaut", "revue", _review_accept },
-    { "retouche/revue-refuser", "BackSpace", "Refuser ce défaut", "revue", _review_refuse },
+    { "retouche/revue-suivante", "n", "Revoir les défauts trouvés, le suivant", "Revue des défauts", _review_next },
+    { "retouche/revue-avant", "<Shift>n", "Le défaut d’avant", "Revue des défauts", _review_before },
+    { "retouche/revue-corriger", "Return", "Corriger ce défaut", "Revue des défauts", _review_accept },
+    { "retouche/revue-refuser", "BackSpace", "Refuser ce défaut", "Revue des défauts", _review_refuse },
     { NULL }
   };
   dt_app_pairs_register();

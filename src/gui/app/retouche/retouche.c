@@ -1582,20 +1582,20 @@ void dt_app_retouche_register(void)
 {
   static const dt_app_key_t keys[] =
   {
-    { "retouche/balayer", "space", "Balayer la photo zoomée", "retouche", _sweep },
-    { "retouche/autre-source", "slash", "Autre source", "retouche", _other_source },
-    { "retouche/supprimer", "BackSpace", "Supprimer la correction", "retouche", _remove },
+    { "retouche/balayer", "space", "Balayer la photo zoomée", "Retouche", _sweep },
+    { "retouche/autre-source", "slash", "Autre source", "Retouche", _other_source },
+    { "retouche/supprimer", "BackSpace", "Supprimer la correction", "Retouche", _remove },
     { "retouche/supprimer-2", "Delete", NULL, NULL, _remove },
-    { "retouche/sans", "v", "Voir sans cette correction", "retouche", _leave_out, _put_back },
-    { "retouche/original", "o", "Voir l’original", "retouche", _original, _original_end },
-    { "retouche/taches", "a", "Visualiser les taches", "retouche", _reveal },
+    { "retouche/sans", "v", "Voir sans cette correction", "Retouche", _leave_out, _put_back },
+    { "retouche/original", "o", "Voir l’original", "Retouche", _original, _original_end },
+    { "retouche/taches", "a", "Visualiser les taches", "Retouche", _reveal },
     // listed by the frame, that has it for the other tools
     { "retouche/reperes", "h", NULL, NULL, _hide_marks },
-    { "retouche/taille", "", "Taille", "retouche", .shown = "[ ]" },
-    { "retouche/taille-2", "", "Taille", "retouche", .shown = "Option + molette" },
-    { "retouche/douceur", "", "Douceur du bord", "retouche", .shown = "Maj + [ ]" },
-    { "retouche/douceur-2", "", "Douceur du bord", "retouche", .shown = "Maj + molette" },
-    { "retouche/supprimer-3", "", "Supprimer une ou plusieurs corrections", "retouche",
+    { "retouche/taille", "", "Taille", "Retouche", .shown = "[ ]" },
+    { "retouche/taille-2", "", "Taille", "Retouche", .shown = "Option + molette" },
+    { "retouche/douceur", "", "Douceur du bord", "Retouche", .shown = "Maj + [ ]" },
+    { "retouche/douceur-2", "", "Douceur du bord", "Retouche", .shown = "Maj + molette" },
+    { "retouche/supprimer-3", "", "Supprimer une ou plusieurs corrections", "Retouche",
       .shown = "Option + clic ou glisser" },
     { NULL }
   };

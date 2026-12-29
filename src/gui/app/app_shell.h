@@ -76,8 +76,8 @@ typedef struct dt_app_key_t
   /** its line in the list of shortcuts, in French. Lines of the same label
    *  and group are one line with several keys. NULL: not listed. */
   const char *label;
-  /** the lines of a group stay together, in the order of the first ones.
-   *  NULL: after the others. */
+  /** the screen they are for, a heading in the list: "Masques". The lines of
+   *  a group stay together, in the order of the first ones. */
   const char *group;
   /** TRUE: done. FALSE: not for me now, the next one with that key is asked.
    *  NULL for a line about the mouse: see shown */

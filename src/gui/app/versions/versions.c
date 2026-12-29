@@ -500,9 +500,9 @@ void dt_app_versions_register(void)
 {
   static const dt_app_key_t keys[] =
   {
-    { "versions/copier", "<Primary><Shift>c", "Copier / coller les réglages", "app", _copy_key,
+    { "versions/copier", "<Primary><Shift>c", "Copier / coller les réglages", "Partout", _copy_key,
       .everywhere = TRUE },
-    { "versions/coller", "<Primary><Shift>v", "Copier / coller les réglages", "app", _paste_key,
+    { "versions/coller", "<Primary><Shift>v", "Copier / coller les réglages", "Partout", _paste_key,
       .everywhere = TRUE },
     { NULL }
   };
