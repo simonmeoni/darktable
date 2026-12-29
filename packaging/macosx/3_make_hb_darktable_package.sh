@@ -112,6 +112,36 @@ function reset_exec_path {
         hbDependencies=$(echo "$oToolLDependencies" | grep "$homebrewHome")
     fi
 
+    # Get shared library id name of current executable
+    oToolDDependencies=$(otool -D "$1" 2>/dev/null | sort | uniq)
+
+    # One install_name_tool per file: one per dependency took 7 of the 8 minutes
+    # of the packaging. Files that use @loader_path keep the step by step way
+    # below, and so does a file whose batch fails: it is then left untouched
+    if ! otool -L "$1" 2>/dev/null | grep -q '@loader_path'; then
+        local changes=()
+        for hbDependency in $(echo "$hbDependencies" | sort -u); do
+            changes+=(-change "$hbDependency" "@executable_path/../Resources/lib/$(basename "$hbDependency")")
+        done
+        for oToolRpath in $(otool -L "$1" 2>/dev/null | grep '@rpath' | cut -d\( -f1 | sort -u); do
+            oToolRpathNew=${oToolRpath#@rpath/}
+            if [[ "$oToolRpathNew" != "libdarktable.dylib" ]]; then
+                changes+=(-change "$oToolRpath" "@executable_path/../Resources/lib/$oToolRpathNew")
+            fi
+        done
+        if [[ "$oToolDDependencies" == *"$homebrewHome"* ]]; then
+            changes+=(-id "@executable_path/../Resources${1#$dtResourcesDir}")
+        fi
+        if [[ ${#changes[@]} -eq 0 ]]; then
+            return 0
+        fi
+        echo "Resetting paths of $libraryOrigFile"
+        if install_name_tool "${changes[@]}" "$1"; then
+            return 0
+        fi
+        echo "Resetting paths of $libraryOrigFile one by one"
+    fi
+
     # Check for any homebrew dependencies
     if [[ -n "$hbDependencies" && "$hbDependencies" != "" ]]; then
 
@@ -137,9 +167,6 @@ function reset_exec_path {
         done
 
     fi
-
-    # Get shared library id name of current executable
-    oToolDDependencies=$(otool -D "$1" 2>/dev/null | sort | uniq)
 
     # Set correct ID to new destination if required
     if [[ "$oToolDDependencies" == *"$homebrewHome"* ]]; then
