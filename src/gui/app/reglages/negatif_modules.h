@@ -107,9 +107,24 @@ void dt_app_negative_look(dt_develop_t *dev,
                           const dt_app_negative_look_t *look,
                           dt_app_negative_seen_t *seen);
 
-/** the same for the photo on screen, in a job. done runs on the GUI thread; seen
- *  is NULL if that photo is not there any more. FALSE: another one is running */
-typedef void (*dt_app_negative_done_t)(const dt_app_negative_seen_t *seen,
+/** what was asked for */
+typedef enum dt_app_negative_reason_t
+{
+  DT_APP_NEGATIVE_CONVERT = 0, // everything anew
+  DT_APP_NEGATIVE_FILM,        // the sliders stay
+  DT_APP_NEGATIVE_GRAY
+} dt_app_negative_reason_t;
+
+/** what was seen goes in the conversion. FALSE: there is nothing to do with it */
+gboolean dt_app_negative_apply(dt_app_negative_state_t *state,
+                               const dt_app_negative_reason_t reason,
+                               const dt_app_negative_seen_t *seen);
+
+/** the same for the photo on screen, in a job, after those asked before. done
+ *  runs on the GUI thread; the photo on screen may be another one by then. FALSE:
+ *  that photo is being looked at already, and the person is told */
+typedef void (*dt_app_negative_done_t)(const dt_imgid_t imgid,
+                                       const dt_app_negative_seen_t *seen,
                                        gpointer data);
 gboolean dt_app_negative_look_start(const dt_app_negative_look_t *look,
                                     dt_app_negative_done_t done,

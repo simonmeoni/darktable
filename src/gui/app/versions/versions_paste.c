@@ -61,8 +61,17 @@ typedef struct _run_t
 static _run_t *_running = NULL;
 // steps that were undone or done again while a paste was stopping
 static GList *_waiting = NULL;
+// photos left before the end of a conversion, to write after what runs: _left_t
+static GList *_left = NULL;
+static guint _left_id = 0;
 // why nothing may be pasted now, NULL: nothing prevents it
 static const char *_held = NULL, *_unfinished = NULL;
+
+typedef struct _left_t
+{
+  dt_imgid_t imgid;
+  dt_app_copied_t copied;
+} _left_t;
 
 void dt_app_paste_hold(const char *why,
                        const char *unfinished)
@@ -74,7 +83,9 @@ void dt_app_paste_hold(const char *why,
 
 const char *dt_app_paste_unfinished(void)
 {
-  return _running ? "Le collage des réglages n’est pas fini" : _unfinished;
+  return (_running && _running->copied.turned) || (_left && !_running && !_unfinished)
+           ? "La conversion d’un négatif n’est pas finie"
+         : _running ? "Le collage des réglages n’est pas fini" : _unfinished;
 }
 
 gboolean dt_app_paste_running(void)
@@ -84,7 +95,10 @@ gboolean dt_app_paste_running(void)
 
 gboolean dt_app_paste_refuses(void)
 {
-  if(_running || _held) dt_app_toast(_held ? _held : "Attends la fin du collage des réglages");
+  if(_running || _held)
+    dt_app_toast(_held                     ? _held
+                 : _running->copied.turned ? "Attends la fin de la conversion du négatif"
+                                           : "Attends la fin du collage des réglages");
   return _running != NULL || _held;
 }
 
@@ -213,7 +227,17 @@ static void _tell(const _run_t *run)
   GString *text = g_string_new(NULL);
   if(run->step->undone)
   {
-    dt_app_toast(done ? "Collage arrêté et annulé" : "Collage arrêté");
+    dt_app_toast(run->copied.turned ? "Conversion annulée"
+                 : done ? "Collage arrêté et annulé" : "Collage arrêté");
+    g_string_free(text, TRUE);
+    return;
+  }
+  if(run->copied.turned && done)
+  {
+    char *name = _name(GPOINTER_TO_INT(run->asked->data));
+    g_string_printf(text, "Négatif converti : %s", name);
+    dt_app_toast(text->str);
+    g_free(name);
     g_string_free(text, TRUE);
     return;
   }
@@ -262,6 +286,8 @@ static gboolean _finished(gpointer data)
 
 static void _keep_count(const _run_t *run)
 {
+  // the next start tells of a paste
+  if(run->copied.turned) return;
   const int done = run->step->photos->len;
   char *text = g_strdup_printf("%d/%d/%d", done + (int)run->failed->len, done, run->count);
   _trace(text);
@@ -305,6 +331,53 @@ static void _stop(gpointer data)
   if(_running) g_atomic_int_set(&_running->stop, 1);
 }
 
+// the caller has seen that nothing prevents it
+static void _go(GList *photos,
+                const dt_app_copied_t *copied)
+{
+  _run_t *run = g_new0(_run_t, 1);
+  run->copied = *copied;
+  run->asked = photos;
+  run->count = g_list_length(photos);
+  run->step = g_new0(_step_t, 1);
+  run->step->users = 2;
+  run->step->photos = g_ptr_array_new_with_free_func(_photo_free);
+  run->failed = g_ptr_array_new_with_free_func(g_free);
+  run->message = dt_app_progress_start(copied->turned ? "Conversion du négatif…"
+                                                      : "Collage des réglages…", _stop, NULL);
+  _running = run;
+  // a group, or a second one in the same half second would be the same step
+  dt_undo_start_group(darktable.undo, DT_UNDO_APP_SETTINGS);
+  dt_undo_record(darktable.undo, NULL, DT_UNDO_APP_SETTINGS, run->step, _pop, _step_free);
+  dt_undo_end_group(darktable.undo);
+  _keep_count(run);
+  dt_job_t *job = dt_control_job_create(_work, "app paste settings");
+  dt_control_job_set_params(job, run, NULL);
+  dt_control_add_job(DT_JOB_QUEUE_USER_BG, job);
+}
+
+static gboolean _try_left(gpointer data)
+{
+  if(_running || _held) return G_SOURCE_CONTINUE;
+  _left_t *t = _left->data;
+  _left = g_list_delete_link(_left, _left);
+  _go(g_list_append(NULL, GINT_TO_POINTER(t->imgid)), &t->copied);
+  g_free(t);
+  if(_left) return G_SOURCE_CONTINUE;
+  _left_id = 0;
+  return G_SOURCE_REMOVE;
+}
+
+void dt_app_paste_left(const dt_imgid_t imgid,
+                       const dt_app_copied_t *copied)
+{
+  _left_t *t = g_new0(_left_t, 1);
+  t->imgid = imgid;
+  t->copied = *copied;
+  _left = g_list_append(_left, t);
+  if(!_left_id && _try_left(NULL)) _left_id = g_timeout_add(100, _try_left, NULL);
+}
+
 void dt_app_paste_start(GList *photos,
                         const dt_app_copied_t *copied)
 {
@@ -319,24 +392,7 @@ void dt_app_paste_start(GList *photos,
     g_list_free(photos);
     return;
   }
-  _run_t *run = g_new0(_run_t, 1);
-  run->copied = *copied;
-  run->asked = photos;
-  run->count = g_list_length(photos);
-  run->step = g_new0(_step_t, 1);
-  run->step->users = 2;
-  run->step->photos = g_ptr_array_new_with_free_func(_photo_free);
-  run->failed = g_ptr_array_new_with_free_func(g_free);
-  run->message = dt_app_progress_start("Collage des réglages…", _stop, NULL);
-  _running = run;
-  // a group, or a second one in the same half second would be the same step
-  dt_undo_start_group(darktable.undo, DT_UNDO_APP_SETTINGS);
-  dt_undo_record(darktable.undo, NULL, DT_UNDO_APP_SETTINGS, run->step, _pop, _step_free);
-  dt_undo_end_group(darktable.undo);
-  _keep_count(run);
-  dt_job_t *job = dt_control_job_create(_work, "app paste settings");
-  dt_control_job_set_params(job, run, NULL);
-  dt_control_add_job(DT_JOB_QUEUE_USER_BG, job);
+  _go(photos, copied);
 }
 
 void dt_app_paste_tell_interrupted(void)

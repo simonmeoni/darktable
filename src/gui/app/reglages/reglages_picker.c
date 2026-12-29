@@ -22,6 +22,7 @@
 #include "common/mipmap_cache.h"
 #include "develop/develop.h"
 #include "develop/imageop_math.h"
+#include "gui/app/app_internal.h"
 #include "gui/app/app_shell.h"
 
 #include <math.h>
@@ -107,11 +108,17 @@ static void _balance(dt_app_photo_settings_t *s,
 #define NOT_HERE "Trop sombre ou trop clair ici : clique ailleurs"
 
 // the positive at that place, before any balance
-static void _seen(const dt_app_negative_seen_t *seen,
+static void _seen(const dt_imgid_t imgid,
+                  const dt_app_negative_seen_t *seen,
                   gpointer data)
 {
   dt_app_photo_settings_t *s = dt_app_reglages_state();
-  if(!seen || !s || !s->camera.positive) return;
+  if(!s || s->imgid != imgid || !dt_app_in_darkroom())
+  {
+    dt_app_toast("Balance des blancs pas réglée : tu as changé de photo");
+    return;
+  }
+  if(!s->camera.positive) return;
   double m[3];
   if(seen->sampled && seen->XYZ[1] < 0.95 && dt_app_warmth_from_gray(seen->XYZ, m))
     _balance(s, m);

@@ -33,6 +33,10 @@ typedef struct dt_app_copied_t
   dt_app_camera_t camera;
   guint32 parts; // DT_APP_PART_BIT() of those to put, and DT_APP_NEGATIVE_BIT
   dt_app_negative_state_t negative;
+  // the negative is not that of another photo: it was seen on this one
+  gboolean turned;
+  dt_app_negative_reason_t reason;
+  dt_app_negative_seen_t seen;
 } dt_app_copied_t;
 
 /** as dt_app_photo_settings_read(), but elsewhere is only what our own modules

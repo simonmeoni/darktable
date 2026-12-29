@@ -622,6 +622,29 @@ dt_app_negative_t dt_app_negative_for_roll(const dt_app_negative_state_t *from,
   return n;
 }
 
+gboolean dt_app_negative_apply(dt_app_negative_state_t *state,
+                               const dt_app_negative_reason_t reason,
+                               const dt_app_negative_seen_t *seen)
+{
+  if(reason != DT_APP_NEGATIVE_CONVERT && !state->converted) return FALSE;
+  if(reason == DT_APP_NEGATIVE_GRAY)
+  {
+    double temperature, tint;
+    if(!seen->sampled || !dt_app_negative_gray(&state->n, seen->rgb, &temperature, &tint)) return FALSE;
+    state->n.v[DT_APP_NEGATIVE_TEMPERATURE] = temperature;
+    state->n.v[DT_APP_NEGATIVE_TINT] = tint;
+  }
+  else
+  {
+    if(seen->doubt == DT_APP_NEGATIVE_EMPTY) return FALSE;
+    state->n.film = seen->film;
+    if(reason == DT_APP_NEGATIVE_CONVERT) memset(state->n.v, 0, sizeof(state->n.v));
+  }
+  state->converted = TRUE;
+  state->off = FALSE;
+  return TRUE;
+}
+
 /* ---- in a job ---- */
 
 typedef struct _work_t
@@ -633,25 +656,29 @@ typedef struct _work_t
   gpointer data;
 } _work_t;
 
-static gboolean _looking = FALSE;
+// one at a time, the first of the list is running
+static GList *_asked = NULL;
 
 gboolean dt_app_negative_looking(void)
 {
-  return _looking;
+  return _asked != NULL;
 }
+
+static void _next(void);
 
 static gboolean _finished(gpointer data)
 {
-  const _work_t *w = data;
-  _looking = FALSE;
-  const gboolean there = dt_app_in_darkroom() && darktable.develop->image_storage.id == w->imgid;
-  w->done(there ? &w->seen : NULL, w->data);
+  _work_t *w = data;
+  _asked = g_list_remove(_asked, w);
+  w->done(w->imgid, &w->seen, w->data);
+  g_free(w);
+  if(_asked) _next();
   return G_SOURCE_REMOVE;
 }
 
 static int32_t _work(dt_job_t *job)
 {
-  _work_t *w = g_memdup(dt_control_job_get_params(job), sizeof(_work_t));
+  _work_t *w = dt_control_job_get_params(job);
   if(dt_image_exists(w->imgid))
   {
     dt_develop_t dev;
@@ -661,27 +688,40 @@ static int32_t _work(dt_job_t *job)
     dt_app_negative_look(&dev, &w->look, &w->seen);
     dt_dev_cleanup(&dev);
   }
-  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _finished, w, g_free);
+  g_idle_add(_finished, w);
   return 0;
+}
+
+static void _next(void)
+{
+  dt_job_t *job = dt_control_job_create(_work, "app negative");
+  dt_control_job_set_params(job, _asked->data, NULL);
+  dt_control_add_job(DT_JOB_QUEUE_USER_FG, job);
 }
 
 gboolean dt_app_negative_look_start(const dt_app_negative_look_t *look,
                                     dt_app_negative_done_t done,
                                     gpointer data)
 {
-  if(_looking || !dt_app_in_darkroom()) return FALSE;
+  if(!dt_app_in_darkroom()) return FALSE;
+  const dt_imgid_t imgid = darktable.develop->image_storage.id;
+  for(const GList *l = _asked; l; l = g_list_next(l))
+    if(((_work_t *)l->data)->imgid == imgid)
+    {
+      dt_app_toast("Attends la fin de la lecture du négatif");
+      return FALSE;
+    }
   // the job reads the photo in the library
   dt_dev_write_history(darktable.develop);
   _work_t *w = g_new0(_work_t, 1);
-  w->imgid = darktable.develop->image_storage.id;
+  w->imgid = imgid;
   w->look = *look;
   w->seen.doubt = DT_APP_NEGATIVE_EMPTY;
   w->done = done;
   w->data = data;
-  _looking = TRUE;
-  dt_job_t *job = dt_control_job_create(_work, "app negative");
-  dt_control_job_set_params(job, w, g_free);
-  dt_control_add_job(DT_JOB_QUEUE_USER_FG, job);
+  const gboolean first = !_asked;
+  _asked = g_list_append(_asked, w);
+  if(first) _next();
   return TRUE;
 }
 

@@ -281,49 +281,69 @@ void dt_app_copy(void)
 
 /* ---- paste ---- */
 
-// seen: what the scan is, for a copy that has a negative in it
-static void _paste_now(const dt_app_negative_seen_t *seen,
-                       gpointer data)
+typedef struct _asked_t
 {
-  const guint message = GPOINTER_TO_UINT(data);
-  if(message) dt_app_progress_end(message);
-  if(data && !seen) return;
+  dt_app_copied_t copied; // something else may be copied before the scan is read
+  guint message;
+} _asked_t;
+
+// seen: what the scan is, for a copy that has a negative in it
+static void _paste_now(const dt_app_copied_t *copied,
+                       const dt_app_negative_seen_t *seen)
+{
   dt_app_reglages_end();
   dt_app_photo_settings_t p;
   if(!dt_app_photo_settings_read(&p)) return;
+  // without a group, what was done half a second before is undone with it
   dt_undo_start_group(darktable.undo, DT_UNDO_HISTORY);
   if(seen)
   {
     p.negative.converted = TRUE;
-    p.negative.off = _c.copied.negative.off;
-    p.negative.n = dt_app_negative_for_roll(&_c.copied.negative, seen);
+    p.negative.off = copied->negative.off;
+    p.negative.n = dt_app_negative_for_roll(&copied->negative, seen);
     dt_app_photo_settings_write(&p, DT_APP_NEGATIVE_BIT);
     // temperature and tint are not the same sliders any more
     dt_app_photo_settings_read(&p);
   }
-  dt_app_copy_onto(&_c.copied.s, &_c.copied.camera, _c.copied.parts, &p.camera, &p.s);
+  dt_app_copy_onto(&copied->s, &copied->camera, copied->parts, &p.camera, &p.s);
   dt_app_session_label("Réglages collés");
-  dt_app_photo_settings_write(&p, _c.copied.parts);
+  dt_app_photo_settings_write(&p, copied->parts);
   dt_undo_end_group(darktable.undo);
   dt_app_photo_changed();
   dt_app_toast("Réglages collés sur 1 photo");
 }
 
+static void _paste_seen(const dt_imgid_t imgid,
+                        const dt_app_negative_seen_t *seen,
+                        gpointer data)
+{
+  _asked_t *asked = data;
+  dt_app_progress_end(asked->message);
+  if(dt_app_in_darkroom() && darktable.develop->image_storage.id == imgid)
+    _paste_now(&asked->copied, seen);
+  else
+    dt_app_paste_left(imgid, &asked->copied);
+  g_free(asked);
+}
+
 static void _paste_open(void)
 {
-  // without a group, what was done half a second before is undone with it
   if(!(_c.copied.parts & DT_APP_NEGATIVE_BIT))
   {
-    _paste_now(NULL, NULL);
+    _paste_now(&_c.copied, NULL);
     return;
   }
-  if(dt_app_negative_looking()) return;
   dt_app_reglages_end();
-  const guint message = dt_app_progress_start("Lecture du négatif…", NULL, NULL);
-  dt_app_progress_set(message, -1.0);
   const dt_app_negative_look_t look = dt_app_negative_roll(&_c.copied.negative);
-  if(!dt_app_negative_look_start(&look, _paste_now, GUINT_TO_POINTER(message)))
-    dt_app_progress_end(message);
+  _asked_t *asked = g_new0(_asked_t, 1);
+  asked->copied = _c.copied;
+  if(!dt_app_negative_look_start(&look, _paste_seen, asked))
+  {
+    g_free(asked);
+    return;
+  }
+  asked->message = dt_app_progress_start("Lecture du négatif…", NULL, NULL);
+  dt_app_progress_set(asked->message, -1.0);
 }
 
 void dt_app_paste(void)

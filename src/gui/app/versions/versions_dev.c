@@ -325,12 +325,25 @@ static void _paste_negative(dt_develop_t *dev,
   dt_app_negative_write(dev, &to);
 }
 
+static void _turn(dt_develop_t *dev,
+                  const dt_app_copied_t *copied)
+{
+  dt_app_negative_state_t to;
+  dt_app_negative_read(dev, &to);
+  if(!dt_app_negative_apply(&to, copied->reason, &copied->seen)) return;
+  if(dt_app_negative_needs_place(dev, &to)) _make(dev, DT_APP_PART_WARMTH);
+  dt_app_negative_write(dev, &to);
+}
+
 gboolean dt_app_dev_write(const dt_imgid_t imgid,
                           const dt_app_copied_t *copied)
 {
   dt_develop_t dev;
   if(!_open(&dev, imgid)) return FALSE;
-  if(copied->parts & DT_APP_NEGATIVE_BIT) _paste_negative(&dev, &copied->negative);
+  if(copied->turned)
+    _turn(&dev, copied);
+  else if(copied->parts & DT_APP_NEGATIVE_BIT)
+    _paste_negative(&dev, &copied->negative);
   dt_app_photo_settings_t p;
   _read(&dev, imgid, &p);
   dt_app_copy_onto(&copied->s, &copied->camera, copied->parts, &p.camera, &p.s);

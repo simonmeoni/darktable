@@ -19,8 +19,10 @@
 #include "gui/app/reglages/reglages_panel.h"
 
 #include "develop/develop.h"
+#include "gui/app/app_internal.h"
 #include "gui/app/app_probe.h"
 #include "gui/app/app_shell.h"
+#include "gui/app/versions/versions_paste.h"
 
 #include <math.h>
 #include <string.h>
@@ -52,9 +54,10 @@ static struct
 {
   GtkWidget *section, *start, *controls, *film, *pick_film, *pick_gray, *gray_row;
   GtkWidget *doubt, *elsewhere, *sliders[DT_APP_NEGATIVE_SLIDERS];
-  dt_imgid_t doubt_of; // the photo the text is about
+  GHashTable *doubts; // photo -> its text, as long as the app runs
   _pick_t picking;
   guint message;
+  int asked;          // scans being looked at
 } _n;
 
 /* ---- write ---- */
@@ -82,64 +85,78 @@ static void _tell(const dt_app_negative_seen_t *seen,
     : seen->doubt == DT_APP_NEGATIVE_POSITIVE
     ? "Cette photo ne ressemble pas à un négatif : vérifie le résultat, ou reviens en arrière."
     : NULL;
-  gtk_label_set_text(GTK_LABEL(_n.doubt), text ? text : "");
-  _n.doubt_of = text ? imgid : NO_IMGID;
+  g_hash_table_insert(_n.doubts, GINT_TO_POINTER(imgid), (gpointer)text);
 }
 
-typedef enum _reason_t
+static const char *_doubt(const dt_imgid_t imgid)
 {
-  _CONVERT = 0, // everything anew
-  _FILM,        // the sliders stay
-  _GRAY
-} _reason_t;
+  return g_hash_table_lookup(_n.doubts, GINT_TO_POINTER(imgid));
+}
 
-static void _looked(const dt_app_negative_seen_t *seen,
-                    gpointer data)
+// the person is on another photo: it is written in the library
+static void _looked_away(const dt_imgid_t imgid,
+                         const dt_app_negative_seen_t *seen,
+                         const dt_app_negative_reason_t reason)
 {
-  const _reason_t reason = GPOINTER_TO_INT(data);
-  dt_app_progress_end(_n.message);
-  _n.message = 0;
-  dt_app_photo_settings_t *p = dt_app_reglages_state();
-  if(!seen || !p) return;
-  // a slider may have moved meanwhile
-  dt_app_reglages_end();
-  if(reason != _CONVERT && !p->negative.converted) return;
-
-  if(reason == _GRAY)
-  {
-    double temperature, tint;
-    if(!seen->sampled || !dt_app_negative_gray(&p->negative.n, seen->rgb, &temperature, &tint))
-    {
-      dt_app_toast("Trop sombre ici : clique ailleurs");
-      return;
-    }
-    p->negative.n.v[DT_APP_NEGATIVE_TEMPERATURE] = temperature;
-    p->negative.n.v[DT_APP_NEGATIVE_TINT] = tint;
-  }
+  if(reason == DT_APP_NEGATIVE_GRAY)
+    dt_app_toast("Gris neutre pas réglé : tu as changé de photo");
   else if(seen->doubt == DT_APP_NEGATIVE_EMPTY)
-  {
-    dt_app_toast(reason == _FILM ? "Rien à lire ici : clique ailleurs"
-                                 : "Conversion impossible : cette photo est vide ou unie");
-    return;
-  }
+    dt_app_toast("Conversion impossible : la photo que tu as quittée est vide ou unie");
   else
   {
-    p->negative.n.film = seen->film;
-    if(reason == _CONVERT) memset(p->negative.n.v, 0, sizeof(p->negative.n.v));
-    _tell(seen, p->imgid);
+    _tell(seen, imgid);
+    const dt_app_copied_t copied = { .parts = DT_APP_NEGATIVE_BIT,
+                                     .turned = TRUE,
+                                     .reason = reason,
+                                     .seen = *seen };
+    dt_app_paste_left(imgid, &copied);
   }
-  p->negative.converted = TRUE;
-  p->negative.off = FALSE;
+}
+
+static void _looked(const dt_imgid_t imgid,
+                    const dt_app_negative_seen_t *seen,
+                    gpointer data)
+{
+  const dt_app_negative_reason_t reason = GPOINTER_TO_INT(data);
+  if(!--_n.asked)
+  {
+    dt_app_progress_end(_n.message);
+    _n.message = 0;
+  }
+  dt_app_photo_settings_t *p = dt_app_reglages_state();
+  if(!p || p->imgid != imgid || !dt_app_in_darkroom()
+     || darktable.develop->image_storage.id != imgid)
+  {
+    _looked_away(imgid, seen, reason);
+    return;
+  }
+  // a slider may have moved meanwhile
+  dt_app_reglages_end();
+  if(reason != DT_APP_NEGATIVE_CONVERT && !p->negative.converted) return;
+  if(!dt_app_negative_apply(&p->negative, reason, seen))
+  {
+    dt_app_toast(reason == DT_APP_NEGATIVE_GRAY   ? "Trop sombre ici : clique ailleurs"
+                 : reason == DT_APP_NEGATIVE_FILM ? "Rien à lire ici : clique ailleurs"
+                                                  : "Conversion impossible : cette photo est vide ou unie");
+    return;
+  }
+  if(reason != DT_APP_NEGATIVE_GRAY) _tell(seen, imgid);
   _pick(_PICK_NONE);
   _write_now();
   dt_app_section_set_open(_n.section, TRUE);
 }
 
 static void _look(const dt_app_negative_look_t *look,
-                  const _reason_t reason)
+                  const dt_app_negative_reason_t reason)
 {
   dt_app_reglages_end();
-  if(!dt_app_negative_look_start(look, _looked, GINT_TO_POINTER(reason))) return;
+  if(!dt_app_negative_look_start(look, _looked, GINT_TO_POINTER(reason)))
+  {
+    // the buttons show what is, not what was refused
+    dt_app_negative_show();
+    return;
+  }
+  if(_n.asked++) return;
   _n.message = dt_app_progress_start("Lecture du négatif…", NULL, NULL);
   dt_app_progress_set(_n.message, -1.0);
 }
@@ -148,7 +165,7 @@ static void _convert(gpointer data)
 {
   if(!dt_app_reglages_state()) return;
   const dt_app_negative_look_t look = { .film = -1 };
-  _look(&look, _CONVERT);
+  _look(&look, DT_APP_NEGATIVE_CONVERT);
 }
 
 static void _auto(gpointer data)
@@ -156,7 +173,7 @@ static void _auto(gpointer data)
   const dt_app_photo_settings_t *p = dt_app_reglages_state();
   if(!p) return;
   const dt_app_negative_look_t look = { .film = p->negative.n.film.color };
-  _look(&look, _CONVERT);
+  _look(&look, DT_APP_NEGATIVE_CONVERT);
 }
 
 static void _film_chosen(const int index,
@@ -168,7 +185,7 @@ static void _film_chosen(const int index,
   // have chosen
   dt_app_negative_look_t look = { .film = !index, .has_base = TRUE };
   memcpy(look.base, p->negative.n.film.base, sizeof(look.base));
-  _look(&look, _FILM);
+  _look(&look, DT_APP_NEGATIVE_FILM);
 }
 
 static void _revert(gpointer data)
@@ -200,7 +217,7 @@ static gboolean _pressed(const dt_app_pointer_t *pointer)
   const gboolean film = _n.picking == _PICK_FILM;
   const dt_app_negative_look_t look = { .film = p->negative.n.film.color, .pick = film,
                                         .sample = !film, .at = { pointer->u, pointer->v } };
-  _look(&look, film ? _FILM : _GRAY);
+  _look(&look, film ? DT_APP_NEGATIVE_FILM : DT_APP_NEGATIVE_GRAY);
   return TRUE;
 }
 
@@ -276,14 +293,15 @@ void dt_app_negative_show(void)
     if(k >= DT_APP_NEGATIVE_TEMPERATURE) gtk_widget_set_visible(_n.sliders[k], s->n.film.color);
   }
   gtk_widget_set_visible(_n.elsewhere, s->elsewhere);
-  gtk_widget_set_visible(_n.doubt, _n.doubt_of == p->imgid);
+  const char *doubt = _doubt(p->imgid);
+  gtk_label_set_text(GTK_LABEL(_n.doubt), doubt ? doubt : "");
+  gtk_widget_set_visible(_n.doubt, doubt != NULL);
 }
 
 void dt_app_negative_photo_changed(void)
 {
   const dt_app_photo_settings_t *p = dt_app_reglages_state();
   if(!p) return;
-  if(_n.doubt_of != p->imgid) _n.doubt_of = NO_IMGID;
   dt_app_section_set_open(_n.section, p->negative.converted);
   dt_app_negative_show();
 }
@@ -335,7 +353,7 @@ GtkWidget *dt_app_negative_new(void)
                                        { 0.816, 0.690, 0.290, 1.0 } };
   static const GdkRGBA green_magenta[] = { { 0.290, 0.604, 0.345, 1.0 }, { 0.541, 0.541, 0.541, 1.0 },
                                            { 0.659, 0.345, 0.690, 1.0 } };
-  _n.doubt_of = NO_IMGID;
+  _n.doubts = g_hash_table_new(NULL, NULL);
   _n.section = _named(dt_app_section_new("reglages/negatif", "Négatif", FALSE), "app-reglages-negatif");
   dt_app_section_connect_eye(_n.section, _eye, NULL);
 
@@ -401,7 +419,8 @@ void dt_app_negative_describe(GString *json)
                          s->elsewhere ? "true" : "false", s->n.film.color ? "true" : "false",
                          dt_app_section_get_open(_n.section) ? "true" : "false",
                          dt_app_negative_looking() ? "true" : "false", _n.picking);
-  dt_app_probe_string(json, _n.doubt_of == p->imgid ? gtk_label_get_text(GTK_LABEL(_n.doubt)) : "");
+  const char *doubt = _doubt(p->imgid);
+  dt_app_probe_string(json, doubt ? doubt : "");
   const struct { const char *name; const float *v; } film[] =
     { { "base", s->n.film.base }, { "slope", s->n.film.slope } };
   for(int i = 0; i < G_N_ELEMENTS(film); i++)
