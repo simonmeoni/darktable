@@ -315,6 +315,7 @@ const char *dt_app_export_original_problem(const dt_imgid_t imgid,
   if(f)
   {
     fclose(f);
+    dt_app_photo_retry(imgid);
     return NULL;
   }
   *detail = g_strdup_printf("%s: %s", path, g_strerror(error));

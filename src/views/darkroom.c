@@ -1324,6 +1324,7 @@ gboolean try_enter(dt_view_t *self)
   // we want to wait for terminated backthumbs crawler for pipeline memory
   dt_stop_backthumbs_crawler(TRUE);
 
+  dt_app_photo_retry(imgid);
   // this loads the image from db if needed:
   const dt_image_t *img = dt_image_cache_get(imgid, 'r');
   // get image and check if it has been deleted from disk first!

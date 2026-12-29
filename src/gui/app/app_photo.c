@@ -25,6 +25,7 @@
 #include "common/database.h"
 #include "common/debug.h"
 #include "common/image_cache.h"
+#include "common/mipmap_cache.h"
 #include "common/ratings.h"
 #include "common/selection.h"
 #include "common/undo.h"
@@ -51,6 +52,48 @@ static struct
   struct { char *name, *text; int property; } filters[MAX_FILTERS];
   int n_filters;
 } _p = { .opened = NO_IMGID };
+
+/* ---- a photo that came back ---- */
+
+// the grid has a sign in place of the picture: darktable draws it that small
+static gboolean _is_a_sign(const dt_imgid_t imgid)
+{
+  gboolean found = FALSE;
+  for(dt_mipmap_size_t k = DT_MIPMAP_0; k <= DT_MIPMAP_LDR_MAX && !found; k++)
+  {
+    dt_mipmap_buffer_t buf;
+    dt_mipmap_cache_get(&buf, imgid, k, DT_MIPMAP_TESTLOCK, 'r');
+    found = buf.buf && buf.width <= 30 && buf.height <= 30;
+    dt_mipmap_cache_release(&buf);
+  }
+  return found;
+}
+
+void dt_app_photo_retry(const dt_imgid_t imgid)
+{
+  char path[PATH_MAX] = { 0 };
+  dt_image_full_path(imgid, path, sizeof(path), NULL);
+  if(!g_file_test(path, G_FILE_TEST_IS_REGULAR)) return;
+  const dt_image_t *image = dt_image_cache_get(imgid, 'r');
+  if(!image) return;
+  const gboolean failed = image->load_status != DT_IMAGEIO_OK;
+  dt_image_cache_read_release(image);
+  if(failed)
+  {
+    dt_mipmap_cache_evict_at_size(imgid, DT_MIPMAP_F);
+    dt_mipmap_cache_evict_at_size(imgid, DT_MIPMAP_FULL);
+    dt_mipmap_buffer_t buf;
+    // this writes whether it could be read
+    dt_mipmap_cache_get(&buf, imgid, DT_MIPMAP_FULL, DT_MIPMAP_BLOCKING, 'r');
+    const gboolean read = buf.buf && buf.width > 0;
+    dt_mipmap_cache_release(&buf);
+    if(!read) return;
+  }
+  else if(!_is_a_sign(imgid))
+    return;
+  dt_mipmap_cache_remove(imgid);
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_MIPMAP_UPDATED, imgid);
+}
 
 /* ---- which photo ---- */
 

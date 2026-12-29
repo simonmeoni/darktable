@@ -327,6 +327,10 @@ void dt_app_show(const dt_app_view_t view);
 
 void dt_app_open_photo(const dt_imgid_t imgid);
 
+/** darktable remembers for good that it could not read a photo: forgets it, and
+ *  reads it again if its file is there. From any thread. */
+void dt_app_photo_retry(const dt_imgid_t imgid);
+
 /** a file or a folder that another program asks to open. TRUE if it is on the
  *  card of a camera: the import sheet opens on its folder instead, soon. The
  *  library would have a photo that goes with the card, and its .xmp on it. */
