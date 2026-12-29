@@ -29,6 +29,7 @@
 #include "gui/app/app_shell.h"
 #include "gui/app/export/export_job.h"
 #include "gui/app/revue/revue_proposals.h"
+#include "gui/app/versions/versions_hand.h"
 #include "gui/app/versions/versions_paste.h"
 #include "gui/app/versions/versions_state.h"
 
@@ -320,15 +321,10 @@ static void _undo_free(gpointer data)
   g_free(step);
 }
 
-static gboolean _on_screen(const dt_imgid_t imgid)
-{
-  return dt_app_in_darkroom() && darktable.develop->image_storage.id == imgid;
-}
-
 // the photo view keeps its own copy of the settings, and writes it later
 static void _reload(const dt_imgid_t imgid)
 {
-  if(!_on_screen(imgid)) return;
+  if(!dt_app_hand_is_open(imgid)) return;
   dt_dev_reload_history_items(darktable.develop);
   DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_HISTORY_INVALIDATED);
   dt_app_photo_changed();
@@ -419,26 +415,6 @@ static void _add_done(_work_t *work,
   work->writing = NO_IMGID;
 }
 
-typedef struct _call_t
-{
-  GMutex lock;
-  GCond told;
-  gboolean over;
-  gint users;
-  _work_t *work;
-  const dt_app_batch_photo_t *photo;
-  gboolean written; // the photo was just changed in the library
-  _end_t end;
-} _call_t;
-
-static void _call_free(_call_t *call)
-{
-  if(!g_atomic_int_dec_and_test(&call->users)) return;
-  g_mutex_clear(&call->lock);
-  g_cond_clear(&call->told);
-  g_free(call);
-}
-
 // the one on screen is corrected as by hand, but for its own undo step
 static _end_t _make_on_screen(_work_t *work,
                               const dt_app_batch_photo_t *photo)
@@ -475,42 +451,18 @@ static _end_t _make_on_screen(_work_t *work,
   return end;
 }
 
-static gboolean _called(gpointer data)
+typedef struct _open_t
 {
-  _call_t *call = data;
-  g_mutex_lock(&call->lock);
-  if(call->written)
-    _reload(call->photo->imgid);
-  else
-    call->end = _on_screen(call->photo->imgid) ? _make_on_screen(call->work, call->photo) : _OTHER;
-  call->over = TRUE;
-  g_cond_signal(&call->told);
-  g_mutex_unlock(&call->lock);
-  _call_free(call);
-  return G_SOURCE_REMOVE;
-}
+  _work_t *work;
+  const dt_app_batch_photo_t *photo;
+  _end_t end;
+} _open_t;
 
-// waits for the GUI thread, that may be waiting for this one to quit
-static _end_t _call(_work_t *work,
-                    const dt_app_batch_photo_t *photo,
-                    const gboolean written)
+static gboolean _write_open(gpointer data)
 {
-  _call_t *call = g_new0(_call_t, 1);
-  g_mutex_init(&call->lock);
-  g_cond_init(&call->told);
-  call->users = 2;
-  call->work = work;
-  call->photo = photo;
-  call->written = written;
-  call->end = _OTHER;
-  g_idle_add_full(G_PRIORITY_DEFAULT, _called, call, NULL);
-  g_mutex_lock(&call->lock);
-  while(!call->over && dt_control_running())
-    g_cond_wait_until(&call->told, &call->lock, g_get_monotonic_time() + 100 * G_TIME_SPAN_MILLISECOND);
-  const _end_t end = call->end;
-  g_mutex_unlock(&call->lock);
-  _call_free(call);
-  return end;
+  _open_t *open = data;
+  open->end = _make_on_screen(open->work, open->photo);
+  return TRUE;
 }
 
 static _end_t _make_closed(_work_t *work,
@@ -531,9 +483,10 @@ static _end_t _make_closed(_work_t *work,
   dt_app_state_t opened = dt_app_state_read(imgid);
   _end_t end = dt_app_corrections_add_closed(&dev, list, count) == count ? _MADE : _FAILED;
   g_free(list);
+  dt_app_hand_pause();
   if(end == _MADE)
   {
-    // the thumbnail, or a photo opened just now, may have written meanwhile
+    // the thumbnail may have written meanwhile
     dt_lock_image(imgid);
     if(dt_app_state_hash(imgid) == opened.settings)
     {
@@ -551,7 +504,6 @@ static _end_t _make_closed(_work_t *work,
   {
     dt_app_state_changed(imgid);
     _add_done(work, imgid, &before);
-    _call(work, photo, TRUE);
   }
   else
   {
@@ -576,8 +528,17 @@ static _end_t _make(_work_t *work,
       if(found == DT_APP_SEARCH_STOPPED) return _OTHER;
       if(found != DT_APP_SEARCH_DONE) return found == DT_APP_SEARCH_UNREADABLE ? _UNREADABLE : _FAILED;
     }
-    end = _call(work, photo, FALSE);
-    if(end == _OTHER && _goes_on(work->batch)) end = _make_closed(work, photo);
+    _open_t open = { work, photo, _OTHER };
+    dt_app_hand_t answer;
+    while((answer = dt_app_hand_ask(photo->imgid, _write_open, &open)) == DT_APP_HAND_LATER)
+    {
+      if(!_goes_on(work->batch)) return _OTHER;
+      g_usleep(50000);
+    }
+    end = open.end;
+    if(answer != DT_APP_HAND_GIVEN) continue;
+    if(_goes_on(work->batch)) end = _make_closed(work, photo);
+    dt_app_hand_back(photo->imgid);
   }
   return end;
 }
