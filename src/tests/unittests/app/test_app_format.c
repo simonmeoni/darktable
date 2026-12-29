@@ -139,6 +139,23 @@ static void _test_snap(void **state)
   assert_float_equal(dt_app_snap_value(7.0, 0, 7, 2), 7.0, 1e-9);
 }
 
+static void _test_names(void **state)
+{
+  // in this order
+  static const char *const names[] =
+    { "", "007", "07", "7", "8", "IMG_9.CR2", "IMG_10.CR2", "a", "a1", "a1b2", "a1b10", "a02", "a2", "a10",
+      "a99999999999999999999998", "a99999999999999999999999", "b", "\303\251t\303\251 2",
+      "\303\251t\303\251 10" };
+  for(int i = 0; i < G_N_ELEMENTS(names); i++)
+    for(int j = 0; j < G_N_ELEMENTS(names); j++)
+    {
+      const int found = dt_app_compare_names(names[i], strlen(names[i]), names[j], strlen(names[j]));
+      assert_int_equal((found > 0) - (found < 0), (i > j) - (i < j));
+    }
+  // the length counts, not a zero at the end
+  assert_int_equal(dt_app_compare_names("a12", 2, "a1", 2), 0);
+}
+
 int main(int argc, char *argv[])
 {
   const struct CMUnitTest tests[] = {
@@ -149,6 +166,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(_test_written_values_are_read_back),
     cmocka_unit_test(_test_aperture),
     cmocka_unit_test(_test_snap),
+    cmocka_unit_test(_test_names),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

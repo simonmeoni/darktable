@@ -347,6 +347,10 @@ GList *dt_app_photos(void);
 /** next (1) or previous (-1) photo; stops at both ends */
 void dt_app_step_photo(const int step);
 
+/** what follows "filename" where photos are sorted by it: photo_2 before
+ *  photo_10 in the app, nothing in the interface of darktable */
+const char *dt_app_name_order(void);
+
 /** in the grid only: a row, a page, to an end. FALSE in the photo view.
  *  move: a dt_thumbtable_move_t (dtgtk/thumbtable.h) */
 gboolean dt_app_grid_move(const int move);

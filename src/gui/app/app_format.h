@@ -54,6 +54,13 @@ double dt_app_snap_value(const double value,
                          const double max,
                          const double step);
 
+/** as strcmp(), but a number in a name counts for what it is: photo_2 comes
+ *  before photo_10. The lengths are in bytes, there may be no zero at the end. */
+int dt_app_compare_names(const char *a,
+                         const int length_a,
+                         const char *b,
+                         const int length_b);
+
 G_END_DECLS
 
 // clang-format off

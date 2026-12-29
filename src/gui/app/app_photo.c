@@ -16,6 +16,7 @@
     along with darktable.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "gui/app/app_format.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
 #include "gui/app/export/export_job.h"
@@ -530,6 +531,29 @@ gboolean dt_app_shape_cancel(void)
 }
 
 /* ---- order, filters, size of the grid ---- */
+
+static int _collate(void *data,
+                    const int length_a,
+                    const void *a,
+                    const int length_b,
+                    const void *b)
+{
+  return dt_app_compare_names(a, length_a, b, length_b);
+}
+
+const char *dt_app_name_order(void)
+{
+  if(!dt_app_shell_active()) return "";
+  // of this connection only: nothing of it goes in the library
+  static sqlite3 *known = NULL;
+  sqlite3 *db = dt_database_get(darktable.db);
+  if(known != db)
+  {
+    if(sqlite3_create_collation(db, "app_names", SQLITE_UTF8, NULL, _collate) != SQLITE_OK) return "";
+    known = db;
+  }
+  return " COLLATE app_names";
+}
 
 void dt_app_sort_set(const dt_app_sort_t sort)
 {
