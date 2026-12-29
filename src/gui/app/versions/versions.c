@@ -33,7 +33,7 @@
 #include "views/view.h"
 
 #define SHOWN_STEPS 14
-#define NAME_LENGTH 40
+#define NAME_LENGTH 200
 #define THUMB_WIDTH 48
 #define THUMB_HEIGHT 32
 
@@ -216,6 +216,7 @@ static GtkWidget *_row(const dt_app_version_t *version,
   gtk_entry_set_max_length(GTK_ENTRY(entry), NAME_LENGTH);
   gtk_entry_set_width_chars(GTK_ENTRY(entry), 8);
   gtk_entry_set_text(GTK_ENTRY(entry), version->name);
+  gtk_widget_set_tooltip_text(entry, version->name);
   gtk_widget_set_hexpand(entry, TRUE);
   gtk_widget_set_valign(entry, GTK_ALIGN_CENTER);
   atk_object_set_name(gtk_widget_get_accessible(entry), "Nom de la version");
