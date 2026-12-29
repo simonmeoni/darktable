@@ -15,8 +15,8 @@
 | 8. Albums et export | validé sous Linux, papier et imprimante à juger | rien | `app/lot-8-albums` | détail ci-dessous |
 | 9. Import et tri | validé | rien | `app/lot-9-import` | [passage 52083176342](https://github.com/simonmeoni/darktable/actions/runs/52083176342), détail ci-dessous |
 | 10. Copier et versions | validé sous Linux | rien | `app/lot-10-versions` | détail ci-dessous |
-| 11. Finition | à vérifier | rien | `app/lot-11-finition` | |
-| 12. Négatif | en cours | 11 | `app/lot-12-negatif` | |
+| 11. Finition | validé sous Linux ; une semaine d'usage réel et le Mac restent à juger | rien | `app/lot-11-finition` | détail ci-dessous |
+| 12. Négatif | validé sous Linux, couleurs à juger sur ses propres films | rien | `app/lot-12-negatif` | détail ci-dessous |
 
 ## Lot 0, exigences
 
@@ -159,7 +159,7 @@ Sous Linux : 62 tests unitaires sans échec, 329 contrôles d'interface du lot s
 Reste connu :
 
 - Les avertissements d'une carte ne survivent pas à la fermeture de l'app. À l'ouverture suivante de la carte, les photos manquantes sont de nouveau cochées et l'app ne dit pas d'éjecter.
-- Une photo ouverte directement sur une carte depuis le Finder puis notée écrit son fichier `.xmp` sur la carte, comme darktable. À revoir au lot 11.
+- Une photo ouverte directement sur une carte depuis le Finder puis notée écrit son fichier `.xmp` sur la carte, comme darktable. Corrigé dans le lot 11 : l'app propose d'importer et n'écrit rien sur la carte.
 - Rétablir deux corrections très vite rate parfois avec le module Retouche d'origine : le lot 3 le remplace.
 
 ## Lot 5, exigences
@@ -202,7 +202,7 @@ Limites connues :
 - Coupure brutale pendant la reprise d'un dossier : un `.xmp` peut rester incomplet. La bibliothèque, elle, est complète.
 - Un préréglage qui contient un réglage à 0 ne remet pas à 0 celui de la photo, comme dans la maquette.
 - À l'import, un RAW abîmé arrive sans son préréglage, sans message.
-- `test_lot7_photo.py` échoue souvent, le 28 décembre 2026 : le calcul du voile n'attend pas assez l'aperçu (« inconsistent output », `src/iop/hazeremoval.c`), et parfois la photo affichée n'est pas tout à fait celle d'avant une fois l'intensité remise à 0 ou le préréglage enlevé. Présent avant les lots 3 et 6. Premier point du lot 11.
+- `test_lot7_photo.py` échoue souvent, le 28 décembre 2026 : le calcul du voile n'attend pas assez l'aperçu (« inconsistent output », `src/iop/hazeremoval.c`), et parfois la photo affichée n'est pas tout à fait celle d'avant une fois l'intensité remise à 0 ou le préréglage enlevé. Présent avant les lots 3 et 6. Corrigé dans le lot 11 ; réussi dans la série complète finale.
 
 ## Lot 8, exigences
 
@@ -220,10 +220,7 @@ Lots 7, 8 et 10 réunis, sous Linux : 73 tests unitaires sans échec, 1683 contr
 | Les versions d'une photo ne sont ni comptées ni exportées | validé | `test_lot8_versions.py` |
 | Rendu sur papier, épreuve à l'écran | à juger par l'utilisateur | ni papier ni écran calibré ici |
 
-Limites connues, à reprendre dans le lot 11 :
-
-- Quand il ne reste que l'impression, la question parle encore de l'export.
-- « Quitter quand même » peut laisser partir l'impression en cours.
+« Quitter quand même » n'envoie plus rien à l'imprimante : corrigé dans le lot 11, `test_lot11_impression.py`, avec un vrai serveur d'impression.
 
 ## Lot 10, exigences
 
@@ -245,7 +242,7 @@ Trois contrôles ont échoué sur la machine très chargée, puis réussi aux r�
 
 - `lot5_reglages`, la photo suit la main : 3 sur 3 ensuite, et même vitesse que sans le lot 8 à charge égale.
 - `lot8_reprises`, clic pendant un import : 4 sur 4 ensuite.
-- `lot7_grille`, un `.xmp` sur 50 différent après « Annuler » : 6 sur 6 ensuite. Cause non trouvée, à surveiller au lot 11.
+- `lot7_grille`, un `.xmp` sur 50 différent après « Annuler » : 6 sur 6 ensuite. Cause non trouvée ; pas revu dans la série complète finale.
 
 Limites connues :
 
@@ -254,6 +251,67 @@ Limites connues :
 - Un vrai double à côté d'une version : au premier redémarrage, la version peut apparaître une vingtaine de secondes.
 - Un nom avec des crochets, `s[1].png` : ses versions ne sont pas relues dans une nouvelle bibliothèque.
 - Annuler un collage sur une photo jamais ouverte réécrit son `.xmp` : même contenu, autre ordre.
+
+## Lot 11, exigences
+
+Lots 11 et 12 réunis, sous Linux, sur `a37fc10` : 88 tests unitaires sans échec, 104 fichiers de tests d'interface, 5430 contrôles, 4 tests d'images sur 4. `lot11_voile` a échoué au premier essai et réussi au deuxième, voir les limites. Après cette série, une seule correction (`6da4378`), avec les tests de sa partie. Les contrôles que la série saute sans leurs outils ont été passés à part sur le socle réuni, sans échec : serveur d'impression, comparaison avec darktable 5.8.0, RAW poussiéreux. Des agents neufs ont vérifié les deux lots ; le dernier contrôle juge l'app livrable.
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Vitesse | validé sous Linux, à mesurer sur Mac | démarrage 1,1 à 1,3 s ; de la grille à la photo, fenêtre bloquée 0,21 s au lieu de 0,91 ; note sur 1000 photos 0,07 s au lieu de 4 ; curseurs 81 à 170 ms, température 705 ms |
+| Toutes les touches modifiables, feuille des raccourcis | validé | `test_lot11_touches.py`, `test_lot13_touches.py`. Restent fixes : chiffres des notes, `[` `]`, Espace maintenu, Échap, Tab, Cmd Q |
+| Impression | validé jusqu'à la file d'impression | `test_lot8_impression.py`, `test_lot11_impression.py`. Aucune imprimante ici |
+| Voile : même photo après un recadrage, et le même export que darktable | validé | `test_lot11_voile_cadre.py` |
+| Avant / après contre l'original, ou seulement sans la retouche | validé | `test_lot11_comparer.py` |
+| Infos : albums, titre, mots-clés | validé | `test_lot11_infos.py` |
+| Rien n'est écrit sur une carte ouverte depuis le Finder | validé sous Linux | `test_lot11_carte.py` |
+| La bibliothèque est copiée avant chaque nouvelle version, dix copies gardées | validé | `test_lot11_sauvegarde.py` |
+| Ni travail perdu ni blocage | validé sous Linux | agents neufs : 83 arrêts brutaux sans perte, 0 plantage sur 40 fermetures (4 sur 24 avant), 25 séances au hasard sans une valeur fausse |
+| Installation sur Mac | à prouver sur le DMG final | |
+| Une semaine d'usage réel sans perte ni blocage | à juger par l'utilisateur | |
+
+« À recalculer », prévu par le carnet, n'existe pas : l'app recalcule la retouche avec la photo.
+
+### Revue de toute l'app par un agent Fable
+
+Demandée par l'utilisateur. Avis : agréable, cohérente, aucun plantage, aucun travail perdu, l'export est ce que montre l'écran, retouche proche de Lightroom (0,2 à 0,5 s par poussière). Seize points corrigés, `test_lot13_*.py` : un clic ouvre une photo dans la bande, touches de la grille, tri `photo_2` avant `photo_10`, photos rejetées plus lisibles, « Tout réinitialiser » avec « Annuler », boutons sans IA grisés avec leur raison, albums nommés d'après le dossier, noms des masques dans l'historique.
+
+Non fait :
+
+- « Négatif » qui s'ouvre seul sur un négatif, et import d'un dossier du disque sans copie : proposés à l'utilisateur, sans réponse pour l'instant.
+- Curseurs de même nom dans « Négatif » et « Lumière », feuilles qui ne se ferment pas au clic dehors, « Peau » replié au départ.
+
+Limites connues :
+
+- Voile à 100 % : jusqu'à 22 niveaux d'écart sur une bande d'environ 15 px au bord visible après un zoom. L'export est juste. `lot11_voile` échoue environ une fois sur quatre pour cela.
+- Ouvrir une photo que l'app est en train d'écrire attend la fin de l'écriture.
+- Deux dossiers de même nom vont dans le même album. Une virgule dans le nom d'un dossier devient « - » dans celui de l'album.
+- Une coupure pendant l'écriture même de la base peut l'abîmer : réglage de darktable, d'où les copies.
+- Au démarrage après un arrêt brutal, le journal peut dire « history seems to be corrupted! » ; aucune perte constatée.
+
+## Lot 12, exigences
+
+| Exigence | État | Preuve |
+| --- | --- | --- |
+| Convertir un négatif scanné en un clic, avec `negadoctor` | validé | `test_lot12_negatif.py` ; 1,7 s sur un scan de 5904 px |
+| Couleur, noir et blanc et bord du film trouvés seuls | validé, sauf cas ci-dessous | 120 négatifs fabriqués : bon type de film sur 120, écart de couleur moyen ΔE76 14,4 ; 8 vrais scans regardés |
+| Réglages à la main et pipettes | validé | `test_lot12_negatif.py` |
+| TIFF 8, 16 et 32 bits, gris, RAW | validé | `test_lot12_formats.py` |
+| Revenir au scan rend la balance des blancs d'avant | validé | `test_lot12_balance.py` |
+| Changer de photo pendant une conversion n'en perd aucune | validé | `test_lot12_fleches.py` : 8 pertes sur 12 avant, 0 après |
+| Ouvrir une photo pendant qu'une tâche l'écrit ne perd rien | validé | `test_lot12_retour.py`, `test_lot12_mains.py`, `test_lot12_serie.py` : jusqu'à 23 pertes sur 24 avant, 0 après |
+| Poussières cherchées et corrigées sur un négatif | validé | `test_lot12_poussieres.py` |
+| Copie, presets, versions, masques et export d'un négatif | validé | `test_lot12_suite.py`, `test_lot12_ailleurs.py` |
+| Couleurs sur de vrais films | à juger par l'utilisateur | |
+
+Limites connues :
+
+- Un film noir et blanc teinté peut être pris pour un film couleur : un clic sur le type corrige. Le type noir et blanc sur un film couleur garde des couleurs.
+- Un TIFF 16 bits linéaire sans profil donne des tons moyens trop clairs.
+- Une diapositive n'est pas toujours reconnue comme déjà positive.
+- Le bord du film, visible, n'est pas trouvé sur environ 3 vrais scans ; un scan tourné de 12° avec des coins blancs sort terne, l'app prévient.
+- Une balance réglée dans le module Couleur de darktable avant la conversion est remise à zéro ; la charte du mode avancé remplace la balance gardée.
+- « Ciel » ne trouve rien tant que le bord du film est visible.
 
 ## Lot 1, mesures sur les photos de contrôle
 
@@ -295,6 +353,12 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 | `src/common/mipmap_cache.c` | une étoile donnée pendant la lecture d'une photo n'est plus perdue |
 | `src/gui/gtk.c` | quitter pendant un export demande d'abord |
 | `src/iop/hazeremoval.c` | voile : la photo attendait une mesure qui ne venait jamais |
+| `src/iop/hazeremoval.c`, `src/iop/ashift.c` | voile mesuré sur la zone reçue ; boucle sans fin sur une zone de 1 px |
+| `src/common/collection.c` | tri des noms : `photo_2` avant `photo_10` |
+| `src/common/database.c` | attend jusqu'à 3 s une base occupée au lieu d'échouer |
+| `src/common/mipmap_cache.c`, `src/common/ratings.c`, `src/common/undo.c` | original remis en place relu ; notes de beaucoup de photos plus rapides ; `.xmp` réécrit après une annulation |
+| `src/develop/develop.c`, `src/develop/pixelpipe_hb.c`, `src/views/view.c`, `src/views/darkroom.c` | position de la vue impossible à calculer, blocage à la première photo, réglage fait pendant la lecture de la photo suivante |
+| `src/develop/blend_gui.c`, `src/dtgtk/thumbnail.c`, `src/dtgtk/thumbtable.c`, `data/themes/app.css` | première photo ouverte plus vite, bulles d'aide de darktable retirées, un clic dans la bande de photos |
 | `data/darktableconfig.xml.in` | réglages du cadre, aucune étoile sur une photo neuve |
 | `src/CMakeLists.txt`, `data/CMakeLists.txt`, `src/tests/unittests/CMakeLists.txt` | nos fichiers et nos tests |
 | `src/tests/unittests/common/` : `CMakeLists.txt`, `test_spektra_pack.c` | test des dossiers séparés |
@@ -305,6 +369,10 @@ Décision de l'utilisateur : garder cette version pour l'instant et continuer l'
 - Ressemblance des presets avec Lightroom, sur ses propres presets et photos (lot 7).
 - Tirage sur papier et impression sur sa vraie imprimante (lot 8).
 - Présentation des versions et de la fenêtre « Copier les réglages » (lot 10).
+- Retouche sur ses vrais scans TIFF, surtout dans un feuillage contrasté (lot 3).
+- Peau, Sujet et Objet sur de vraies photos (lot 6).
+- Couleurs des négatifs sur ses propres films (lot 12).
+- Fluidité sur son Mac, et une semaine d'usage réel sans perte ni blocage (lot 11).
 - Import d'une vraie carte et d'un vrai SSD, capture avec un vrai boîtier (lot 9).
 - Sensibilité de la recherche de poussières : 50 au départ, 60 dans la maquette (lot 4).
 - Marquage des poussières sur les RAW, `essai-poussieres/marquage_raw.json`.
