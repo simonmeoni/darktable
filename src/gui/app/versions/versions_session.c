@@ -26,6 +26,8 @@
 #include "develop/masks.h"
 #include "gui/app/app_internal.h"
 #include "gui/app/app_module.h"
+#include "gui/app/masques/masques.h"
+#include "gui/app/masques/masques_modules.h"
 #include "gui/app/reglages/reglages_panel.h"
 #include "gui/app/versions/versions_calc.h"
 #include "gui/app/versions/versions_state.h"
@@ -103,7 +105,8 @@ static dt_app_moment_t _moment(void)
     m.camera = p.camera;
     memcpy(m.off, p.off, sizeof(m.off));
   }
-  m.frame = m.retouch = m.others = DT_INITHASH;
+  m.frame = m.retouch = m.masks = m.skin = m.others = DT_INITHASH;
+  const dt_iop_module_t *skin = dt_app_skin_module();
   dt_develop_t *dev = darktable.develop;
   for(const GList *l = dev->iop; l; l = g_list_next(l))
   {
@@ -116,16 +119,23 @@ static dt_app_moment_t _moment(void)
     }
     const gboolean ours = _is_ours(module);
     guint64 *hash = _is_one_of(module, frame) ? &m.frame
-      : _is_one_of(module, retouch) ? &m.retouch : &m.others;
+      : _is_one_of(module, retouch) ? &m.retouch
+      : module == skin ? &m.skin
+      : dt_app_masques_is_ours(module) ? &m.masks : &m.others;
     if(!ours) *hash = dt_hash(*hash, module->params, module->params_size);
     *hash = dt_hash(*hash, module->op, strlen(module->op));
     // a mask on one of ours too
     if(module->flags() & IOP_FLAGS_SUPPORTS_BLENDING)
+    {
       *hash = dt_hash(*hash, module->blend_params, sizeof(dt_develop_blend_params_t));
+      *hash = dt_masks_group_hash_ext(*hash, dt_masks_get_from_id(dev, module->blend_params->mask_id),
+                                      dev->forms);
+    }
   }
   m.spots = dt_app_module_shapes("retouch") + dt_app_module_shapes("spots");
-  for(const GList *l = dev->forms; l; l = g_list_next(l))
-    m.retouch = dt_masks_group_hash_ext(m.retouch, l->data, dev->forms);
+  GList *masks = dt_app_masks_list();
+  m.mask_count = g_list_length(masks);
+  dt_app_masks_free(masks);
   return m;
 }
 

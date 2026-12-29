@@ -49,6 +49,8 @@ typedef struct dt_app_moment_t
   dt_app_camera_t camera;
   gboolean off[DT_APP_GROUPS];
   int spots;                       // corrections of the retouch
+  int mask_count;
+  guint64 masks, skin;             // of their modules and shapes
   guint64 frame, retouch, others;  // of the parameters of the other modules
   guint64 negative;                // of those of the conversion
 } dt_app_moment_t;

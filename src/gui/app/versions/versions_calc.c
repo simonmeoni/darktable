@@ -117,6 +117,10 @@ const char *dt_app_moment_label(const dt_app_moment_t *before,
     if(before->spots != after->spots)
       return before->spots < after->spots ? "Tache corrigée" : "Correction supprimée";
     if(before->retouch != after->retouch) return "Correction modifiée";
+    if(before->mask_count != after->mask_count)
+      return before->mask_count < after->mask_count ? "Masque ajouté" : "Masque supprimé";
+    if(before->masks != after->masks) return "Masque modifié";
+    if(before->skin != after->skin) return "Peau";
     return "Réglé dans darktable";
   }
   if(groups & (groups - 1)) return "Plusieurs réglages";

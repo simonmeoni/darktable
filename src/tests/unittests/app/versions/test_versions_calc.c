@@ -225,6 +225,9 @@ static void _test_labels(void **state)
   SAYS(m.frame = 3, "Cadre");
   SAYS(m.retouch = 3; m.spots = 1, "Tache corrigée");
   SAYS(m.retouch = 3, "Correction modifiée");
+  SAYS(m.masks = 3; m.mask_count = 1, "Masque ajouté");
+  SAYS(m.masks = 3, "Masque modifié");
+  SAYS(m.skin = 3, "Peau");
   SAYS(m.others = 3, "Réglé dans darktable");
   SAYS(m.negative = 3; m.others = 3; m.s.v[DT_APP_SET_TINT] = 7.0, "Négatif");
   // not a thing in it that the app can name
@@ -239,6 +242,11 @@ static void _test_labels(void **state)
   from.spots = 2;
   to.spots = 1;
   assert_string_equal(dt_app_moment_label(&from, &to), "Correction supprimée");
+  from = to;
+  from.masks = 1;
+  from.mask_count = 2;
+  to.mask_count = 1;
+  assert_string_equal(dt_app_moment_label(&from, &to), "Masque supprimé");
 }
 
 static void _test_numbers(void **state)
