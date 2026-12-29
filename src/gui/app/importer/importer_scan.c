@@ -528,6 +528,18 @@ static void _note_disk(dt_app_scan_t *scan,
     g_ptr_array_add(scan->disks, g_strdup(folder));
 }
 
+// the photo is where the link leads, that may be a card
+static void _note_disk_of_link(dt_app_scan_t *scan,
+                               const char *path)
+{
+  char *real = realpath(path, NULL);
+  if(!real) return;
+  char *folder = g_path_get_dirname(real);
+  _note_disk(scan, folder);
+  g_free(folder);
+  free(real);
+}
+
 static gboolean _can_be_read(const char *path)
 {
   const int fd = g_open(path, O_RDONLY, 0);
@@ -579,6 +591,7 @@ static void _scan(_walk_t *walk,
       _not_read(walk, path);
     else if(dt_supported_image(name))
     {
+      if(g_file_test(path, G_FILE_TEST_IS_SYMLINK)) _note_disk_of_link(scan, path);
       dt_app_found_t *found = g_new0(dt_app_found_t, 1);
       found->path = g_strdup(path);
       found->name = g_strdup(name);

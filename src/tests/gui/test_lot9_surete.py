@@ -30,7 +30,8 @@ def make(app, card, names, seed=1):
     return top
 
 
-def open_source(app, folder, cells):
+def open_source(app, folder, cells, own=False):
+    """copies are asked for, unless own: what the app chooses by itself"""
     if app.state()["sheet"] != "importer":
         app.click_on("app-tool-importer")
         app.send("sleep 0.5")
@@ -39,7 +40,10 @@ def open_source(app, folder, cells):
             close(app)
             app.click_on("app-tool-importer")
     app.send("importer source " + folder)
-    return until(app, lambda s: not s["scanning"] and len(s["cells"]) == cells)
+    found = until(app, lambda s: not s["scanning"] and len(s["cells"]) == cells)
+    if not own and not importer(app)["copy"]:
+        assert files_choice(app, "Up", "Return") == "copies"
+    return found
 
 
 def photos(folder):
@@ -259,9 +263,8 @@ def test_external_disk(app, check):
     close(app)
 
     make(app, "SSD", ["Autres/E3.PNG"], 140)
-    open_source(app, ssd + "/Autres", 1)
-    check.equal("copies at first", files_choice(app), "copies")
-    check.equal("they may stay", files_choice(app, "Down", "Return"), "in place")
+    open_source(app, ssd + "/Autres", 1, own=True)
+    check.equal("a folder of a known disk stays where it is", files_choice(app), "in place")
     check.equal("nothing to say of a known disk", text(app, "app-import-stay"), "")
     state = go(app)
     check.equal("in the library", (state["phase"], state["done"], state["text"]),
@@ -271,7 +274,7 @@ def test_external_disk(app, check):
                           " where f.folder = '%s/Autres'" % ssd), [(1,)])
     close(app)
 
-    open_source(app, mute, 1)
+    open_source(app, mute, 1, own=True)
     check.equal("a disk nobody knows: copies at first", files_choice(app), "copies")
     check.equal("nothing to say of copies", text(app, "app-import-stay"), "")
     check.equal("they may stay too", files_choice(app, "Down", "Return"), "in place")

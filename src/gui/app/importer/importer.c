@@ -58,6 +58,7 @@ static struct
   guint timer;
 
   gboolean copy;
+  gboolean copy_chosen; // by the person, for this source
   char *second_disk;
   gboolean with_second;
   char **presets;      // names of the styles and of our presets, in the order of the list
@@ -155,7 +156,9 @@ static gboolean _scanned(gpointer data)
   _scan_job_t *job = data;
   if(job->number != _s.scan_number) return G_SOURCE_REMOVE;
   _s.scanning = FALSE;
+  // what is on a card or on a disk nobody knows is copied, a folder stays where it is
   if(job->scan->cards->len || job->scan->unknown) _s.copy = TRUE;
+  else if(!_s.copy_chosen) _s.copy = FALSE;
   dt_app_import_grid_set(job->scan);
   job->scan = NULL;
   _update();
@@ -298,7 +301,8 @@ static void _set_source(const char *path)
   g_free(_s.camera);
   _s.source = source;
   _s.camera = model;
-  if(camera) _s.copy = TRUE;
+  _s.copy = TRUE;
+  _s.copy_chosen = FALSE;
   _name_album();
   _fill_sources();
   _scan_source();
@@ -418,6 +422,7 @@ static void _copy_chosen(const int index,
                          gpointer data)
 {
   _s.copy = index == 0;
+  _s.copy_chosen = TRUE;
   _update();
 }
 
