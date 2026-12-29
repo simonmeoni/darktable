@@ -692,9 +692,11 @@ popover.app-menu .app-menu-line
   opacity: 0;
 }
 
-#thumb-main.dt_thumbnail_rating_6 #thumb-image
+#thumb-main.dt_thumbnail_rating_6 #thumb-image,
+#thumb-main.dt_thumbnail_rating_6:hover #thumb-image
 {
-  opacity: 0.35;
+  /* darktable draws the photo with this transparency */
+  color: rgba(0,0,0,0.42);
 }
 
 /* ---- a darktable module borrowed by a tool ---- */
