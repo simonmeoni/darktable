@@ -342,7 +342,14 @@ static size_t _percentiles(const _scan_t *s,
   return used;
 }
 
-// the holder: much darker than the picture, and reaching the edge of the scan
+// as much light as a scan can hold
+static gboolean _is_burnt(const float v[3])
+{
+  return MIN(v[0], MIN(v[1], v[2])) > -0.0132f;
+}
+
+// the holder: much darker than the picture, and reaching the edge of the scan,
+// or the white corners that a rotation adds to it
 static void _find_holder(_scan_t *s, const float frame[4])
 {
   const size_t n = (size_t)s->w * s->h;
@@ -366,17 +373,23 @@ static void _find_holder(_scan_t *s, const float frame[4])
     gboolean dark = TRUE;
     for(int c = 0; c < 3; c++)
       dark = dark && s->d[3 * k + c] < top[0][c] - (s->flat[k] ? 1.5f : 2.2f);
-    if(!dark) continue;
-    s->outside[k] = 1;
+    const gboolean burnt = !dark && _is_burnt(s->d + 3 * k);
+    if(!dark && !burnt) continue;
+    // what is burnt may be the film itself: it is judged later
+    if(dark) s->outside[k] = 1;
     const int x = k % s->w, y = k / s->w;
-    const size_t next[4] = { k - 1, k + 1, k - s->w, k + s->w };
-    const gboolean there[4] = { x > 0, x < s->w - 1, y > 0, y < s->h - 1 };
-    for(int i = 0; i < 4; i++)
-      if(there[i] && !seen[next[i]])
-      {
-        seen[next[i]] = 1;
-        todo[count++] = next[i];
-      }
+    // one pixel is neither white nor black between the two
+    for(int step = 1; step <= (burnt ? 2 : 1); step++)
+    {
+      const size_t next[4] = { k - step, k + step, k - step * s->w, k + step * s->w };
+      const gboolean there[4] = { x >= step, x < s->w - step, y >= step, y < s->h - step };
+      for(int i = 0; i < 4; i++)
+        if(there[i] && !seen[next[i]])
+        {
+          seen[next[i]] = 1;
+          todo[count++] = next[i];
+        }
+    }
   }
   g_free(seen);
   g_free(todo);
@@ -478,6 +491,14 @@ static float _spread(const float v[3])
   return MAX(v[0], MAX(v[1], v[2])) - MIN(v[0], MIN(v[1], v[2]));
 }
 
+static gboolean _is_near(const _scan_t *s, const size_t k, const float v[3])
+{
+  return !s->outside[k]
+         && fabsf(s->d[3 * k] - v[0]) < 0.05f
+         && fabsf(s->d[3 * k + 1] - v[1]) < 0.05f
+         && fabsf(s->d[3 * k + 2] - v[2]) < 0.05f;
+}
+
 // on how many sides of the scan the bare film runs along the border
 static int _sides(const _scan_t *s, const float base[3])
 {
@@ -494,14 +515,37 @@ static int _sides(const _scan_t *s, const float base[3])
       {
         const int line = side % 2 ? (rows ? s->h : s->w) - 1 - i : i;
         const size_t k = rows ? (size_t)line * s->w + j : (size_t)j * s->w + line;
-        hit += !s->outside[k]
-               && fabsf(s->d[3 * k] - base[0]) < 0.05f
-               && fabsf(s->d[3 * k + 1] - base[1]) < 0.05f
-               && fabsf(s->d[3 * k + 2] - base[2]) < 0.05f;
+        hit += _is_near(s, k, base);
       }
       found = hit > 0.6 * length;
     }
     sides += found;
+  }
+  return sides;
+}
+
+// on how many sides the bare film is the first thing after the holder or the
+// light: that is so even on a scan that is not straight
+static int _first_sides(const _scan_t *s, const float base[3])
+{
+  int sides = 0;
+  for(int side = 0; side < 4; side++)
+  {
+    const gboolean rows = side < 2;
+    const int length = rows ? s->w : s->h, depth = rows ? s->h : s->w;
+    int hit = 0;
+    for(int j = 0; j < length; j++)
+      for(int i = 0, seen = 0; i < depth / 3 && seen < 4; i++)
+      {
+        const int line = side % 2 ? depth - 1 - i : i;
+        const size_t k = rows ? (size_t)line * s->w + j : (size_t)j * s->w + line;
+        // its first pixels are mixed with what is outside
+        if(!s->outside[k]) seen++;
+        if(!_is_near(s, k, base)) continue;
+        hit++;
+        break;
+      }
+    sides += hit > 0.7 * length;
   }
   return sides;
 }
@@ -511,21 +555,19 @@ static int _sides(const _scan_t *s, const float base[3])
    one side of it or two */
 static gboolean _is_edge(const _scan_t *s, const float base[3], const float middle[4])
 {
+  // too much light to tell the film from what is around it
+  if(_is_burnt(base)) return FALSE;
   const int sides = _sides(s, base);
-  if(sides == 4) return TRUE;
+  if(sides == 4 || _first_sides(s, base) == 4) return TRUE;
   if(sides < 2) return FALSE;
   const size_t n = (size_t)s->w * s->h;
   size_t all = 0, inside = 0;
   for(size_t k = 0; k < n; k++)
-  {
-    if(s->outside[k]
-       || fabsf(s->d[3 * k] - base[0]) >= 0.05f
-       || fabsf(s->d[3 * k + 1] - base[1]) >= 0.05f
-       || fabsf(s->d[3 * k + 2] - base[2]) >= 0.05f)
-      continue;
-    all++;
-    inside += _in_frame(s, middle, k);
-  }
+    if(_is_near(s, k, base))
+    {
+      all++;
+      inside += _in_frame(s, middle, k);
+    }
   return inside < (sides == 3 ? 0.3 : 0.15) * all;
 }
 
@@ -542,7 +584,7 @@ static gboolean _is_light(const _scan_t *s,
   const float least = MIN(above[0], MIN(above[1], above[2]));
   const float most = MAX(above[0], MAX(above[1], above[2]));
   if(above[2] - above[0] > 0.15f && most > 0.12f) return TRUE;
-  if(MIN(v[0], MIN(v[1], v[2])) > -0.0132f && least > 0.05f) return TRUE;
+  if(_is_burnt(v) && least > 0.05f) return TRUE;
   if(!next) return FALSE;
   float step = FLT_MAX;
   for(int c = 0; c < 3; c++) step = MIN(step, v[c] - next[c]);

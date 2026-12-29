@@ -167,6 +167,41 @@ static void _test_base_guessed(void **state)
   }
 }
 
+// a scan set straight by hand: a rotation adds corners, white or black
+static void _test_turned(void **state)
+{
+  const _scan_t s = { .base = _orange, .gamma = _color_gamma, .holder = 0.0005f, .rebate = TRUE };
+  const dt_app_negative_ask_t any = { .film = -1 };
+  dt_app_negative_film_t straight, film;
+  assert_int_equal(_look(&s, NULL, &straight), DT_APP_NEGATIVE_SURE);
+  float *scan = _negative(&s);
+  const float corners[] = { 0.0005f, 1.0f };
+  for(int i = 0; i < 2; i++)
+    for(int degrees = 2; degrees <= 7; degrees += 5)
+    {
+      const double c = cos(degrees * M_PI / 180.0), t = sin(degrees * M_PI / 180.0);
+      const int w = W * c + H * t + 8, h = H * c + W * t + 8;
+      float *turned = calloc((size_t)w * h * 4, sizeof(float));
+      for(int y = 0; y < h; y++)
+        for(int x = 0; x < w; x++)
+        {
+          const double u = x - 0.5 * w, v = y - 0.5 * h;
+          const int a = floor(c * u + t * v + 0.5 * W), b = floor(c * v - t * u + 0.5 * H);
+          for(int k = 0; k < 3; k++)
+            turned[4 * (y * w + x) + k] = a >= 0 && b >= 0 && a < W && b < H
+              ? scan[4 * (b * W + a) + k] : corners[i];
+        }
+      assert_int_equal(dt_app_negative_analyse(turned, w, h, &any, &film), DT_APP_NEGATIVE_SURE);
+      for(int k = 0; k < 3; k++)
+      {
+        assert_float_equal(film.base[k] / straight.base[k], 1.0, 0.03);
+        assert_float_equal(film.slope[k] / straight.slope[k], 1.0, 0.06);
+      }
+      free(turned);
+    }
+  free(scan);
+}
+
 // gray of the scene comes back gray, in the right order, and neither black nor burnt
 static void _test_positive_comes_back(void **state)
 {
@@ -391,6 +426,7 @@ int main(int argc, char *argv[])
   const struct CMUnitTest tests[] = {
     cmocka_unit_test(_test_base),
     cmocka_unit_test(_test_base_guessed),
+    cmocka_unit_test(_test_turned),
     cmocka_unit_test(_test_even_sky),
     cmocka_unit_test(_test_positive_comes_back),
     cmocka_unit_test(_test_tinted_gray_film),
