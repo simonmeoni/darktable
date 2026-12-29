@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # the compiler cache comes from the previous release
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -28,9 +30,9 @@ jobs:
       ECO: -DBINARY_PACKAGE_BUILD=ON -DBUILD_CURVE_TOOLS=ON -DBUILD_NOISE_TOOLS=ON -DUSE_GRAPHICSMAGICK=ON -DUSE_IMAGEMAGICK=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       CMAKE_BUILD_TYPE: Release
       GENERATOR: Ninja
-      # the unit tests come last: a release is built once, and one of them that
-      # fails must not cost the DMG
+      # the unit tests are run on Linux before a release, not on the Mac runner
       TARGET: skiptest
+      CCACHE_MAXSIZE: 400M
     steps:
       # full history: the version in the file name comes from git describe
       - uses: actions/checkout@v7
@@ -48,19 +50,23 @@ jobs:
           sparse_update='!f() { git sparse-checkout set --no-cone /images/ && git checkout -f -q "$1"; }; f'
           git -c "submodule.src/tests/integration.update=${sparse_update}" \
               submodule update --init --depth 1 --filter=blob:none src/tests/integration
-      # without a data pack, test_spektra_pack skips itself
-      - name: Get the film data packs for the unit tests
-        run: |
-          git clone --depth 1 https://github.com/darktable-org/darktable-spektrafilm.git \
-              "$GITHUB_WORKSPACE/spektrafilm"
-          echo "SPEKTRA_PACK_DIR=$GITHUB_WORKSPACE/spektrafilm/packs" >> "$GITHUB_ENV"
-      # GitHub only shares caches within a branch and from the default one
+      # GitHub does not share its caches between two tags, so the compiler cache
+      # is an artifact. Only runs of this workflow for a tag are looked at: a pull
+      # request could upload anything under the same name
       - name: Restore the compiler cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ~/Library/Caches/ccache
-          key: ccache-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: ccache-${{ github.ref_name }}-
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p ~/Library/Caches/ccache
+          for run in $(gh run list --workflow app-dmg.yml --event push --limit 10 \
+                         --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" --name ccache-mac --dir "$RUNNER_TEMP/ccache" 2> /dev/null; then
+              tar -xf "$RUNNER_TEMP/ccache/ccache.tar" -C ~/Library/Caches/ccache || true
+              echo "compiler cache of run $run"
+              break
+            fi
+          done
       - name: Install dependencies
         run: |
           brew untap --force aws/tap || true
@@ -69,13 +75,7 @@ jobs:
           export HOMEBREW_NO_INSTALL_UPGRADE=1
           brew bundle --verbose || true
           brew install --quiet ccache
-          # GraphicsMagick has to be rebuilt to be bundled
-          export HOMEBREW_NO_INSTALL_FROM_API=1
-          brew developer on
-          gm_formula=$(brew edit --quiet --print-path graphicsmagick)
-          sed 's/--with-modules/--disable-installed/1' "$gm_formula" > gm_formula.tmp
-          mv gm_formula.tmp "$gm_formula"
-          brew reinstall --build-from-source --force --quiet graphicsmagick
+          ./graphicsmagick-mac.sh
       - name: Build
         run: |
           cmake -E make_directory "$BUILD_DIR"
@@ -86,11 +86,19 @@ jobs:
             export ECO="$ECO -DUSE_AI=OFF"
           fi
           ./src/.ci/ci-script.sh
+      - name: Pack the compiler cache
+        run: |
+          ccache --show-stats
+          tar -cf "$RUNNER_TEMP/ccache.tar" -C ~/Library/Caches/ccache .
       - name: Save the compiler cache
-        uses: actions/cache/save@v5
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
         with:
-          path: ~/Library/Caches/ccache
-          key: ccache-${{ github.ref_name }}-${{ github.sha }}
+          name: ccache-mac
+          path: ${{ runner.temp }}/ccache.tar
+          compression-level: 0
+          overwrite: true
+          retention-days: 90
       - name: Package
         run: |
           ./src/packaging/macosx/3_make_hb_darktable_package.sh
@@ -111,10 +119,3 @@ jobs:
           name: essai-app
           path: ${{ runner.temp }}/essai
           retention-days: 30
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: |
-          cmake -DBUILD_TESTING=ON "$BUILD_DIR"
-          cmake --build "$BUILD_DIR" -- -k0
-          cd "$BUILD_DIR"
-          ctest --output-on-failure || ctest --rerun-failed --output-on-failure

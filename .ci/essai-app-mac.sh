@@ -18,7 +18,7 @@ bin="$RUNNER_TEMP/Retouche.app/Contents/MacOS"
 # a library missing from the bundle would otherwise be found in homebrew
 prefix=$(brew --prefix)
 sudo mv "$prefix" /opt/homebrew-hidden
-# the workflow steps that come next need its tools again
+# put it back, also when the trial fails
 trap 'sudo mv /opt/homebrew-hidden "$prefix"' EXIT
 
 # darktable exits with 1 after --version, so check what it prints
