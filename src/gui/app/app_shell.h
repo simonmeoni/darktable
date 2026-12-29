@@ -347,6 +347,10 @@ GList *dt_app_photos(void);
 /** next (1) or previous (-1) photo; stops at both ends */
 void dt_app_step_photo(const int step);
 
+/** in the grid only: a row, a page, to an end. FALSE in the photo view.
+ *  move: a dt_thumbtable_move_t (dtgtk/thumbtable.h) */
+gboolean dt_app_grid_move(const int move);
+
 /** full photo or 1:1 around the middle of the view */
 void dt_app_set_detail(const gboolean detail);
 

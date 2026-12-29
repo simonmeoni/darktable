@@ -266,6 +266,19 @@ void dt_app_step_photo(const int step)
   dt_thumbtable_ensure_imgid_visibility(dt_ui_thumbtable(darktable.gui->ui), next);
 }
 
+gboolean dt_app_grid_move(const int move)
+{
+  if(dt_app_view() != DT_APP_GRID) return FALSE;
+  dt_thumbtable_t *table = dt_ui_thumbtable(darktable.gui->ui);
+  const dt_imgid_t under = dt_control_get_mouse_over_id();
+  // from the photo chosen, whatever way it was
+  table->key_pos = dt_app_photo();
+  dt_thumbtable_key_move(table, move, FALSE);
+  // a click takes the photo under the pointer, that did not move
+  dt_control_set_mouse_over_id(under);
+  return TRUE;
+}
+
 // where the pointer is in the view, FALSE when it is not over the photo
 static gboolean _pointer_on_photo(int *x,
                                   int *y)

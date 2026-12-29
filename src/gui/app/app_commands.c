@@ -23,6 +23,7 @@
 #include "develop/develop.h"
 #include "develop/masks.h"
 #include "gui/app/versions/versions_compare.h"
+#include "dtgtk/thumbtable.h"
 #include "gui/gtk.h"
 #include "libs/lib.h"
 
@@ -86,7 +87,8 @@ static gchar *_key_text(const _command_t *c)
     { { GDK_KEY_Left, "←" }, { GDK_KEY_Right, "→" }, { GDK_KEY_Up, "↑" }, { GDK_KEY_Down, "↓" },
       { GDK_KEY_Return, "Entrée" }, { GDK_KEY_BackSpace, "Retour arrière" },
       { GDK_KEY_Delete, "Suppr" }, { GDK_KEY_space, "Espace" }, { GDK_KEY_Escape, "Échap" },
-      { GDK_KEY_Tab, "Tabulation" }, { GDK_KEY_ISO_Left_Tab, "Maj Tabulation" } };
+      { GDK_KEY_Page_Up, "Page ↑" }, { GDK_KEY_Page_Down, "Page ↓" },
+      { GDK_KEY_Home, "Début" }, { GDK_KEY_End, "Fin" }, { GDK_KEY_Tab, "Tabulation" }, { GDK_KEY_ISO_Left_Tab, "Maj Tabulation" } };
   gchar *key = NULL;
   for(int i = 0; i < G_N_ELEMENTS(names) && !key; i++)
     if(names[i].keyval == c->keyval) key = g_strdup(names[i].text);
@@ -540,6 +542,26 @@ static gboolean _next(void)
   return TRUE;
 }
 
+#define GRID_MOVE(name, move)                                                    \
+  static gboolean _##name(void)                                                  \
+  {                                                                              \
+    return dt_app_grid_move(DT_THUMBTABLE_MOVE_##move);                          \
+  }
+GRID_MOVE(up, UP)
+GRID_MOVE(down, DOWN)
+GRID_MOVE(page_up, PAGEUP)
+GRID_MOVE(page_down, PAGEDOWN)
+GRID_MOVE(first, START)
+GRID_MOVE(last, END)
+#undef GRID_MOVE
+
+static gboolean _open_chosen(void)
+{
+  if(dt_app_view() != DT_APP_GRID || !dt_is_valid_imgid(dt_app_photo())) return FALSE;
+  dt_app_show(DT_APP_PHOTO);
+  return TRUE;
+}
+
 static gboolean _detail(void)
 {
   if(dt_app_view() != DT_APP_PHOTO) return FALSE;
@@ -689,6 +711,13 @@ static const dt_app_key_t _keys[] =
   { "plein-ecran", "f", "Photo seule à l’écran", "app", _full },
   { "annuler", "<Primary>z", "Annuler / rétablir", "app", _undo, .repeat = TRUE },
   { "retablir", "<Primary><Shift>z", "Annuler / rétablir", "app", _redo, .repeat = TRUE },
+  { "grille/ouvrir", "Return", "Ouvrir la photo", "Grille", _open_chosen },
+  { "grille/dessus", "Up", "Photo du dessus / du dessous", "Grille", _up, .repeat = TRUE },
+  { "grille/dessous", "Down", "Photo du dessus / du dessous", "Grille", _down, .repeat = TRUE },
+  { "grille/page-avant", "Page_Up", "Page d’avant / d’après", "Grille", _page_up, .repeat = TRUE },
+  { "grille/page-apres", "Page_Down", "Page d’avant / d’après", "Grille", _page_down, .repeat = TRUE },
+  { "grille/premiere", "Home", "Première / dernière photo", "Grille", _first },
+  { "grille/derniere", "End", "Première / dernière photo", "Grille", _last },
   { NULL }
 };
 
