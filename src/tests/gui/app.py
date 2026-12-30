@@ -10,6 +10,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -17,6 +18,8 @@ import queue
 import re
 import zlib
 
+# on a Mac, for app/voir.py only: the real screen, and the probe without xdotool
+MAC = sys.platform == "darwin"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 RAW = os.path.join(SOURCE, "src", "tests", "integration", "images", "mire1.cr2")
@@ -77,13 +80,17 @@ class App:
                      "ui_last/window_y": "0", "ui_last/window_w": str(width),
                      "ui_last/window_h": str(height)}
         self.conf.update(conf or {})
-        read, write = os.pipe()
-        self.xvfb = subprocess.Popen(
-            ["Xvfb", "-displayfd", str(write), "-screen", "0", "1600x1000x24", "-nolisten", "tcp"],
-            pass_fds=[write], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.close(write)
-        with os.fdopen(read) as f:
-            self.display = ":" + f.readline().strip()
+        self.xvfb = None
+        self.display = ""
+        if not MAC:
+            read, write = os.pipe()
+            self.xvfb = subprocess.Popen(
+                ["Xvfb", "-displayfd", str(write), "-screen", "0", "1600x1000x24",
+                 "-nolisten", "tcp"],
+                pass_fds=[write], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            os.close(write)
+            with os.fdopen(read) as f:
+                self.display = ":" + f.readline().strip()
         self.process = None
         open(os.path.join(out, name + ".log"), "wb").close()
         self.start()
@@ -102,9 +109,13 @@ class App:
         self.env = dict(os.environ, HOME=self.home, XDG_RUNTIME_DIR=run, DISPLAY=self.display,
                         GDK_BACKEND="x11", NO_AT_BRIDGE="1", LANG=self.lang,
                         LANGUAGE=self.lang.split("_")[0] if "_" in self.lang else "")
-        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "WAYLAND_DISPLAY", "LC_ALL"):
+        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "WAYLAND_DISPLAY", "LC_ALL",
+                    *(("DISPLAY", "GDK_BACKEND") if MAC else ())):
             self.env.pop(key, None)
         command = [self.darktable, "--disable-opencl", "--conf", "app/probe=" + self.fifo]
+        if MAC:
+            command += ["--configdir", os.path.join(self.home, "config"),
+                        "--cachedir", os.path.join(self.home, "cache")]
         for key, value in {**self.conf, **(conf or {})}.items():
             command += ["--conf", "%s=%s" % (key, value)]
         if not self.empty:
@@ -129,6 +140,8 @@ class App:
             raise RuntimeError("the app did not open its probe in 60 s")
         os.set_blocking(self.probe.fileno(), True)
         self.send("ready")
+        if MAC:
+            return
         self.window = self._main_window()
         self.xdotool("windowfocus", self.window)
         # away from everything
@@ -329,6 +342,7 @@ class App:
         if self.process and self.process.poll() is None:
             self.process.kill()
             self.process.wait()
-        self.xvfb.terminate()
-        self.xvfb.wait()
+        if self.xvfb:
+            self.xvfb.terminate()
+            self.xvfb.wait()
         shutil.rmtree(self.home, ignore_errors=True)

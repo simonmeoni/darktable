@@ -6,6 +6,59 @@ Ce fork part de darktable 5.8.0. Il garde son moteur et ajoute une interface plu
 - [maquette.html](maquette.html) : la maquette à ouvrir dans un navigateur
 - [TECHNIQUE.md](TECHNIQUE.md) : le graphe des 12 lots, l'architecture, les tests
 - [SUIVI.md](SUIVI.md) : où on en est
+- [AMELIORATIONS.md](AMELIORATIONS.md) : ce qui reste à améliorer
+
+## Mode projet, depuis la version 1.1
+
+Les 12 lots sont finis. L'app s'améliore maintenant par petites étapes, décidées par l'utilisateur. Cette partie passe avant « Règles pour la session qui code », qui raconte la construction des lots. Les « Limites » plus bas valent toujours.
+
+Lui parler en français simple, court, sans détail technique. Il juge l'app, pas le code.
+
+### Une amélioration
+
+1. Partir de `app/socle` à jour. Lire `AMELIORATIONS.md`, prendre **un seul sujet**, celui que l'utilisateur demande, sinon lui proposer le plus gênant. S'il touche au dessin d'un écran, dire en deux phrases ce qui va changer avant de coder. Modèle : Lightroom.
+2. Regarder l'écran concerné avant, coder, regarder après :
+
+   ```bash
+   app/atelier.sh voir                                   # visite : tous les écrans
+   app/atelier.sh voir "show photo" "tool reglages" "image avant"
+   ```
+
+   Ouvrir les images et les regarder vraiment. Cliquer comme l'utilisateur (`mouse`, `drag`, `type`), pas seulement lire l'état. Recommencer jusqu'à ce que ce soit juste.
+3. Écrire ou corriger le test de ce qui change, puis lancer **seulement les tests de la partie touchée** : `app/atelier.sh tester lot5 lot12`.
+4. Committer sur `app/socle` et pousser, si la session en a le droit ; sinon sur sa propre branche, et le dire. Mettre la ligne d'`AMELIORATIONS.md` à « à essayer ».
+5. Envoyer à l'utilisateur une capture avant et une après, et une ou deux phrases. Lui seul fait passer une ligne à « validé ».
+
+Une seule session modifie `app/socle` à la fois.
+
+### L'utilisateur essaie sur son Mac
+
+Dans une session Claude ouverte sur son Mac, il dit « lance-la sur ma machine » :
+
+```bash
+app/atelier.sh essayer
+```
+
+La commande récupère `app/socle`, compile ce qui a changé et ouvre l'app. La première fois, elle installe les bibliothèques avec Homebrew, ce qui est long. La version d'essai a sa bibliothèque et ses réglages à elle, dans `darktable-retouche-essai`. Mais les `.xmp` s'écrivent à côté des photos : conseiller d'essayer sur une copie d'un dossier.
+
+`voir` marche aussi sur Mac, sans `type` ni `drag`. Une session cloud ne peut pas agir sur son Mac, sauf si `list_computer_folders` propose un dossier.
+
+### Sortir une version
+
+Seulement quand l'utilisateur le demande, d'habitude après 5 à 10 améliorations validées : une version est un DMG fabriqué par GitHub, une seule fois.
+
+1. `app/atelier.sh tester tout`, puis corriger. Mettre `SUIVI.md` à jour.
+2. L'utilisateur publie la version `app-v1.2` depuis `app/socle` dans l'onglet Releases : une session ne peut ni pousser de tag ni modifier une version.
+3. Suivre « DMG Mac ». « The job was not acquired by Runner » : aucun Mac libre, rien n'est compté, relancer le même passage une fois par heure au plus, car chaque échec envoie un mail. Un échec après la compilation : demander avant de relancer.
+4. Envoyer le DMG à l'utilisateur, qui le dépose dans la version.
+
+Sans Mac libre, `.ci/dmg-local.sh` fabrique le DMG sur le Mac de l'utilisateur.
+
+### S'arrêter et demander
+
+- ajouter une dépendance, changer le format de la base, enlever une fonction ;
+- trois approches n'ont rien donné ;
+- la demande peut se comprendre de deux façons qui donnent deux écrans différents.
 
 ## Règles pour la session qui code
 
