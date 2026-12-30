@@ -583,7 +583,8 @@ static void _test_large(void **state)
 
 int main(int argc, char *argv[])
 {
-  darktable.num_openmp_threads = 4;
+  // more than the processors, and the buffers of dt_alloc_perthread() are too short
+  darktable.num_openmp_threads = MIN(4, dt_get_num_procs());
   const struct CMUnitTest tests[] = {
     cmocka_unit_test(_test_dust_of_each_size),
     cmocka_unit_test(_test_dust_places),
